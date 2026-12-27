@@ -503,6 +503,8 @@ struct MaterialEdit {
     uint64_t writer_fp = 0, descriptor = 0;
     uint16_t desired = 0;
     bool online = false, visitor = false, till = false;
+    uint32_t asked = 0, sent = 0, refused = 0;   // the edits the game asked for here, for the line a Water Gun cast ends with
+    const char* why = nullptr;                   // the last refusal
 };
 thread_local MaterialEdit edit{};
 
@@ -600,10 +602,14 @@ extern "C" void pkp_leaf_result(const ::Ctx* c, uint64_t msg, const char* result
 }
 
 extern "C" bool pkp_begin_water(const ::Ctx* c) {
-    if (g_owner_depth || edit.ctx || impact.ctx) return false;
-    const auto actor = guest::deref(c->x[1] + L::kActionOwner);
-    const auto cast = input::water_cast(actor);
-    if (!cast) return false;
+    const char* why = g_owner_depth ? "the server's state is being applied" : edit.ctx || impact.ctx ? "another edit runs" : nullptr;
+    const auto actor = why ? 0 : guest::deref(c->x[1] + L::kActionOwner);
+    const auto cast = why ? 0 : input::water_cast(actor);
+    if (!why && !cast) why = "no confirmed Water Gun cast";
+    if (why) {
+        NXLOG_I(kTag, "water gun: a cast's world step is skipped here: %s", why);
+        return false;
+    }
     edit = {c, actor, cast};
     return true;
 }
@@ -629,16 +635,36 @@ static bool edit_current() {
 
 static const char* edit_name() { return edit.till ? "Rototiller" : "Water Gun"; }
 
+static void edit_refused(const char* why) {
+    ++edit.refused;
+    edit.why = why;
+}
+
+static void edit_routed(bool sent) {
+    if (sent) ++edit.sent;
+    else edit_refused("no route (tunnel or cast)");
+}
+
 extern "C" bool pkp_probe_water(const ::Ctx* c) {
     // Stay inside the visitor path even if the cast ends during the callback.
     return pkp_in_water(c);
 }
 
 extern "C" void pkp_capture_activation(const ::Ctx* c, uint64_t msg) {
-    if (!pkp_probe_water(c) || !guest::ok(msg, L::kActivateSize) || input::water_cast(edit.actor) != edit.cast) return;
+    if (!pkp_probe_water(c)) return;
+    ++edit.asked;
+    if (!guest::ok(msg, L::kActivateSize)) {
+        edit_refused("message unreadable");
+        return;
+    }
+    if (input::water_cast(edit.actor) != edit.cast) {
+        edit_refused("cast no longer current");
+        return;
+    }
     const auto fp = c->x[29];
     if (msg != c->x[0] || msg != c->x[31] || fp != msg + L::kActivateSize || !guest::ok(fp + 24, 6)) {
         trace::activity(trace::client, "Water Gun activation frame mismatch cast=%u", edit.cast);
+        edit_refused("activation frame");
         return;
     }
     writer_log::forced(writer_log::Forced::Activation, writer_log::asks_host());
@@ -653,13 +679,18 @@ extern "C" void pkp_capture_activation(const ::Ctx* c, uint64_t msg) {
     trace::activity(trace::client, "Water Gun SyncPartsActivate cast=%u cell=%08x part=%u desired=%u "
                     "anchor=(%u,%u,%u) current=%u matches=%d", edit.cast, cell.word, unsigned(requested),
                     unsigned(desired), unsigned(x), unsigned(y), unsigned(z), unsigned(part), matches);
-    if (matches) input::route_terrain(c, msg, edit.cast, L::kWaterGunAbility, true);
+    if (matches) edit_routed(input::route_terrain(c, msg, edit.cast, L::kWaterGunAbility, true));
+    else edit_refused("activation does not match the object");
 }
 
 extern "C" void pkp_end_edit(const ::Ctx* c) {
     if (edit.ctx != c) return;
     trace::activity(trace::client, "%s cast=%u writers=%u captures=%u online=%d visitor=%d",
                     edit_name(), edit.cast, edit.writers, edit.captures, edit.online, edit.visitor);
+    if (!edit.till)
+        NXLOG_I(kTag, "water gun: cast %u ended: %u edits, %u sent, %u refused here (last: %s), %u the game did not send", edit.cast, edit.asked,
+                edit.sent, edit.refused, edit.why ? edit.why : "none",
+                edit.asked > edit.sent + edit.refused ? edit.asked - edit.sent - edit.refused : 0u);
     edit = {};
 }
 
@@ -782,6 +813,9 @@ static void water_part(const ::Ctx* c, uint64_t msg) {
     const uint32_t word = ok ? guest::rd<uint32_t>(msg + L::kReplacePartsCell) : 0;
     const bool sent = ok && input::route_terrain(c, msg, edit.cast, L::kWaterGunAbility, false, true);
     if (sent) ++edit.captures;
+    ++edit.asked;
+    if (!ok) edit_refused("object frame");
+    else edit_routed(sent);
     trace::activity(trace::client, "Water Gun on an object cast=%u cell=%08x part=%u becomes=%u water=%u valid=%d sent=%d", edit.cast, word,
                     ok ? unsigned(guest::rd<uint16_t>(msg + L::kReplacePartsOld)) : 0, ok ? unsigned(guest::rd<uint16_t>(msg + L::kReplacePartsNew)) : 0,
                     ok ? unsigned(guest::rd<uint8_t>(msg + L::kReplacePartsWater)) : 0, int(ok), int(sent));
@@ -829,6 +863,7 @@ static bool edit_writer(const ::Ctx* c) {
     const auto fp = c->x[29], worker = guest::deref(fp), descriptor = c->x[6];
     const auto lr = guest::deref(fp + 8);
     bool source = false;
+    ++edit.asked;
     if (edit.till) {
         source = !edit.writers && lr == st().base + L::kPendingEditReturn &&
                  guest::deref(worker + 8) == st().base + L::kPendingWorkerReturn &&
@@ -845,6 +880,7 @@ static bool edit_writer(const ::Ctx* c) {
         !c->x[4] || c->x[4] >= 2047 || uint32_t(c->x[5]) || uint32_t(c->x[7])) {
         trace::activity(trace::client, "%s writer refused cast=%u caller=%d desired=%u",
                         edit_name(), edit.cast, source, unsigned(c->x[4]));
+        edit_refused(!source ? "writer caller" : !edit_current() ? "cast no longer current" : "writer check");
         return false;
     }
     ++edit.writers;
@@ -1197,9 +1233,10 @@ bool capture_edit(const ::Ctx* c) {
             unsigned(guest::rd<uint16_t>(msg + L::kChangeBlockPart)), unsigned(guest::rd<uint8_t>(msg + L::kChangeBlockAux)),
             guest::rd<uint32_t>(d), guest::rd<uint32_t>(d + 4), guest::rd<uint32_t>(d + 8),
             guest::rd<uint32_t>(d + 12), guest::rd<uint32_t>(d + 16), unsigned(guest::rd<uint16_t>(d + L::kEditDescriptorSize - 2)));
-        input::route_terrain(c, msg, edit.cast, edit.till ? L::kRototillerAbility : L::kWaterGunAbility);
+        edit_routed(input::route_terrain(c, msg, edit.cast, edit.till ? L::kRototillerAbility : L::kWaterGunAbility));
     } else {
         trace::activity(trace::client, "%s sender refused cast=%u", edit_name(), edit.cast);
+        edit_refused("sender check");
     }
     return true;
 }

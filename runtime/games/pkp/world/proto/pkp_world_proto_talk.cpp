@@ -35,6 +35,20 @@ void get_texts(Reader& r, std::vector<TextPair>* t) {
     }
 }
 
+void put_arg_strs(Writer& w, const std::vector<std::string>& v) {
+    const size_t k = v.size() < kMessageArgCount ? v.size() : kMessageArgCount;
+    w.u8(static_cast<uint8_t>(k));
+    for (size_t i = 0; i < k; ++i) w.str(cut(v[i]));
+}
+
+bool get_arg_strs(Reader& r, std::vector<std::string>* v) {
+    const size_t k = r.u8();
+    if (k > kMessageArgCount) return false;
+    v->resize(k);
+    for (size_t i = 0; i < k && r.ok; ++i) (*v)[i] = r.str();
+    return r.ok;
+}
+
 void put_blob(Writer& w, const std::vector<uint8_t>& b) {
     const size_t k = b.size() < 0xffff ? b.size() : 0xffff;
     w.u16(static_cast<uint16_t>(k)).bytes(b.data(), k);
@@ -84,15 +98,24 @@ std::vector<uint8_t> encode(const Present& p) {
         case PresentType::Start: w.u16(p.chara); break;
         case PresentType::Message: {
             const size_t k = p.msg.size() < kMessageBytes ? p.msg.size() : kMessageBytes;
-            w.u32(p.seq).u8(p.mode).u16(static_cast<uint16_t>(k)).bytes(p.msg.data(), k);
+            w.u32(p.seq).u8(p.mode).u8(p.lang).u16(static_cast<uint16_t>(k)).bytes(p.msg.data(), k);
+            put_arg_strs(w, p.msg_arg_strs);
+            put_blob(w, p.image);
             put_texts(w, p.texts);
             break;
         }
         case PresentType::Choices: {
             const size_t k = p.choice_ids.size() < kChoiceMax ? p.choice_ids.size() : kChoiceMax;
-            w.u32(p.seq).u8(static_cast<uint8_t>(k));
-            for (size_t i = 0; i < k; ++i) w.u32(i < p.choice_kinds.size() ? p.choice_kinds[i] : 0).u16(p.choice_ids[i]);
+            w.u32(p.seq).u8(p.lang).u8(static_cast<uint8_t>(k));
+            for (size_t i = 0; i < k; ++i) {
+                w.u32(i < p.choice_kinds.size() ? p.choice_kinds[i] : 0).u16(p.choice_ids[i]);
+                static const std::vector<uint8_t> kEmptyBlob;
+                static const std::vector<std::string> kEmptyStrs;
+                put_blob(w, i < p.choice_refs.size() ? p.choice_refs[i] : kEmptyBlob);
+                put_arg_strs(w, i < p.choice_arg_strs.size() ? p.choice_arg_strs[i] : kEmptyStrs);
+            }
             w.bytes(p.choice_tail, sizeof p.choice_tail).u32(p.value);
+            put_blob(w, p.image);
             put_texts(w, p.texts);
             break;
         }
@@ -121,6 +144,7 @@ bool decode(const uint8_t* body, size_t n, Present* p, std::string* why) {
         case PresentType::Message: {
             p->seq = r.u32();
             p->mode = r.u8();
+            p->lang = r.u8();
             const size_t k = r.u16();
             if (k > kMessageBytes || !r.need(k)) {
                 *why = "a message present of " + std::to_string(k) + " bytes";
@@ -128,11 +152,16 @@ bool decode(const uint8_t* body, size_t n, Present* p, std::string* why) {
             }
             p->msg.resize(k);
             r.bytes(p->msg.data(), k);
+            if (!get_arg_strs(r, &p->msg_arg_strs) || !get_blob(r, &p->image, kRunnerRegsImage)) {
+                *why = "a message present with bad arg strings or runner regs";
+                return false;
+            }
             get_texts(r, &p->texts);
             break;
         }
         case PresentType::Choices: {
             p->seq = r.u32();
+            p->lang = r.u8();
             const size_t k = r.u8();
             if (k > kChoiceMax) {
                 *why = "a choices present of " + std::to_string(k) + " entries";
@@ -140,12 +169,22 @@ bool decode(const uint8_t* body, size_t n, Present* p, std::string* why) {
             }
             p->choice_kinds.resize(k);
             p->choice_ids.resize(k);
+            p->choice_refs.resize(k);
+            p->choice_arg_strs.resize(k);
             for (size_t i = 0; i < k; ++i) {
                 p->choice_kinds[i] = r.u32();
                 p->choice_ids[i] = r.u16();
+                if (!get_blob(r, &p->choice_refs[i], kTextRefBytes) || !get_arg_strs(r, &p->choice_arg_strs[i])) {
+                    *why = "a choices present with bad text ref or arg strings";
+                    return false;
+                }
             }
             r.bytes(p->choice_tail, sizeof p->choice_tail);
             p->value = r.u32();
+            if (!get_blob(r, &p->image, kRunnerRegsImage)) {
+                *why = "a choices present with bad runner regs";
+                return false;
+            }
             get_texts(r, &p->texts);
             break;
         }

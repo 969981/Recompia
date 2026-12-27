@@ -481,6 +481,10 @@ void Server::on_message(const wl::Event& e) {
         const bool seq_fresh = nt.seq > stream.tunnel_rx_seq;
         const uint32_t nt_seq = nt.seq;
         const uint32_t nt_hash = nt.type_hash;
+        // A client asks only once its own game has the player in place, and says so with its next position, which can come later or get lost.
+        // Entering and leaving a building needs no place: the game's handler takes the member and the room. A refused entry would leave the
+        // count of that room one too low once the player leaves.
+        const bool early_room = !s->placed && nt_hash == layout::kMsgHashReqRoom;
         ledger::Event le;
         le.slot = static_cast<unsigned>(slot);
         le.type = nt.type_hash;
@@ -497,7 +501,7 @@ void Server::on_message(const wl::Event& e) {
             why = "wrong session, snapshot or epoch";
         else if (!seq_fresh)
             why = "stale or duplicate tunnel sequence";
-        else if (!s->streaming || s->awaiting || !s->placed || s->absent)
+        else if (!s->streaming || s->awaiting || s->absent || (!s->placed && !early_room))
             why = "player not ready";
         else if (!msg_policy::to_server(nt.type_hash))
             why = msg_policy::why_closed(nt.type_hash);
@@ -505,6 +509,7 @@ void Server::on_message(const wl::Event& e) {
             why = "liquid origin on a request that is not a contextual ChangeBlock";  // never paired with a wheel cast
         else if (tunnel::push_incoming(static_cast<unsigned>(slot), std::move(nt), &why)) {
             stream.tunnel_rx_seq = nt_seq;
+            if (early_room) NXLOG_I(kTag, "server: room request of slot %d seq=%u taken before its first placed position", slot, nt_seq);
             return;
         }
         if (stream_match && seq_fresh && s->streaming && ledger::reply_type(nt_hash)) {

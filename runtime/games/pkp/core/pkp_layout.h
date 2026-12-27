@@ -84,6 +84,8 @@ constexpr uint64_t kSeenFromScript = V300(0x501188, 0x4ab268);
 constexpr uint64_t kGameState = M(0x36e3c50);     // the game state (stage, session)
 constexpr uint64_t kStateStage = V300(0x30ull, 0x18ull);           // game state: u8, the stage the player is in
 constexpr uint64_t kStateStageReady = 0x12;      // game state: u8, set once the stage is up; the cell writers ask the host only then
+// game state: u32 whose world the stage was entered as, from the trip request: 0 the player's own, 1 another's, 2 a Cloud Island. Logged.
+constexpr uint64_t kStateWorldKind = V300(0x40ull, 0x28ull);
 constexpr uint64_t kStateSession = V300(0xb0ull, 0x90ull);       // game state: u8 Link Play session bits (kSession*); 0 offline
 constexpr uint64_t kStateOwnBag = 0x11;          // game state: u8, bit 0 set: the bag selectors 0x2ecc04 / 0x2e70e0 take the offline bag
                                                  // even in a visit (coop-v2 P0-RE 0x2e70e0)
@@ -212,11 +214,17 @@ constexpr uint64_t kPlayerCarried = V300(0x2300ull, 0x21c0ull);
 constexpr uint64_t kCarriedKind = 0x1ac, kCarriedBlock = 0x1ae, kCarriedPart = 0x1b0, kCarriedItem = 0x1b2, kCarriedItemExtra = 0x1b4;
 constexpr uint64_t kCarriedView = 0x1e1;   // u8 x 5
 constexpr uint16_t kCarriedBlocks = 2048, kCarriedParts = 4096, kCarriedItems = V300(0x1770u, 0x11f8u);   // numbers 1 .. below each are valid
+// The part of a player that runs the air bubble around its head under water: u8 +kWaterIn, the player is in water (its own game works it
+// out each frame), u8 +kWaterBubble, the bubble's state (0 none, 1 appearing, 2 there, 3 popping). kPlayerBubbleStep(part, s0 = dt) is the
+// state's per-frame step; it reads +kWaterIn.
+constexpr uint64_t kPlayerWater = V300(0x55f0ull, 0ull), kWaterBubble = 0x62, kWaterIn = 0x66;
+constexpr uint64_t kPlayerBubbleStep = V300(0x4622b0ull, 0ull);
 // Another player's form: the game's own online record only sets the wanted form and "change at once" through two
 // player virtuals; the player's per-frame step then asks for the form (kFormRequestWrite), rebuilds the body (kFormRebuild(player)) and, once
 // the model is there, ends the request and fades the body in (kFormSettle(player, requested form)) (verified static).
 constexpr uint64_t kPlayerVtWantedForm = V300(0x378, 0x360), kPlayerVtSetWantedForm = V300(0x380, 0x368), kPlayerVtFormAtOnce = V300(0x388, 0x370), kPlayerVtSetFormAtOnce = V300(0x390, 0x378);
 constexpr uint64_t kFormRebuild = V300(0x320f20, 0x2f2058), kFormSettle = V300(0x321a40, 0x2f2b20);
+constexpr uint64_t kFormRequestWaits = 0x16;   // u8 in the request block: a request is not done yet
 constexpr uint64_t kFormRequestForm = 0x10, kFormRequestMotion = 0x12;   // u16 in the request block (player + kFormRequest)
 constexpr uint64_t kPlayerCharaRef = V300(0x19d0, 0x18b0);                             // -> the character the body plays; 0 while there is none
 constexpr uint64_t kPlayerFormMotion = V300(0x2624ull, 0x2474ull);                           // u16: the change's motion, copied here after the rebuild
@@ -824,6 +832,12 @@ constexpr uint64_t kMinigame = M(0x36e3c28), kMinigameHalves = M(0xe2118), kMini
 constexpr uint64_t kRoomMgr = M(0x36fb930), kRoomSeq = 0x4810, kRoomSeqSize = 0x80;
 constexpr uint64_t kRoomSeqState = 0x60, kRoomSeqAnswer = 0x64, kRoomSeqKey = 0x44, kRoomSeqTimer = 0x6c;
 constexpr uint32_t kRoomSeqIdle = 0x14;
+constexpr uint64_t kRoomSeqSign = 0x70;   // u8: the wait took long, so the loading sign is up; step 6 then waits until it can be taken away
+// Step 6 of an entry waits for a new scan of what stands around the player: kRoomScanStep(scan, w1 0, w2 0) does one step, scan =
+// *(main + kFieldMgr) + kRoomScan + p * kRoomScanSize, u32 + kRoomScanState 0..3, 3 for one frame only, then from 0 again (about 28 steps).
+// In play only the world step calls it. It writes its own scan and nothing else (0xa57d20 and all it calls read, verified static).
+constexpr uint64_t kRoomScanStep = V300(0xa57d20, 0), kRoomScan = V300(0x341710, 0), kRoomScanSize = 0x8c, kRoomScanState = 0x10;
+constexpr uint32_t kRoomScanDone = 3;
 // State 4 of room enter (0xa249c8 in 3.0.0 / 0x95a608 in 2.0.1a; #1297) waits on chunk ready in **(main + kGotChunkMesh) and four
 // load-gate bytes in *(main + kMotionPackMgr) (bytes 0..2 outside 1..32, byte 3 > 4).
 constexpr uint64_t kChunkTableOff = 0x6000030, kChunkReadyOff = 0x600d070, kChunkSlotStride = 0xc040;
@@ -835,6 +849,15 @@ constexpr float kRoomBandX = 76800.0f, kRoomBandZ = 89600.0f;
 // +0x38 u32 room, +0x40 u8 kind 0 enter / 1 leave / 2) and a member's AccessRoom_Response apply 0x54e0ac(msg: +0x34 u32 room,
 // +0x38 u8 result, +0x39 u8, +0x3a u8 granted); the answer setter 0x95d120(seq, w1, w2).
 constexpr uint64_t kRoomEnter = M(0x83fa80), kRoomLeave = M(0x841180), kRoomAskHost = M(0x5b2844), kRoomAnswer = M(0x5b2b0c), kRoomAnswerSet = M(0xa274e0);
+// Steps 10..19 of a sequence leave a room. The answer setter takes any answer while a sequence is not idle, whichever request it is for.
+constexpr uint32_t kRoomSeqLeaving = 10;
+// Sequence + kRoomSeqRoom: u32 room number - 1. Only the answer writes it for an entry the host was asked about (0 until then); an entry the
+// game began alone has it from the start.
+constexpr uint64_t kRoomSeqRoom = 0x4c;
+// How many are in each room, on the host: room manager + kRoomCounts + (room - 1) * kRoomCountSize: u8 how many, then one u8 per member that
+// is 1 while that member counts. Rooms 1..kRoomCountRooms. The enter handler adds one, the leave handler takes one without a check.
+constexpr uint64_t kRoomCounts = V300(0x4910, 0), kRoomCountSize = 5;
+constexpr uint32_t kRoomCountRooms = 50;
 // What else the cleanup releases for its slot (RE: CAMERA-HOLD-RE). The slot hold table T = *(main + kSlotHolds), row = T + slot * kSlotHoldRow:
 // kSlotHoldCount entries of {u8 flag at row + kSlotHoldFlag + 8 i, u32 kind at row + kSlotHoldKind + 8 i}, u8 row + kSlotHoldTop the entry
 // 0x10a2c4 picked as the top one. A script command sets one (0x43b0e0 -> 0xc8b68, kind 6); kSlotHoldRelease(slot, s0 -1.0) clears the
@@ -1780,6 +1803,17 @@ constexpr uint64_t kStatusPanelOpen = M(0xb786f0), kStatusPanelClose = M(0xb7879
 // Talk-replay census (R15-TALK-REPLAY-CENSUS.md): server heap pointers in the runner image (must be zeroed on the client),
 // actor resolve/find for cue null-checks, and closers for commands that leave UI/camera/fade active or are aborted mid-wait.
 constexpr uint64_t kRunnerActorArray = 0x1a88, kRunnerActorCount = 0x1a90;
+// The array always points at its own runner + kRunnerActorStore (set once by the runner's constructor 0x4cd440): 8 u16 actor ids. The word
+// after the count (+0x1a98) is the room, always 8, not a length: a reader (0x4bb3f0) that finds room takes entry 0 even with a count of 0.
+constexpr uint64_t kRunnerActorStore = 0x1aa0;
+// The same pattern for the list of who takes part (6 u16 actor ids): the constructor points it at its own runner + kRunnerPartStore.
+constexpr uint64_t kRunnerPartArray = 0x1ae0, kRunnerPartStore = 0x1af8;
+// Other 8-byte words of the runner that can hold addresses of its process (the constructor sets each to 0). The text code reads none.
+constexpr uint64_t kRunnerPointerWords[] = {0x1ad8, 0x1b28, 0x1cb0, 0x1fa8};
+// The runner's two hash tables {offset, bytes}, header and storage: their links and buckets are addresses inside their own runner, which the
+// constructor sets. The text code reads neither.
+struct RunnerTable { uint64_t at, bytes; };
+constexpr RunnerTable kRunnerTables[] = {{0x1b30, 0x130}, {0x1cb8, 0x268}};
 constexpr uint64_t kRunnerNewActor = 0x1514;   // u32: the actor id of the creature command proto::kMakesCreature made
 constexpr uint64_t kActorResolve = M(0x4a0460), kActorFind = M(0x2a8384);
 // The highest actor code a camera cue's arg resolves to an actor (R15: codes 1024..1057 go 0x456814 -> kActorFind); the cue check
@@ -1883,6 +1917,15 @@ constexpr uint32_t kContestRows = V300(0x258f30, 0), kContestRowSize = V300(0x10
 constexpr uint32_t kComfortOwn = 0xa2150u, kComfortSize = 0x610u;
 constexpr uint32_t kComfortEnd = kComfortOwn + kCharaCount * kComfortSize;
 constexpr uint32_t kComfortHostCopy = V300(0x1535028u, 0x1564d58u);
+// RequestCharacterOwnership_Response: + kOwnershipCreature the creature's id, + kOwnershipPlaces u8[3][4] how much it carries per comfort
+// group: places of the "Exist" list, places of the "Use" list, and entries of a third list of u16 numbers (their meaning is not established).
+// Its receiver rewrites that creature's comfort record in a visitor's copy. The creature's record number: the body the id names (kActorFind),
+// a class whose vt + kActorVtHasCreatureData says so, then u32 + kCreatureDataChara of what vt + kActorVtCreatureData returns. The receiver's
+// last write goes by a second number there, u32 + kCreatureDataSecond.
+constexpr uint32_t kOwnershipResponse = 0x06eea045u;
+constexpr uint64_t kOwnershipCreature = V300(0x44, 0), kOwnershipPlaces = V300(0x112, 0);
+constexpr uint64_t kActorVtHasCreatureData = V300(0x1d8, 0), kActorVtCreatureData = V300(0x420, 0);
+constexpr uint64_t kCreatureDataChara = V300(0x32a8, 0), kCreatureDataSecond = V300(0x3634, 0);
 inline constexpr SharedRegion kSharedRegions[] = {
     {kFriendOwn, kFriendOwn + kFriendCount * kFriendSize, "friendship (one record per creature)", true},
 #if PKP_GAME_BUILD == 300
@@ -2023,6 +2066,8 @@ constexpr uint64_t kRunnerAnswer = 0x1fec, kRunnerSubject = 0x1a86;
 constexpr uint64_t kRunnerDexCreature = V300(0x1558, 0);   // runner + u32: the creature whose card 0x25 opens when its script names none
 // The part of a runner a script works in, from here to kRunnerSlot; before it are the runner's own table and state words.
 constexpr uint64_t kRunnerPlayFrom = kRunnerNext + 4;
+// Script register/work area after the 32 tracks (0x38 + 32 * 0xa0 = 0x1438 .. kRunnerSlot): read by text-tag getters.
+constexpr uint64_t kRunnerRegsFrom = 0x1438, kRunnerRegsBytes = kRunnerSlot - kRunnerRegsFrom;
 
 // World server P6c (modding-docs world-server/P6-NOTES.md P6c). The workbench crafting screen (UI class 0xe3, one instance, vtable
 // pointer main + kCraftScreenVtable): per frame kCraftScreenFrame(x0 screen) while shown; + kCraftScreenState u32 (1 browsing, 6 the
@@ -2380,6 +2425,11 @@ constexpr uint64_t kDreamReturnStage = V300(0x75f7c2ull, 0x7416daull);
 // When 0, 0xb3480 uses normal area entrance / 0x6ffb90 safe arrival and 0x24316c skips event 0xeb2.
 constexpr uint64_t kStateArriveHome = V300(0x52ull, 0x38ull);
 constexpr uint64_t kHomeRecord = V300(0xa54360ull, 0xa316a0ull);
+// Without a session 0x25fd40 queues event 0x1070 when the record's u16 +0 is set, else 0xeb2: no home, or one known by its building (+4) only.
+// The home manager *(main + kHomeManager): the stage arrival only works out the place (f32 x, y, z at + kHomePlace); a command in the script
+// of either event (0x4910dc) moves the player there: into the building (u8 + kHomeInBuilding, its room number at + kHomeRoom) or by a warp.
+// The command then waits for the room sequence, for u8 + kHomeRoomsWait == 0, for the ground's mesh and for the player's form request.
+constexpr uint64_t kHomeManager = M(0x36e8020), kHomePlace = 0x50, kHomeRoom = 0x90, kHomeInBuilding = 0x94, kHomeRoomsWait = 0x47;
 // ---- World server H14: crafting result replay (world/client/pkp_world_craft.*, world/server/pkp_world_craft.*) ----
 // kCraftExecute(x0 workbench, w1 recipe_id 1..1499, w2 count, w3 consume, w4 skip_online): runs local craft, updates
 // craft count (R+kCraftCountSave), challenge progress (kChallengeCraft), and reports (kCraftReport).
@@ -3263,6 +3313,10 @@ constexpr uint64_t kGimmickReplyBlock = 0xb0, kGimmickReplyLargeBlock = 0x30, kG
 constexpr uint64_t kGimmickOwnerCell = 0x34, kGimmickOwnerType = 0x38, kGimmickOwnerMember = 0x9e, kGimmickOwnerIndex = 0x9f, kGimmickOwnerTake = 0xa0;
 constexpr uint32_t kMsgHashReqRoom = 0x22e55441u, kMsgHashRespRoom = 0x1ee62f9fu, kMsgHashReqCollider = 0x3a077380u, kMsgHashRespCollider = 0x23c671aau;
 constexpr uint64_t kRoomReqMember = 0x34, kColliderReqMember = 0x36;
+// AccessRoom_Request: u32 room, u32 the room left (kind 2 only, else 0), u8 kind. Its answer: u32 room, u8 kind, u8 others were inside, u8 granted.
+constexpr uint64_t kRoomReqRoom = 0x38, kRoomReqLeft = 0x3c, kRoomReqKind = 0x40;
+constexpr uint64_t kRoomRespRoom = 0x34, kRoomRespKind = 0x38, kRoomRespOthers = 0x39, kRoomRespGranted = 0x3a;
+constexpr uint8_t kRoomKindEnter = 0, kRoomKindLeave = 1, kRoomKindChange = 2;
 // What the game's own member departure runs for rooms and for the things one player at a time can use: (manager, member), host only.
 constexpr uint64_t kRoomMemberLeave = V300(0xa310c0, 0x966c60);
 constexpr uint64_t kColliderRoot = M(0x36e3e48), kColliderTable = V300(0x3429e0, 0x327760), kColliderMemberLeave = V300(0xa5e7cc, 0x993d0c);
@@ -3563,6 +3617,21 @@ constexpr uint64_t kTradeMark = V300(0x41, 0), kTradeWareSent = V300(4, 3);   //
 // The native specialty check takes a pointer to the actor id and the specialty number.
 constexpr uint64_t kActorHasSpecialty = V300(0x2acc20, 0);
 constexpr uint32_t kTradeSpecialty = 12;
+// Why a creature that can trade does not open its stand; only read, for the log. kMaySell(&u16 actor id, room, w2, w3) -> bit 0: the game lets
+// it. (0, 1, 0) is how the game asks before it picks the shop activity; its choice inside a building asks (room, 0, 2 or 3), which counts other
+// wares and with a room also asks about the room. Its reasons are among these: + kStandWait f32 s of the stand part, over at 0 (w2 = 1 only); in
+// kTrades' record + kTradeSoldOut u8, + kTradeCount2 u8, + kTradeStamp u32 and + kTradeStopped u8 (names likely); 6 in the state byte + kActivityHold.
+// The control block (kActivityControl): + kControlJob u16 and its u8 + kControlJobMode, + kControlSkipSearch u8 no search for a room, and
+// + kControlRooms 2 x u8 the rooms it found. Save root + kRoomPlan + chara * kRoomPlanSize: where it is and wants to be, + kRoomPlanRoom u32,
+// + kRoomPlanKind u8 (2 or 3: in a room), + kRoomPlanWant and + kRoomPlanWant2 u8. Activity kActivityShop keeps the stand, kActivityEnter
+// goes into the building first.
+constexpr uint64_t kMaySell = V300(0x4b6e0, 0), kStandWait = V300(0x18, 0);
+constexpr uint64_t kMaySellInside[] = {2, 3};
+constexpr uint64_t kTradeSoldOut = V300(0x32, 0), kTradeCount2 = V300(0x33, 0), kTradeStamp = V300(0x34, 0), kTradeStopped = V300(0x40, 0);
+constexpr uint64_t kActivityHold = V300(0xda0, 0), kControlJob = V300(0x366, 0), kControlJobMode = V300(0x36c, 0);
+constexpr uint64_t kControlSkipSearch = V300(0x716, 0), kControlRooms = V300(0x717, 0);
+constexpr uint64_t kRoomPlan = V300(0x7ca598, 0), kRoomPlanSize = 0x20, kRoomPlanWant = 8, kRoomPlanRoom = 0xc, kRoomPlanKind = 0x10, kRoomPlanWant2 = 0x19;
+constexpr uint8_t kActivityShop = V300(0x5e, 0), kActivityEnter = V300(0x42, 0);
 constexpr uint64_t kStandRead = V300(0x2d44a0, 0x2aa4a0), kWaresRead = V300(0x2d8ec0, 0x2ae940), kStandStep = V300(0x2c2df8, 0x2998e4);
 constexpr uint8_t kStandChange = V300(0x1b, 0x1a), kWaresChange = 0x23;
 constexpr uint64_t kStandClass = V300(0x33d7830, 0x326aba8), kStandLeaveSlot = 0x138;
@@ -3589,7 +3658,7 @@ constexpr uint32_t kShopUi = 0x10f, kShopEntryMax = 0x7ff;
 // The ordinary world's daily lineup. Quest 24 grants the flag when it closes. See SHOP-DAILY-1577-300.md.
 constexpr uint32_t kShopDailyQuest = 24, kShopDailyFlag = 127;
 constexpr uint64_t kShopDailySlots = V300(0x6cc9cc, 0x6b77bc), kShopDailyDay = V300(0x6cca80, 0x6b7870);
-constexpr uint32_t kShopDailyCount = 15, kShopDailyStride = 12;
+constexpr uint32_t kShopDailyCount = 15, kShopDailyStride = 12, kShopDailyCondition = 4;   // a slot: u16 entry, u32 + 4 its condition row
 constexpr uint64_t kShopPurchases = V300(0x6c3918, 0x6ae708);
 constexpr uint32_t kShopPurchaseStride = 8, kShopListedBit = 4;
 constexpr uint64_t kShopUiEntry = 0xa8;                            // u16 the entry the screen is open for
@@ -3614,6 +3683,7 @@ constexpr uint64_t kShopHintHabitat = V300(0xf7f6dc, 0xe89e5c);    // (entry) ->
 constexpr uint64_t kItemCategory = V300(0xba1a90, 0xabbd90);       // (item id) -> its category
 constexpr uint32_t kItemCategoryHint = 0xe, kItemCategoryPiece = 0xd, kItemCategoryAnyHint = 0x10;   // any: the game picks an unknown habitat
 constexpr uint64_t kShopVisitorMay = V300(0xf82e80, 0xe8d428);     // (entry or 0) -> bit 0: a visitor may use the shop. Only the PC menu's button asks, with 0
+constexpr uint64_t kShopRowShown = V300(0xf7bd14, 0xe86494);       // (entry, page or 0 for any) -> bit 0: the shop's list has the entry
 constexpr uint64_t kShopSoloOnly = M(0xf7cae0);       // (entry) -> bit 0: the lists leave it out while the game is online
 constexpr uint64_t kItemScene = V300(0x4b6940, 0x4676c0);          // (slot, event): queues the scene a bought upgrade or building kit starts
 // What a buy or a claim can change besides the bag and the money: from the stock and the challenges to the histories and the lists'
@@ -3694,6 +3764,8 @@ constexpr uint64_t kPlacedHabitatWrite = V300(0xa7e8d8, 0x9b3538), kPlacedHabita
 constexpr uint64_t kHabitatWrite = V300(0xa23fd4, 0x959c14), kHabitatRead = V300(0xa240c0, 0x959d00);
 constexpr uint32_t kArrivalRows = 20, kHabitatRows = 0x400;
 constexpr uint64_t kArrivalFirst = 0x2e0, kArrivalSize = V300(0x70, 0x60), kArrivalCreature = V300(0x30, 0x24);   // u16 the creature that waits, 0: no arrival
+// For the log: the row's world position (3 floats) and three byte marks its reader acts on. 0: not read on this version.
+constexpr uint64_t kArrivalAt = V300(0x10, 0), kArrivalMarkA = V300(0x32, 0), kArrivalMarkB = V300(0x64, 0), kArrivalMarkC = V300(0x65, 0);
 // Meeting the creature that waits there. A visitor asks (row, member, u8 1 take / 0 give back), the host's receiver gives the row to the first
 // who asks: kArrivalClaim(manager, row, &u8 member, take) -> bit 0. Row + kArrivalHolder u8: who has it, 0xff nobody. Then
 // kArrivalMeet(manager, row, 1, lane) queues the scene. A visitor's receiver calls it on a yes and unlocks the player whatever it returns.

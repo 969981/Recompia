@@ -25,6 +25,7 @@
 #include "world/server/pkp_world_item_search.h"
 #include "world/server/pkp_world_party_sync.h"
 #include "world/server/pkp_world_reservations.h"
+#include "world/server/pkp_world_room_count.h"
 #include "world/server/pkp_world_story_notices.h"
 #include "world/server/pkp_world_strength.h"
 #include "world/server/pkp_world_talks.h"
@@ -550,6 +551,8 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
         uint32_t sub_info = 0;
         admission::TerrainTarget terrain;
         std::vector<uint8_t> rides;   // a handcar request: the rides before it
+        int room_before = -1, left_before = -1;   // a room request: how many were counted in the room, and in the one left for it
+        bool room_member = false;                 // and whether this player was
         bool relayed = false;
         std::vector<uint8_t> relay_payload;
         const bool item_request = net_codec::is_item_request(pkt.type_hash);
@@ -605,6 +608,13 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
                     made_count = guest::rd<uint16_t>(body + L::kResUseCraftCountBodyOff);
                 }
                 return admission::item(s.base, slot, pkt, msg, slot_loaded[slot] ? &slot_bags[slot] : nullptr, why);
+            }
+            if (pkt.type_hash == L::kMsgHashReqRoom) {
+                sub_info = guest::rd<uint32_t>(msg + L::kRoomReqRoom);
+                room_before = room_count::inside(s.base, sub_info);
+                left_before = room_count::inside(s.base, guest::rd<uint32_t>(msg + L::kRoomReqLeft));
+                room_member = room_count::counted(s.base, sub_info, slot);
+                return true;
             }
             if (pkt.type_hash == L::kMsgHashReqPickParts) {
                 sub_info = guest::rd<uint32_t>(msg + L::kPickPartsCellOff);
@@ -676,6 +686,21 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
                 if (g_scope.accepted) talks::meet(slot, static_cast<uint8_t>(sub_info));
             }
             if (pkt.type_hash == L::kMsgHashReqNpcTask) building::job_answered(slot, msg, g_scope.accepted);
+            if (pkt.type_hash == L::kMsgHashReqRoom) {
+                const uint8_t kind = guest::rd<uint8_t>(msg + L::kRoomReqKind);
+                const bool leaves = kind == L::kRoomKindLeave, wrong = room_member != leaves;
+                static uint32_t asked = 0;
+                if (const uint32_t n = ++asked; wrong || n <= 200 || n % 25 == 0)
+                    NXLOG_I(kTag, "rooms: slot %u seq=%u %s room %u: %s, %d counted there before, %d now%s; request %u", slot, pkt.seq,
+                            leaves ? "leaves" : kind == L::kRoomKindChange ? "changes to" : "enters", sub_info,
+                            g_scope.accepted ? "granted" : "refused by the game", room_before, room_count::inside(s.base, sub_info),
+                            !wrong ? "" : leaves ? "; THIS PLAYER WAS NOT COUNTED THERE" : "; this player was counted there already", n);
+                if (kind == L::kRoomKindChange) {
+                    const uint32_t left = guest::rd<uint32_t>(msg + L::kRoomReqLeft);
+                    NXLOG_I(kTag, "rooms: slot %u seq=%u left room %u for it, %d counted there before, %d now", slot, pkt.seq, left, left_before,
+                            room_count::inside(s.base, left));
+                }
+            }
             if (pkt.type_hash == L::kMsgHashTram) {
                 if (g_scope.tram_refused)
                     NXLOG_I(kTag, "tram: slot %u seq=%u refused by the game (kind %u -> reply %u)", slot, pkt.seq, sub_info, g_scope.tram_refuse_kind);
@@ -710,7 +735,7 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
             NXLOG_W(kTag, "server tunnel: slot=%u seq=%u %s (sub=0x%x) still not ready after %.1f s: refused", slot, pkt.seq,
                     net_codec::type_name(pkt.type_hash), sub_info, static_cast<double>(now - item.not_ready_since_ns) / 1e9);
         }
-        terrain.finish(s.base, slot, pkt, ok, res);
+        terrain.finish(s.base, slot, pkt, ok, res, why);
         const uint64_t rx_n = ++s.rx_total;
         if (!ok) {
             ++s.rx_rejected;
@@ -915,6 +940,7 @@ void drain_with_actions(actions::Out* actions_out, bool* has_actions, std::vecto
 void game_frame(::Ctx* c, bool stage_up) {
     State& s = st();
     if (!s.base || !L::kNetReliableSend) return;
+    admission::flush_water_casts();
     const bool want = stage_up && !s.travelling.load(std::memory_order_acquire);
     if (!want) {
         if (tunnel_session::active())

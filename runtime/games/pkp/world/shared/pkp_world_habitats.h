@@ -56,6 +56,9 @@ std::vector<uint8_t> handcar_rows(uint64_t base);   // the game's rows of rides 
 struct Arrival {
     uint32_t habitat = 0;
     uint16_t creature = 0, cell[3] = {};
+    float at[3] = {};                            // where it is in the world; zero where the row's position is not read
+    uint8_t marks[3] = {};                       // the row's marks (kArrivalMarkA..C); zero where they are not read
+    bool operator==(const Arrival&) const = default;
 };
 Arrival arrival(uint64_t base, uint32_t row);
 

@@ -203,7 +203,7 @@ void load(uint64_t r, const proto::Present& p) {
     guest::wr<uint64_t>(r + p.track + L::kTrackRunner, r);
     guest::wr<uint64_t>(r + p.track + L::kTrackScript, 0);
     guest::wr<uint32_t>(r + p.track + L::kTrackCommandIndex, 0);
-    guest::wr<uint64_t>(r + L::kRunnerActorArray, 0);
+    guest::wr<uint64_t>(r + L::kRunnerActorArray, r + L::kRunnerActorStore);   // no actors, and never a read from address 0
     guest::wr<uint32_t>(r + L::kRunnerActorCount, 0);
     guest::wr<uint64_t>(r + L::kRunnerObject, 0);
 }

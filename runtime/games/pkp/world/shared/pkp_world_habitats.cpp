@@ -176,6 +176,13 @@ Arrival arrival(uint64_t base, uint32_t row) {
     const uint64_t at = list + L::kArrivalFirst + uint64_t{row} * L::kArrivalSize;
     a.habitat = guest::rd<uint32_t>(at);
     a.creature = guest::rd<uint16_t>(at + L::kArrivalCreature);
+    if (L::kArrivalAt)
+        for (unsigned i = 0; i < 3; ++i) a.at[i] = guest::rd<float>(at + L::kArrivalAt + 4 * i);
+    if (L::kArrivalMarkA) {
+        a.marks[0] = guest::rd<uint8_t>(at + L::kArrivalMarkA);
+        a.marks[1] = guest::rd<uint8_t>(at + L::kArrivalMarkB);
+        a.marks[2] = guest::rd<uint8_t>(at + L::kArrivalMarkC);
+    }
     if (a.habitat <= L::kHabitatRows)
         for (unsigned i = 0; i < 3; ++i)
             a.cell[i] = guest::rd<uint16_t>(root + L::kHabitatRecords + uint64_t{a.habitat} * L::kHabitatRecordSize + L::kHabitatRecordCell + 2 * i);

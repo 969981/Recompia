@@ -15,6 +15,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "hid_shm.h"
@@ -383,6 +384,48 @@ void forward_vibration(uint32_t h, const VibValue& v) {
     vibration_dispatch(static_cast<uint32_t>(slot), static_cast<int>(hand), out);
 }
 
+// The start of a rumble: a handle that was silent and gets a strength. Logged with the command, to tell which rumbles a title asks for.
+// At most kVibStartLines lines a second.
+constexpr uint32_t kVibStartLines = 5;
+struct VibStart {
+    uint32_t count = 0, handle = 0;   // count: the handles that started in this call; handle and value: the first of them
+    VibValue value;
+};
+
+// st().mu held, before the new value is stored.
+void note_vib_start(const HidState& s, uint32_t h, const VibValue& v, VibStart& out) {
+    if (v.amp_low <= 0 && v.amp_high <= 0) return;
+    const auto it = s.vibration.find(h);
+    if (it != s.vibration.end() && (it->second.amp_low > 0 || it->second.amp_high > 0)) return;
+    if (!out.count++) {
+        out.handle = h;
+        out.value = v;
+    }
+}
+
+// Called with no lock held.
+void log_vib_start(const ipc::Request& req, const VibStart& start) {
+    if (!start.count) return;
+    static std::mutex mu;
+    static uint64_t second = 0;
+    static uint32_t lines = 0, left_out = 0;
+    uint32_t before = 0;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (const uint64_t s = hidsvc::now_ns() / 1'000'000'000ull; s != second) second = s, lines = 0;
+        if (lines >= kVibStartLines) {
+            ++left_out;
+            return;
+        }
+        ++lines;
+        before = std::exchange(left_out, 0);
+    }
+    NXLOG_I("hid", "rumble starts (command %u): %u handle(s), first %08x pad slot %d side %u, low %.2f at %.0f Hz, high %.2f at %.0f Hz, %u starts "
+            "not logged before this",
+            req.cmd, start.count, start.handle, slot_of_handle(start.handle), decode_handle(start.handle).position, start.value.amp_low,
+            start.value.freq_low, start.value.amp_high, start.value.freq_high, before);
+}
+
 // SendVibrationValues (206) and SendVibrationValues2 (214): two buffers, an array of handles (u32) and an array of VibrationValue (16
 // bytes each), at most 16 entries. Stored and forwarded unless the batch equals the last one and the sink is the same (HidState::
 // last_vib_batch): the game repeats an unchanged batch on every rumble update.
@@ -397,6 +440,7 @@ void send_vibration_values(ipc::Request& req, bool log_214) {
         buf_read(vb, values, n * 16ull);
     }
     const uint64_t sink = vibration_sink_gen();
+    VibStart start;
     {
         HidState& s = st();
         std::lock_guard<std::mutex> lk(s.mu);
@@ -408,7 +452,10 @@ void send_vibration_values(ipc::Request& req, bool log_214) {
         if (last.valid && last.sink_gen == sink && last.n == n && std::memcmp(last.handles, handles, n * 4ull) == 0 &&
             std::memcmp(last.values, values, n * 16ull) == 0)
             return;
-        for (uint32_t i = 0; i < n; ++i) s.vibration[handles[i]] = values[i];
+        for (uint32_t i = 0; i < n; ++i) {
+            note_vib_start(s, handles[i], values[i], start);
+            s.vibration[handles[i]] = values[i];
+        }
         last.valid = true;
         last.n = n;
         last.sink_gen = sink;
@@ -416,6 +463,7 @@ void send_vibration_values(ipc::Request& req, bool log_214) {
         std::memcpy(last.values, values, n * 16ull);
         for (uint32_t i = 0; i < n; ++i) forward_vibration(handles[i], values[i]);
     }
+    log_vib_start(req, start);
 }
 
 // ---- commands ---------------------------------------------------------------------------------------------------------------------------
@@ -696,12 +744,15 @@ void setup_hid(ipc::Service& svc) {
         v.freq_low = req.arg<float>(8);
         v.amp_high = req.arg<float>(12);
         v.freq_high = req.arg<float>(16);
+        VibStart start;
         {
             std::lock_guard<std::mutex> lk(st().mu);
+            note_vib_start(st(), h, v, start);
             st().vibration[h] = v;
             st().last_vib_batch.valid = false;   // a later batch equal to the last one must still reach the pad
             forward_vibration(h, v);
         }
+        log_vib_start(req, start);
         return 0;
     });
     svc.add_cmd(202, "GetActualVibrationValue", [](ipc::Request& req, ipc::Response& rsp) -> uint32_t {

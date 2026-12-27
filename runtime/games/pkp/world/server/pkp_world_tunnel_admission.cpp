@@ -6,12 +6,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <unordered_map>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "nxrt/qpc.h"
 #include "world/server/pkp_world_dirty.h"
 #include "world/server/pkp_world_strength.h"
 #include "world/shared/pkp_world_cells.h"
@@ -42,6 +44,44 @@ struct CastGuard {
 std::array<CastGuard, players::kSlots> g_casts{};
 
 constexpr uint16_t kPartIdMax = 4095;
+
+// For the log: what became of the cells one Water Gun cast asked the server to wet. The line is written when the player's next cast
+// asks, or when this one has been quiet for kWaterQuietNs.
+struct WaterCast {
+    uint64_t epoch = 0, last_ns = 0;
+    uint32_t cast = 0, asked = 0, applied = 0;
+    std::map<std::string, uint32_t> refused;   // by reason
+};
+std::array<WaterCast, players::kSlots> g_water{};
+constexpr uint64_t kWaterQuietNs = 2'000'000'000ull;
+
+void log_water(unsigned slot, WaterCast& w) {
+    std::string reasons;
+    for (const auto& [why, n] : w.refused) reasons += (reasons.empty() ? ": " : "; ") + why + " x" + std::to_string(n);
+    NXLOG_I(kTag, "server tunnel: water cast slot=%u cast=%u ended: asked %u, applied %u, refused %u%s", slot, w.cast, w.asked, w.applied,
+            w.asked - w.applied, reasons.c_str());
+    w = {};
+}
+
+void count_water(unsigned slot, const proto::NativeTunnel& pkt, bool applied, const std::string& why) {
+    if (slot >= g_water.size() || !pkt.cast_serial) return;
+    WaterCast& w = g_water[slot];
+    if (w.asked && (w.epoch != pkt.epoch || w.cast != pkt.cast_serial)) log_water(slot, w);
+    w.epoch = pkt.epoch;
+    w.cast = pkt.cast_serial;
+    w.last_ns = qpc::now_ns();
+    ++w.asked;
+    if (applied) ++w.applied;
+    else ++w.refused[why];
+}
+
+// A request that water makes: a block to be wet, an object water changes, or an object a swing puts out.
+bool asks_water(const proto::NativeTunnel& pkt, uint64_t msg) {
+    if (pkt.type_hash == L::kMsgHashReplaceParts) return guest::rd<uint8_t>(msg + L::kReplacePartsWater) == 1;
+    if (pkt.type_hash == L::kMsgHashSyncPartsActivate) return pkt.cast_serial && !(guest::rd<uint8_t>(msg + L::kActivateDesired) & 1);
+    return pkt.type_hash == L::kMsgHashChangeBlock && !pkt.liquid_origin && !hits::breaks_block(msg) &&
+           (guest::rd<uint16_t>(msg + L::kChangeBlockDescriptor + L::kEditDescriptorFlags) & L::kTerrainEditWaterFlag);
+}
 
 // Harvest and use-up kinds whose receiver indexes the bag with a slot from the wire.
 constexpr uint64_t kTakesBagSlot = 1ull << 0x0d | 1ull << 0x0e | 1ull << 0x17 | 1ull << 0x18 | 1ull << 0x1b | 1ull << 0x20 | 1ull << 0x21 | 1ull << 0x22;
@@ -134,15 +174,20 @@ uint8_t TerrainTarget::broken_by(uint64_t base, unsigned slot, const proto::Nati
     return actor && guest::read(actor + L::kPlayerAbility, move) && move == L::kBrickBreakAbility ? move : L::kCutAbility;
 }
 
-void TerrainTarget::finish(uint64_t base, unsigned slot, const proto::NativeTunnel& pkt, bool dispatched, uint32_t result) const {
+void TerrainTarget::finish(uint64_t base, unsigned slot, const proto::NativeTunnel& pkt, bool dispatched, uint32_t result,
+                           const std::string& why) const {
     const bool activation = pkt.type_hash == L::kMsgHashSyncPartsActivate;
     if (!loaded) {
+        if (by_water) count_water(slot, pkt, false, why.empty() ? std::string("target not loaded on the server") : why);
         if (activation) log_activation(slot, pkt, *this, 0, false, "not loaded");
         return;
     }
     uint16_t after = 0;
     uint8_t upper = 0;
-    if (!cells::read(cells::world(base), cell.x(), cell.y(), cell.z(), &after, &upper)) return;
+    if (!cells::read(cells::world(base), cell.x(), cell.y(), cell.z(), &after, &upper)) {
+        if (by_water) count_water(slot, pkt, false, "the cell cannot be read after the request");
+        return;
+    }
     const auto record = placing::part_at(base, cell.x(), cell.y(), cell.z(), true);
     const auto anchor = placing::part_id(record);
     const bool active = record && (guest::rd<uint32_t>(record + L::kPartActivationWord) >> 31);
@@ -151,6 +196,9 @@ void TerrainTarget::finish(uint64_t base, unsigned slot, const proto::NativeTunn
                            activation ? anchor && anchor == requested_part && active == wanted :
                            changed;
     const bool correct = !dispatched || result || !confirmed;
+    if (by_water)
+        count_water(slot, pkt, !correct,
+                    !dispatched ? why : result ? "the game's result " + std::to_string(result) : std::string("no change to the cell"));
     if (changed && dirty::revision(cell.word) == cell.revision) dirty::committed(cell.word);
     if (correct) dirty::correct(slot, pkt.epoch, cell.word);
     if (activation) log_activation(slot, pkt, *this, anchor, active, !dispatched ? "refused, corrected" : correct ? "NOT APPLIED, corrected" : lit == active ? "same" : "applied");
@@ -158,6 +206,12 @@ void TerrainTarget::finish(uint64_t base, unsigned slot, const proto::NativeTunn
                     "terrain seq=%u cast=%u cell=%08x dispatched=%d result=%u block=%x->%x part=%x->%x active=%d->%d revision=%u->%u corrected=%d",
                     pkt.seq, pkt.cast_serial, cell.word, dispatched, result, block, after, part, anchor, lit, active,
                     cell.revision, dirty::revision(cell.word), correct);
+}
+
+void flush_water_casts() {
+    const uint64_t now = qpc::now_ns();
+    for (unsigned slot = 0; slot < g_water.size(); ++slot)
+        if (WaterCast& w = g_water[slot]; w.asked && now - w.last_ns >= kWaterQuietNs) log_water(slot, w);
 }
 
 void reset_casts(unsigned slot, uint64_t epoch) {
@@ -183,6 +237,7 @@ bool terrain(uint64_t base, unsigned slot, const proto::NativeTunnel& pkt, uint6
         target->requested_part = guest::rd<uint16_t>(msg + L::kActivatePart);
         target->wanted = guest::rd<uint8_t>(msg + L::kActivateDesired) & 1;
     }
+    target->by_water = asks_water(pkt, msg);
     if (!target->observe(base, cell)) return refuse(why, "target not loaded on the server");
     const uint64_t actor = players::in_slot(base, slot);
     if (!actor || !guest::ok(actor + L::kPlayerActorId, 2)) return refuse(why, "acting player not in the world");

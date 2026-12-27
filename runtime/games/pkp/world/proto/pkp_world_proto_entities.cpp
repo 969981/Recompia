@@ -50,7 +50,8 @@ std::vector<uint8_t> encode(const EntityState& s) {
     for (const EntityRow& e : s.rows) {
         w.u8(static_cast<uint8_t>(e.kind)).u16(e.key).f32(e.pos[0]).f32(e.pos[1]).f32(e.pos[2]).f32(e.heading);
         const bool carries = e.anim.carried.any();
-        w.u8(static_cast<uint8_t>(e.motion)).u8(static_cast<uint8_t>((e.flags & ~kEntityCarries) | (carries ? kEntityCarries : 0)));
+        w.u8(static_cast<uint8_t>(e.motion)).u8(static_cast<uint8_t>((e.flags & ~(kEntityCarries | kEntityInWater)) |
+                                                        (carries ? kEntityCarries : 0) | (e.anim.water ? kEntityInWater : 0)));
         w.u16(e.anim.form).u16(e.anim.motion).u16(e.anim.action).u8(e.activity.kind).u8(e.activity.mode).u8(e.photo_pose).u16(e.photo_partner).u16(e.thought);
         if (carries) put(w, e.anim.carried);
     }
@@ -87,6 +88,7 @@ bool decode(const uint8_t* body, size_t n, EntityState* s, std::string* why) {
         e.photo_pose = r.u8();
         e.photo_partner = r.u16();
         e.thought = r.u16();
+        e.anim.water = (e.flags & kEntityInWater) != 0;
         if (e.flags & kEntityCarries) take(r, &e.anim.carried);
         if (!known(k) || !std::isfinite(e.pos[0]) || !std::isfinite(e.pos[1]) || !std::isfinite(e.pos[2]) || !std::isfinite(e.heading)) {
             *why = "entity row " + std::to_string(i) + " has kind " + std::to_string(k) + " or a position that is not a number";
@@ -165,7 +167,7 @@ std::vector<uint8_t> encode(const Position& p) {
     w.u32(p.seq).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.heading);
     const bool carries = p.anim.carried.any();
     w.u8(static_cast<uint8_t>((p.flags & ~(kPosCarries | kPosHolds)) | (carries ? kPosCarries : 0) | (p.hand_item ? kPosHolds : 0)));
-    w.u16(p.anim.form).u16(p.anim.motion).u16(p.anim.action);
+    w.u16(p.anim.form).u16(p.anim.motion).u16(p.anim.action).u8(p.anim.water);
     if (carries) put(w, p.anim.carried);
     if (p.hand_item) w.u16(p.hand_item);
     if (p.flags & kPosHasRay) {
@@ -184,6 +186,7 @@ bool decode(const uint8_t* body, size_t n, Position* p, std::string* why) {
     p->anim.form = r.u16();
     p->anim.motion = r.u16();
     p->anim.action = r.u16();
+    p->anim.water = r.u8();
     if (p->flags & kPosCarries) take(r, &p->anim.carried);
     if (p->flags & kPosHolds) p->hand_item = r.u16();
     if (p->flags & kPosHasRay) {

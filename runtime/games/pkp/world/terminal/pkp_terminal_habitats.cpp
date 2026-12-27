@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -20,6 +21,7 @@
 #include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_covers.h"
 #include "world/shared/pkp_world_habitats.h"
+#include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_shelves.h"
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_tunnel_session.h"
@@ -77,6 +79,35 @@ void papers_frame(::Ctx* c) {
         NXLOG_I(kTag, "wallpaper: the room of building %u shows its new papers: %u %u %u %u %u %u %u %u", now.room, now.on[0], now.on[1], now.on[2],
                 now.on[3], now.on[4], now.on[5], now.on[6], now.on[7]);
     g_papers = now;
+}
+
+// Shaking grass as this game has it before and after a row from the server, and how far its own player stands from it. Changes only.
+constexpr uint32_t kArrivalLines = 5;   // a second
+
+void log_arrival(uint32_t row, uint8_t parts, const hb::Arrival& was) {
+    const hb::Arrival now = hb::arrival(g_base, row);
+    if (now == was) return;
+    static uint64_t second = 0;   // game thread
+    static uint32_t lines = 0, left_out = 0;
+    if (const uint64_t s = qpc::now_ns() / 1'000'000'000ull; s != second) second = s, lines = 0;
+    if (lines >= kArrivalLines) {
+        ++left_out;
+        return;
+    }
+    ++lines;
+    const hb::Arrival& place = now.creature ? now : was;   // a cleared row may hold no place any more
+    float own[4] = {};
+    const uint64_t player = players::in_slot(g_base, 0);
+    const float away = L::kArrivalAt && player && players::position(player, own)
+                           ? std::hypot(place.at[0] - own[0], place.at[1] - own[1], place.at[2] - own[2])
+                           : -1.0f;
+    NXLOG_I(kTag,
+            "arrival: row %u applied (parts %u): habitat %u -> %u, creature %u -> %u, marks %u %u %u -> %u %u %u, at %.1f %.1f %.1f (cell %u %u "
+            "%u), own player %.1f away (-1: unknown), %u changes not logged before this",
+            row, unsigned(parts), was.habitat, now.habitat, unsigned(was.creature), unsigned(now.creature), unsigned(was.marks[0]),
+            unsigned(was.marks[1]), unsigned(was.marks[2]), unsigned(now.marks[0]), unsigned(now.marks[1]), unsigned(now.marks[2]), place.at[0],
+            place.at[1], place.at[2], unsigned(place.cell[0]), unsigned(place.cell[1]), unsigned(place.cell[2]), away, left_out);
+    left_out = 0;
 }
 
 // Story dig spots have no host event; their found bits come with the shared state. Clear any spot whose found bit is now set.
@@ -311,6 +342,8 @@ void step_one(::Ctx* c) {
     const hb::Buried before = buried ? hb::buried_item(g_base, m.row) : hb::Buried{};
     const bool cover = m.event == L::kGameEventCover;
     const unsigned cover_before = cover ? covers::object(g_base, m.row) : 0;
+    const bool arrival = m.event == L::kGameEventArrival;
+    const hb::Arrival arrival_before = arrival ? hb::arrival(g_base, m.row) : hb::Arrival{};
     bool ok = false;
     {
         wall::OwnerScope owner;   // the server's rows, and what the game derives from them
@@ -324,6 +357,7 @@ void step_one(::Ctx* c) {
         if (++g_failed <= 20) NXLOG_W(kTag, "habitats: event 0x%x row %u not applied: the game's list is not there", m.event, m.row);
         return;
     }
+    if (arrival) log_arrival(m.row, m.parts, arrival_before);
     if (const hb::Buried now = buried ? hb::buried_item(g_base, m.row) : hb::Buried{}; now != before)
         NXLOG_I(kTag, "habitats: buried item row %u: %s%s at cell %u %u %u -> %s%s at cell %u %u %u", unsigned(m.row), before.there ? "there" : "none",
                 before.glows ? ", glows" : "", unsigned(before.cell[0]), unsigned(before.cell[1]), unsigned(before.cell[2]), now.there ? "there" : "none",

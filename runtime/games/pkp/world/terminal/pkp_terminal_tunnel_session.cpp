@@ -210,9 +210,11 @@ bool activate(::Ctx* c, uint8_t member) {
     uint32_t mask_lo = 0;
     guest::read(gm + L::kGmMaskWord, mask_lo);
     log_session_byte(s.base, kTag);
-    NXLOG_I(kTag, "terminal tunnel: visitor session set (mask=0x%08x, above it 0x%02x, session_bits=0x%02x)", mask_lo,
+    uint32_t world_kind = ~0u;
+    guest::read(gm + L::kStateWorldKind, world_kind);
+    NXLOG_I(kTag, "terminal tunnel: visitor session set (mask=0x%08x, above it 0x%02x, session_bits=0x%02x, world kind %u)", mask_lo,
             static_cast<unsigned>(guest::rd<uint8_t>(gm + L::kGmMaskWord + 4)),
-            static_cast<unsigned>(guest::rd<uint8_t>(gm + L::kStateSession)));
+            static_cast<unsigned>(guest::rd<uint8_t>(gm + L::kStateSession)), world_kind);
     return true;
 }
 

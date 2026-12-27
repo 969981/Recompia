@@ -59,7 +59,7 @@ bool make(::Ctx* c, uint32_t type, uint64_t msg, Wait* w) {
 void answer(::Ctx* c, const Wait& w) {
     State& s = st();
     std::string why;
-    const bool ok = s.deliver && s.deliver(c, w.refusal.type, w.refusal.payload, &why);
+    const bool ok = s.deliver && s.deliver(c, w.refusal.type, w.refusal.payload, w.epoch, w.seq, &why);
     NXLOG_W(kTag, "terminal tunnel: gave the game its own refusal of %s seq=%u after %.3f s: %s (delivered=%d%s%s)",
             ledger::type_name(w.request), w.seq, static_cast<double>(qpc::now_ns() - w.since_ns) / 1e9, w.why.c_str(), int(ok),
             why.empty() ? "" : ", ", why.c_str());

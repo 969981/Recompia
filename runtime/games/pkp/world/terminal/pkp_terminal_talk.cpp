@@ -3,6 +3,7 @@
 #include "world/terminal/pkp_terminal_talk.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -14,6 +15,7 @@
 #include <utility>
 
 #include "core/pkp_guest.h"
+#include "core/pkp_language.h"
 #include "core/pkp_layout.h"
 #include "nxrt/input_source.h"
 #include "nxrt/log.h"
@@ -23,6 +25,7 @@
 #include "world/shared/pkp_world_item_out.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
+#include "world/shared/pkp_world_text_args.h"
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_notice.h"
 #include "world/terminal/pkp_terminal_pc.h"
@@ -128,6 +131,120 @@ bool win(::Ctx* c, uint64_t base, uint64_t fn) { return guest::call(c, base + fn
 // long as a window may show them: game thread only, one window at a time.
 char g_message_text[proto::kTextMax + 1];
 char g_choice_text[proto::kChoiceMax][kChoiceTextRoom];
+// Temporary client-side storage for kTextArgTypePtr strings during local kTextExpand (game thread only).
+char g_arg_text[proto::kMessageArgCount][proto::kTextMax + 1];
+// Texts of a server in another language, written here or not: the first lines of a session and then every 100th, each with its count.
+unsigned g_texts_local = 0, g_texts_server = 0;
+constexpr unsigned kTextLogFirst = 40, kTextLogEvery = 100;
+
+constexpr const char* kNoRegisters = "no script registers to expand it with";
+constexpr uint64_t kExpandArgsAt = 0x10, kExpandOutAt = 0x100, kExpandRoom = kExpandOutAt + L::kTextBuf + 0x100;
+
+// Temporarily installs the server's lane-0 runner script registers on the client for local kTextExpand, then restores.
+struct RunnerRegsScope {
+    uint64_t base = 0, er = 0;
+    bool active = false;
+    uint32_t saved_now = 0, saved_next = 0;
+    uint16_t saved_event = 0;
+    std::array<uint8_t, L::kRunnerRegsBytes> saved_regs{};
+
+    RunnerRegsScope(uint64_t at, const std::vector<uint8_t>& image) : base(at) {
+        if (image.size() != proto::kRunnerRegsImage) return;
+        er = guest::deref(base + L::kEventRunners);
+        if (!er || !guest::ok(er, L::kRunnerSize)) return;
+        saved_now = guest::rd<uint32_t>(er + L::kRunnerNow);
+        saved_next = guest::rd<uint32_t>(er + L::kRunnerNext);
+        saved_event = guest::rd<uint16_t>(er + L::kRunnerEvent);
+        std::memcpy(saved_regs.data(), reinterpret_cast<const void*>(er + L::kRunnerRegsFrom), L::kRunnerRegsBytes);
+        uint16_t ev = 0;
+        std::memcpy(&ev, image.data(), sizeof ev);
+        guest::wr<uint32_t>(er + L::kRunnerNow, L::kRunnerScript);
+        guest::wr<uint32_t>(er + L::kRunnerNext, L::kRunnerScript);
+        guest::wr<uint16_t>(er + L::kRunnerEvent, ev);
+        std::memcpy(reinterpret_cast<void*>(er + L::kRunnerRegsFrom), image.data() + 2, L::kRunnerRegsBytes);
+        guest::wr<uint64_t>(er + L::kRunnerActorArray, er + L::kRunnerActorStore);   // the talk's actors came with the registers
+        guest::wr<uint64_t>(er + L::kRunnerPartArray, er + L::kRunnerPartStore);     // and who takes part in it
+        guest::wr<uint64_t>(er + L::kRunnerObject, 0);
+        for (const L::RunnerTable& t : L::kRunnerTables)   // this runner's own: they point into themselves, and the server sends them empty
+            std::memcpy(reinterpret_cast<void*>(er + t.at), saved_regs.data() + (t.at - L::kRunnerRegsFrom), t.bytes);
+        active = true;
+    }
+
+    ~RunnerRegsScope() {
+        if (!active) return;
+        guest::wr<uint32_t>(er + L::kRunnerNow, saved_now);
+        guest::wr<uint32_t>(er + L::kRunnerNext, saved_next);
+        guest::wr<uint16_t>(er + L::kRunnerEvent, saved_event);
+        std::memcpy(reinterpret_cast<void*>(er + L::kRunnerRegsFrom), saved_regs.data(), L::kRunnerRegsBytes);
+        // The game keeps the last text it expanded and hands it out again for the same words, here with the server's registers in it.
+        if (guest::ok(base + L::kTextExpandCache, 1)) guest::wr<uint8_t>(base + L::kTextExpandCache, 0);
+    }
+};
+
+// Reconstructs a text ref at `dst` from a packed wire blob, repointing any kTextArgTypePtr arg to client memory.
+void unpack_text_ref(uint64_t dst, size_t dst_bytes, const std::vector<uint8_t>& blob, const std::vector<std::string>& arg_strs) {
+    std::memset(reinterpret_cast<void*>(dst), 0, dst_bytes);
+    const size_t n = std::min(dst_bytes, blob.size());
+    if (n) std::memcpy(reinterpret_cast<void*>(dst), blob.data(), n);
+    const uint64_t off = guest::rd<uint64_t>(dst + proto::kMessageArgsPtr);
+    const bool valid_off = off && off < n;
+    guest::wr<uint64_t>(dst + proto::kMessageArgsPtr, valid_off ? dst + off : 0);
+    if (!valid_off) return;
+    const uint64_t argc = std::min<uint64_t>(guest::rd<uint64_t>(dst + L::kTextRefArgsCount), proto::kMessageArgCount);
+    for (uint64_t i = 0; i < argc; ++i) {
+        const uint64_t e_off = off + i * proto::kMessageArgSize;
+        if (e_off + proto::kMessageArgSize > n) break;
+        if (guest::rd<uint32_t>(dst + e_off) == L::kTextArgTypePtr) {
+            if (i < arg_strs.size()) {
+                const std::string& src = arg_strs[static_cast<size_t>(i)];
+                size_t len = std::min(src.size(), sizeof g_arg_text[i] - 1);
+                while (len < src.size() && len && (static_cast<uint8_t>(src[len]) & 0xc0) == 0x80) --len;
+                if (len) std::memcpy(g_arg_text[i], src.data(), len);
+                g_arg_text[i][len] = '\0';
+                guest::wr<uint64_t>(dst + e_off + L::kTextArgPtrOff, reinterpret_cast<uint64_t>(g_arg_text[i]));
+            } else {
+                guest::wr<uint64_t>(dst + e_off + L::kTextArgPtrOff, 0);
+            }
+        }
+    }
+}
+
+// True when the client should treat the text as the same language as the server (including unknown/out-of-range).
+bool same_language(uint64_t base, uint8_t server_lang) {
+    const uint64_t p = guest::rd<uint64_t>(base + L::kLanguage);
+    const uint32_t my_lang = p && guest::ok(p, 4) ? guest::rd<uint32_t>(p) : language::kCount;
+    return server_lang >= language::kCount || my_lang >= language::kCount || server_lang == my_lang;
+}
+
+void log_local(uint32_t talk, uint32_t seq, uint16_t text_id) {
+    if (const unsigned n = ++g_texts_local; n <= kTextLogFirst || n % kTextLogEvery == 0)
+        NXLOG_I(kTag, "talk: talk %u seq %u text id 0x%x: written in this game's language (%u so far)", talk, seq, text_id, n);
+}
+
+void log_server_text(uint32_t talk, uint32_t seq, uint16_t text_id, const std::string& why) {
+    if (const unsigned n = ++g_texts_server; n <= kTextLogFirst || n % kTextLogEvery == 0)
+        NXLOG_W(kTag, "talk: talk %u seq %u text id 0x%x: the server's text in its language: %s (%u so far)", talk, seq, text_id, why.c_str(), n);
+}
+
+// Expands `ref` in this client's own language via kTextLookup + kTextExpand using scratch `s` (disjoint from `ref`).
+// Returns why not when lookup or expand is empty or an unexpanded tag remains, else an empty string with the text in `out`.
+std::string expand_local(::Ctx* c, uint64_t base, uint64_t s, uint64_t ref, const std::string& server_expanded, std::string* out) {
+    const uint64_t raw_ptr = guest::call(c, base + L::kTextLookup, ref, 0, 0, 0, 0, s);
+    const std::string raw = text_args::read_str(raw_ptr, proto::kTextMax);
+    if (raw.empty()) return "this game has no text for it";
+    const unsigned n = text_args::put(base, ref, s + kExpandArgsAt);
+    if (guest::ok(base + L::kTextExpandCache, 1)) guest::wr<uint8_t>(base + L::kTextExpandCache, 0);
+    std::memcpy(reinterpret_cast<void*>(s + kExpandOutAt), raw.c_str(), raw.size() + 1);
+    guest::call_n<8>(c, base + L::kTextExpand, {0, 0, s + kExpandOutAt, L::kTextBuf, s + kExpandOutAt, s + kExpandArgsAt, n, 0}, s);
+    std::string local = text_args::read_str(s + kExpandOutAt, proto::kTextMax);
+    if (local.empty()) return "the text expanded to nothing here";
+    std::string bad_tag;
+    const unsigned local_tags = text_args::count_tags(local, &bad_tag);
+    const unsigned server_tags = text_args::count_tags(server_expanded);
+    if (local_tags > server_tags) return "a tag was left unexpanded here: " + bad_tag;
+    *out = std::move(local);
+    return {};
+}
 
 // The text ref at `ref` shows `text` as it is: a plain string argument in place of a text the game would look up and expand.
 void put_text(uint64_t ref, char* room_at, size_t room, const std::string& text) {
@@ -227,13 +344,25 @@ bool show_message(::Ctx* c, uint64_t base, const proto::Present& p) {
         return false;
     }
     g_before_use.reset();   // a window that opens from here on is not the object's answer
-    const uint64_t sp = guest::scratch(c, kMessageRoom), m = sp + kObjectAt;
-    std::memset(reinterpret_cast<void*>(m), 0, proto::kMessageBytes);
-    if (p.msg.size() == proto::kMessageBytes) std::memcpy(reinterpret_cast<void*>(m), p.msg.data(), proto::kMessageBytes);
-    const uint64_t off = guest::rd<uint64_t>(m + proto::kMessageArgsPtr);
-    guest::wr<uint64_t>(m + proto::kMessageArgsPtr, off && off < proto::kMessageBytes ? m + off : 0);
-    const bool text = !p.texts.empty() && !p.texts[0].expanded.empty();
-    if (text) put_text(m, g_message_text, sizeof g_message_text, p.texts[0].expanded);
+    const uint64_t expand_sp = guest::scratch(c, kMessageRoom + kExpandRoom), sp = expand_sp + kExpandRoom, m = sp + kObjectAt;
+    unpack_text_ref(m, proto::kMessageBytes, p.msg, p.msg_arg_strs);
+    const std::string server_text = !p.texts.empty() ? p.texts[0].expanded : std::string{};
+    const bool same_lang = same_language(base, p.lang);
+    std::string local_text;
+    bool local_ok = false;
+    if (!same_lang && p.msg.size() == proto::kMessageBytes) {
+        const uint16_t text_id = guest::rd<uint16_t>(m + L::kTextRefTextId);
+        RunnerRegsScope regs(base, p.image);
+        const std::string why = regs.active ? expand_local(c, base, expand_sp, m, server_text, &local_text) : kNoRegisters;
+        local_ok = why.empty();
+        if (local_ok) log_local(p.talk, p.seq, text_id);
+        else log_server_text(p.talk, p.seq, text_id, why);
+    } else if (!same_lang) {
+        log_server_text(p.talk, p.seq, 0, "the message came incomplete");
+    }
+    const std::string& shown_text = local_ok ? local_text : server_text;
+    const bool text = !shown_text.empty();
+    if (text) put_text(m, g_message_text, sizeof g_message_text, shown_text);
     g_laid_out = 0;
     guest::wr<uint8_t>(m + L::kMsgClosable, 1);   // the server's Close and End must be able to take it down
     const TextPlace pre = text_place(c, base);
@@ -257,8 +386,9 @@ bool show_message(::Ctx* c, uint64_t base, const proto::Present& p) {
             "talk: talk %u message %u shown (%s, mode %u, can_next %u, ret %lld, %zu bytes%s; msg spk 0x%x style %u voice %u; "
             "pre win %u/%u/0x%x/s%u wr %u -> post win %u/%u/0x%x/s%u wr %u)",
             p.talk, p.seq, up ? "next text" : p.mode == 2 ? "timed window" : "new window", p.mode, can_next,
-            static_cast<long long>(static_cast<int32_t>(win_ret)), text ? p.texts[0].expanded.size() : size_t{0},
-            text ? "" : ": no text from the server, the game looks it up itself",
+            static_cast<long long>(static_cast<int32_t>(win_ret)), shown_text.size(),
+            text ? (local_ok ? " (local)" : same_lang ? " (server, same lang)" : " (server fallback)")
+                 : ": no text from the server, the game looks it up itself",
             rd<uint16_t>(m + kMsgSpeaker), rd<uint8_t>(m + kMsgStyle), rd<uint16_t>(m + kMsgVoice),
             pre.window ? rd<uint32_t>(pre.window + L::kTalkWindowState) : 0u,
             pre.window ? rd<uint16_t>(pre.window + L::kTalkWindowSaw) : 0u,
@@ -274,17 +404,39 @@ bool show_message(::Ctx* c, uint64_t base, const proto::Present& p) {
 }
 
 void show_choices(::Ctx* c, uint64_t base, const proto::Present& p) {
-    const uint64_t sp = guest::scratch(c, kChoiceRoom), list = sp + kObjectAt;
+    const uint64_t expand_sp = guest::scratch(c, kChoiceRoom + kExpandRoom), sp = expand_sp + kExpandRoom, list = sp + kObjectAt;
     guest::call(c, base + L::kChoiceListInit, list, 0, 0, 0, 0, sp);
     std::memcpy(reinterpret_cast<void*>(list + proto::kChoiceTailAt), p.choice_tail, proto::kChoiceTail);
-    for (size_t i = 0; i < p.choice_ids.size() && i < proto::kChoiceMax; ++i) {
-        const uint64_t ref = list + i * proto::kChoiceEntry + proto::kChoiceKind;
-        guest::wr<uint32_t>(list + L::kChoiceIds + i * 4, p.choice_ids[i]);
-        if (i < p.texts.size() && !p.texts[i].expanded.empty()) {
-            put_text(ref, g_choice_text[i], kChoiceTextRoom, p.texts[i].expanded);
-        } else {
-            guest::wr<uint32_t>(ref, i < p.choice_kinds.size() ? p.choice_kinds[i] : 0);
-            guest::wr<uint16_t>(ref + L::kTextRefTextId, p.choice_ids[i]);
+    const bool same_lang = same_language(base, p.lang);
+    {
+        std::optional<RunnerRegsScope> regs;
+        if (!same_lang) regs.emplace(base, p.image);
+        for (size_t i = 0; i < p.choice_ids.size() && i < proto::kChoiceMax; ++i) {
+            const uint64_t ref = list + i * proto::kChoiceEntry + proto::kChoiceKind;
+            guest::wr<uint32_t>(list + L::kChoiceIds + i * 4, p.choice_ids[i]);
+            const std::string server_text = i < p.texts.size() ? p.texts[i].expanded : std::string{};
+            const bool has_ref = i < p.choice_refs.size() && p.choice_refs[i].size() == proto::kTextRefBytes;
+            if (has_ref) {
+                static const std::vector<std::string> kEmptyStrs;
+                unpack_text_ref(ref, proto::kTextRefBytes, p.choice_refs[i], i < p.choice_arg_strs.size() ? p.choice_arg_strs[i] : kEmptyStrs);
+            }
+            std::string local_text;
+            bool local_ok = false;
+            if (!same_lang) {
+                const std::string why = !has_ref        ? "the entry came without its text"
+                                        : !regs->active ? kNoRegisters
+                                                        : expand_local(c, base, expand_sp, ref, server_text, &local_text);
+                local_ok = why.empty();
+                if (local_ok) log_local(p.talk, p.seq, p.choice_ids[i]);
+                else log_server_text(p.talk, p.seq, p.choice_ids[i], why);
+            }
+            const std::string& shown = local_ok ? local_text : server_text;
+            if (!shown.empty()) {
+                put_text(ref, g_choice_text[i], kChoiceTextRoom, shown);
+            } else {
+                guest::wr<uint32_t>(ref, i < p.choice_kinds.size() ? p.choice_kinds[i] : 0);
+                guest::wr<uint16_t>(ref + L::kTextRefTextId, p.choice_ids[i]);
+            }
         }
     }
     guest::call(c, base + L::kWinChoices, 0, list, 0, 0, 0, sp);

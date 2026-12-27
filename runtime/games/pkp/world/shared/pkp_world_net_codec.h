@@ -68,6 +68,8 @@ public:
     uint64_t ptr() const { return ptr_; }
     // The game's own give-back of an object (SyncGimmickOwnership), for a message built as that type.
     void give_back(const ObjectRef& object, uint8_t member);
+    // The game's own "this member enters that room" (AccessRoom_Request), for a message built as that type.
+    void enter_room(uint32_t room, uint8_t member);
     // Runs the game's receiver on it.
     uint32_t receive();
 

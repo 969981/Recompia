@@ -12,6 +12,7 @@
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_building.h"
+#include "world/server/pkp_world_room_count.h"
 #include "world/server/pkp_world_story_drop.h"
 #include "world/shared/pkp_world_net_codec.h"
 #include "world/shared/pkp_world_players.h"
@@ -75,7 +76,12 @@ void release(::Ctx* c, uint64_t base, unsigned slot, const char* why) {
     if (!L::kRoomMemberLeave || !L::kColliderMemberLeave) return;
     const uint64_t rooms = guest::deref(base + L::kRoomManager), root = guest::deref(base + L::kColliderRoot);
     const uint64_t sp = guest::scratch(c, 0x200);
+    uint32_t in = 0;   // the room the player is counted in, for the log
+    for (uint32_t room = 1; room <= L::kRoomCountRooms && !in; ++room)
+        if (room_count::counted(base, room, slot)) in = room;
+    const int before = room_count::inside(base, in);
     if (rooms) guest::call(c, base + L::kRoomMemberLeave, rooms, slot, 0, 0, 0, sp);
+    if (in) NXLOG_I(kTag, "rooms: slot %u is taken out of room %u (%s): %d counted there before, %d now", slot, in, why, before, room_count::inside(base, in));
     if (root) guest::call(c, base + L::kColliderMemberLeave, root + L::kColliderTable, slot, 0, 0, 0, sp);
 }
 

@@ -11,6 +11,14 @@
 - Return Home now overrides the position saved at join. Clearing stale arrival events also addresses a possible cause of the black screen after changing areas (#1591).
 - Ordinary sparkling ripple finds now trigger the game's reward presentation for the player who collected the item (#1592).
 - The server now sends carried items for residents. The client retries their animations when their models load (#1593).
+- Conversations and choices now appear in each player's own language instead of the server's (#1513). A few lines may still appear in the server's language. The server and all players need to update.
+- Return Home to another area now uses the game's own arrival to bring you to your home there, including a home inside a building. The server is now also told that you are inside that building, so that it can keep count of who is there (#1517).
+- Other players' air bubble under water is now shown (#1524).
+- The PC shop now shows the daily rotation row to every player in co-op (#1577). Press **Update co-op** once.
+- Added server logs to help find out why no Pokémon sells at the Pokémon Center counter. The cause is still under investigation (#1531).
+- A Pokémon's comfort details on your game are now kept as the server sends them when the game takes over that Pokémon for you (#1539).
+- Added logs for shaking grass and controller rumble, to find out why some players feel no rumble when grass shakes for a new Pokémon (#1595).
+- Added logs for Water Gun casts, to find out why some tiles in its spray stay dry (#1596).
 
 ## 0.28.2 (build F: Faun Hotfix a2)
 

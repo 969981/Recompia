@@ -458,6 +458,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_world_items.cpp"
         "${_pkp}/world/terminal/pkp_terminal_item_requests.cpp"
         "${_pkp}/world/terminal/pkp_terminal_own_waits.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_return_home.cpp"
         "${_pkp}/world/terminal/pkp_terminal_reply_wait.cpp"
         "${_pkp}/world/terminal/pkp_terminal_ui_stores.cpp"
         "${_pkp}/world/terminal/pkp_terminal_wall.cpp"

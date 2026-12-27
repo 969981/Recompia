@@ -200,6 +200,13 @@ void Message::give_back(const ObjectRef& object, uint8_t member) {
     guest::wr<uint8_t>(ptr_ + L::kGimmickOwnerTake, 0);
 }
 
+void Message::enter_room(uint32_t room, uint8_t member) {
+    guest::wr<uint8_t>(ptr_ + L::kRoomReqMember, member);
+    guest::wr<uint32_t>(ptr_ + L::kRoomReqRoom, room);
+    guest::wr<uint32_t>(ptr_ + L::kRoomReqLeft, 0);
+    guest::wr<uint8_t>(ptr_ + L::kRoomReqKind, L::kRoomKindEnter);
+}
+
 uint32_t Message::receive() {
     return static_cast<uint32_t>(guest::call(c_, slot(ptr_, L::kMsgVtOnRecv), ptr_, 0, 0, 0, 0, guest::scratch(c_, kStack)));
 }

@@ -83,6 +83,23 @@ void form_settle(::Ctx* c, uint64_t base, uint64_t actor, uint16_t asked) {
     if (asked && guest::rd<uint64_t>(actor + L::kPlayerCharaRef)) guest::call(c, base + L::kFormSettle, actor, asked);
 }
 
+// The air bubble under water. The game runs it in the player's own per-frame step, which another player's body does not run here. Its
+// owner's game says whether it is in water (anim::show_water), and only the bubble's own step runs: the rest of the water part works that
+// out from this game's input and replication. A small bridge.
+void bubble_step(::Ctx* c, uint64_t base, uint64_t actor, float dt) {
+    if constexpr (L::kPlayerBubbleStep == 0) return;
+    const uint64_t water = actor + L::kPlayerWater;
+    if (!guest::ok(water, L::kWaterIn + 1)) return;
+    const uint8_t was = anim::bubble_state(actor);
+    call_dt(c, base + L::kPlayerBubbleStep, water, dt);
+    const uint8_t now = anim::bubble_state(actor);
+    static unsigned changes = 0;   // game thread
+    if (now != was && (++changes <= 200 || changes % 50 == 0))
+        NXLOG_I(kTag, "puppets: air bubble of member %u: state %u -> %u (in water %u, change %u)",
+                (guest::rd<uint16_t>(actor + L::kPlayerActorId) & 0xfff) - 1u, was, now,
+                guest::rd<uint8_t>(water + L::kWaterIn), changes);
+}
+
 // Pure puppet pre-step: wholesale replacement of actor vt+0x58 (0x265780) for non-local actors.
 // Runs model/motion-pack loader FSM (0x268a80), render-handle alpha submit (0x109ca4), and all visual
 // sub-components; omits OOB respawn warp (0x265844), online-session fade (0x26590c), and deferred warp
@@ -577,6 +594,7 @@ void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt) {
             const uint16_t asked = e.is_player ? form_step(c, base, e.actor) : uint16_t{0};
             puppet_pre_step(c, base, pm, gm, e.actor, dt, is_creature(e));
             form_settle(c, base, e.actor, asked);
+            if (e.is_player) bubble_step(c, base, e.actor, dt);
             if (e.is_player && guest::ok(e.actor + L::kPlayerLook, 0x110))
                 guest::call(c, base + L::kLookApply, e.actor + L::kPlayerLook);
         }

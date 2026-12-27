@@ -8,7 +8,7 @@ struct Ctx;
 
 namespace nxrt::games::pkp::world::anim {
 
-proto::Anim read(::Ctx* c, uint64_t base, uint64_t actor, bool player);   // form only for players (0 otherwise)
+proto::Anim read(::Ctx* c, uint64_t base, uint64_t actor, bool player);   // form and water only for players (0 otherwise)
 uint16_t motion_index(::Ctx* c, uint64_t base, uint64_t actor, bool* loaded = nullptr);   // loaded: the movement component exists
 uint16_t action(uint64_t actor);                                         // 0: none
 uint16_t movement_index(::Ctx* c, uint64_t base, uint64_t actor);        // kMovementIndex; 0xffff none
@@ -24,6 +24,10 @@ bool want_form(::Ctx* c, uint64_t player, uint16_t form);
 // per-frame step draws it. show_carried: true when the body showed something else before.
 proto::Carried carried(uint64_t player);
 bool show_carried(uint64_t player, const proto::Carried& want);
+// Whether another player is in water, as its own client's game has it. The body's bubble step reads it (terminal puppets). True when the
+// body had something else before.
+bool show_water(uint64_t player, bool in);
+uint8_t bubble_state(uint64_t player);   // kWaterBubble, for the log
 int form_pack_loaded(::Ctx* c, uint64_t base, uint16_t form);   // the form's motion pack: 1 loaded, 0 not, -1 it has none (for the log)
 bool play_motion(::Ctx* c, uint64_t base, uint64_t actor, uint16_t form, uint16_t index);   // false: form differs or no component
 

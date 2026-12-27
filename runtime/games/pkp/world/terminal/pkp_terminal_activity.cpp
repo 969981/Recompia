@@ -304,7 +304,7 @@ void held(uint64_t base, int bar) {
 }
 
 // The events this player's own game plays, and the script command each of their tracks is at.
-static std::string own_events(uint64_t base) {
+std::string own_events(uint64_t base) {
     const auto runners = guest::deref(base + L::kEventRunners);
     if (!runners || !guest::ok(runners, 2 * L::kRunnerSize)) return "no event runner";
     std::string s;

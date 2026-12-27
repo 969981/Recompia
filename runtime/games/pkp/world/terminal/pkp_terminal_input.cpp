@@ -267,6 +267,16 @@ int observe_ability(::Ctx* c, uint64_t pc, void*) {
     return 0;
 }
 
+// Any thread. Another player's body never has a cast here, so its lines have their own count.
+void log_water_refused(uint64_t owner, uint32_t cast) {
+    static std::atomic<uint32_t> own_count{0}, other_count{0};
+    const bool own = owner && owner == players::in_slot(st().base, 0);
+    const uint32_t n = ++(own ? own_count : other_count);
+    if (n > 40 && n % 25) return;
+    NXLOG_I(kTag, "water gun: the world step of %s is not run here: %s (cast %u), number %u", own ? "the own player's cast" : "another body's cast",
+            !st().terrain_enabled ? "terrain edits are not enabled" : "no confirmed cast", cast, n);
+}
+
 // Refuse delayed commands while their visitor route is unavailable.
 int timeline_execution(::Ctx* c, uint64_t pc, void*) {
     trace::timeline_target(trace::client, c->x[1], -1, pc - st().base);
@@ -275,10 +285,12 @@ int timeline_execution(::Ctx* c, uint64_t pc, void*) {
         trace::activity(trace::client, "Leafage timeline cast=%u admitted=%d", cast, int(cast != 0));
         if (cast) return 0;
     }
-    if (st().terrain_enabled && pc == st().base + L::kWaterExecution) {
-        const auto cast = water_cast(guest::deref(c->x[1] + L::kActionOwner));
+    if (pc == st().base + L::kWaterExecution) {
+        const auto owner = guest::deref(c->x[1] + L::kActionOwner);
+        const auto cast = st().terrain_enabled ? water_cast(owner) : 0u;
         trace::activity(trace::client, "Water Gun timeline cast=%u admitted=%d", cast, cast != 0);
         if (cast) return 0;
+        log_water_refused(owner, cast);
     }
     c->x[0] = 0;
     return 1;

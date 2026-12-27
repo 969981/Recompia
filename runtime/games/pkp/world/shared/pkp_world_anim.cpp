@@ -47,6 +47,10 @@ proto::Anim read(::Ctx* c, uint64_t base, uint64_t actor, bool player) {
     proto::Anim a;
     if (!guest::ok(actor, L::kPlayerForm + 4)) return a;
     if (player) a.form = guest::rd<uint16_t>(actor + L::kPlayerForm);
+    if constexpr (L::kPlayerWater != 0) {
+        if (player && guest::ok(actor + L::kPlayerWater, L::kWaterIn + 1))
+            a.water = guest::rd<uint8_t>(actor + L::kPlayerWater + L::kWaterIn) != 0;
+    }
     a.carried = carried(actor);
     a.motion = motion_index(c, base, actor);
     a.action = action(actor);
@@ -104,6 +108,20 @@ bool show_carried(uint64_t player, const proto::Carried& want) {
     for (size_t i = 0; i < want.view.size(); ++i) guest::wr<uint8_t>(at + L::kCarriedView + i, want.view[i]);
     guest::wr<uint8_t>(at + L::kCarriedKind, kind);
     return true;
+}
+
+bool show_water(uint64_t player, bool in) {
+    if constexpr (L::kPlayerWater == 0) return false;
+    const uint64_t at = player + L::kPlayerWater + L::kWaterIn;
+    if (!guest::ok(at, 1) || (guest::rd<uint8_t>(at) != 0) == in) return false;
+    guest::wr<uint8_t>(at, in);
+    return true;
+}
+
+uint8_t bubble_state(uint64_t player) {
+    if constexpr (L::kPlayerWater == 0) return 0;
+    const uint64_t at = player + L::kPlayerWater + L::kWaterBubble;
+    return guest::ok(at, 1) ? guest::rd<uint8_t>(at) : 0;
 }
 
 int form_pack_loaded(::Ctx* c, uint64_t base, uint16_t form) {

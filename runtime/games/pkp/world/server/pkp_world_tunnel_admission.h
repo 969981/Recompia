@@ -29,14 +29,17 @@ struct TerrainTarget {
     bool wanted = false;   // a part switch: the state it asks for
     bool lit = false;
     bool loaded = false;
+    bool by_water = false;   // water makes this request: counted for the cast's line
 
     bool observe(uint64_t base, uint32_t word);
     // The move that broke the object here or made another one of it, 0 when the object still stands or no swing did it. After the receiver.
     uint8_t broken_by(uint64_t base, unsigned slot, const proto::NativeTunnel& pkt, uint64_t msg) const;
-    void finish(uint64_t base, unsigned slot, const proto::NativeTunnel& pkt, bool dispatched, uint32_t result) const;
+    void finish(uint64_t base, unsigned slot, const proto::NativeTunnel& pkt, bool dispatched, uint32_t result, const std::string& why) const;
 };
 
 void reset_casts(unsigned slot, uint64_t epoch);
+// Writes the line of a Water Gun cast that has asked for nothing more for a while.
+void flush_water_casts();
 
 // again: the same request, asked again because the game was not ready for it.
 bool terrain(uint64_t base, unsigned slot, const proto::NativeTunnel& pkt, uint64_t msg, bool again, TerrainTarget* target,

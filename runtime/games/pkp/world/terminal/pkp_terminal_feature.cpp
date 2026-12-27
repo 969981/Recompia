@@ -62,6 +62,7 @@
 #include "world/terminal/pkp_terminal_item_search.h"
 #include "world/terminal/pkp_terminal_roster.h"
 #include "world/terminal/pkp_terminal_pp.h"
+#include "world/terminal/pkp_terminal_return_home.h"
 #include "world/terminal/pkp_terminal_story_drop.h"
 #include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_talk_screen.h"
@@ -239,7 +240,7 @@ void game_frame(::Ctx* c) {
     {
         world::terminal::wall::OwnerScope own_scope;
         world::title::game_frame(up);
-        wc::own_player::game_frame(c, up, member, false);
+        wc::own_player::game_frame(c, up, member, world::terminal::return_home::arrival());
         wc::replica::game_frame(c, up, true, member);
         if (ported(Part::Talks)) wc::moments::game_frame(c, up);
         wc::shared::game_frame(c, up, member, world::terminal::wall::apply_pp);
@@ -250,6 +251,7 @@ void game_frame(::Ctx* c) {
     // Pages released by OwnerScope are re-armed at the next frame boundary (matching HEAD);
     // TunnelResponseScope temporarily re-arms them during response dispatch and restores them on exit.
     world::terminal::tunnel::sync_state(c, ready, member);
+    if (world::terminal::tunnel::active()) world::terminal::return_home::tell_entry(c, s.base);
     if (ported(Part::Travel)) world::terminal::travel::game_frame(c, ready);
     wc::apply::set_online_bag(world::terminal::tunnel::active());
     wc::apply::handle_stage_down(up);

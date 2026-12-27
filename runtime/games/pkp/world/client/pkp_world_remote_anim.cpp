@@ -29,7 +29,7 @@ struct BodyAnim {
     uint16_t form = 0, motion = 0, server_motion = 0, server_action = 0;
     double motion_s = 0, form_s = 0;
     bool changing = false, late = false;
-    unsigned action_logs = 0, carried_logs = 0;
+    unsigned action_logs = 0, carried_logs = 0, water_logs = 0;
     uint64_t plays = 0, refused = 0, overridden = 0;
     bool logged = false;
 };
@@ -112,6 +112,9 @@ void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::
     if (anim::show_carried(ch, want.carried) && (++b.carried_logs <= 60 || b.carried_logs % 100 == 0))
         NXLOG_I(kTag, "remote anim: player member %u now shows block %u object %u item %u (action %u, change %u)", member, want.carried.block,
                 want.carried.part, want.carried.item, want.action, b.carried_logs);
+    if (anim::show_water(ch, want.water) && (++b.water_logs <= 60 || b.water_logs % 100 == 0))
+        NXLOG_I(kTag, "remote anim: player member %u is %s water (bubble state %u, change %u)", member, want.water ? "in" : "out of",
+                anim::bubble_state(ch), b.water_logs);
     // Which motion each of the other player's actions shows with.
     if (want.action != b.server_action) {
         b.server_action = want.action;

@@ -7,8 +7,10 @@
 //                is filled whole each time the world comes up, since the records the join's save brought are only in the first.
 //   player data  the player's own ability points.
 #pragma once
-#include <optional>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <vector>
 
 #include "world/proto/pkp_world_proto.h"
 
@@ -36,5 +38,19 @@ void game_frame(::Ctx* c, bool stage_up, int member, ApplyPP& apply_pp);
 // Game thread: bytes the server sent another way, into the save root past the write wall.
 void write_save(uint64_t root, uint32_t off, const void* data, size_t n);
 uint32_t last_field_seq();   // game thread: the newest field delta applied
+
+// Resident comfort records in this visitor's copy. The field stream is their only source (layout::kSharedRegions, kHostCopies), and the
+// server never sends again what it has not changed. Game thread: keep_comfort() before a native call that may write one,
+// put_back_comfort() right after it, in the same frame step, so no field delta is applied in between.
+struct ComfortKept {
+    uint32_t chara = 0;
+    std::vector<uint8_t> bytes;   // empty: nothing kept
+};
+struct ComfortChange {
+    size_t bytes = 0;      // bytes that differed
+    uint32_t offset = 0;   // the first of them
+};
+ComfortKept keep_comfort(uint32_t chara);
+ComfortChange put_back_comfort(const ComfortKept& kept);
 
 }  // namespace nxrt::games::pkp::world::client::shared

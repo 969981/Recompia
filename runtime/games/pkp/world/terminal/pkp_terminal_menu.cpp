@@ -331,7 +331,17 @@ void game_frame(::Ctx* c, bool stage_up) {
         const uint64_t root = guest::deref(g_base + L::kSaveRoot);
         shop_log::Lineup shop;
         uint32_t day = 0;
-        if (shop.read(g_base, root) && guest::read(root + L::kElapsedDays, day)) shop.log("visitor", day);
+        if (shop.read(g_base, root) && guest::read(root + L::kElapsedDays, day)) {
+            // The game's own question for the list, asked once per opening: a listed entry it leaves out is lost on this side.
+            uint32_t shown = 0;
+            for (size_t i = 0; i < shop.entries.size(); ++i) {
+                const uint16_t entry = shop.entries[i];
+                if (entry && entry <= L::kShopEntryMax && guest::call_n<2>(c, g_base + L::kShopRowShown, {entry, 0}) & 1) shown |= 1u << i;
+            }
+            char t[32];
+            std::snprintf(t, sizeof t, " shown mask 0x%x", shown);
+            shop.log("visitor", day, t);
+        }
     }
     g_shop_visible = visible;
     for (Claim& p : g_claims) {   // a late answer still counts: it carries the state on the server
