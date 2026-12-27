@@ -339,7 +339,7 @@ void report(const char* side) {
 
 void stamp_sender(uint32_t type, uint64_t msg, unsigned slot) {
     const Row* r = find(type);
-    if (!r || slot < 1 || slot > 3) return;
+    if (!r || slot >= L::kMemberCount) return;
     if (r->sender == Sender::Member) guest::wr<uint8_t>(msg + r->sender_off, static_cast<uint8_t>(slot));
     if (r->sender == Sender::Actor) guest::wr<uint16_t>(msg + r->sender_off, static_cast<uint16_t>(0x1000u | (slot + 1)));
 }

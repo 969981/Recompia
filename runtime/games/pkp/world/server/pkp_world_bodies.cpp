@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <utility>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -17,6 +18,7 @@
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_followers.h"
 #include "world/server/pkp_world_strength.h"
+#include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::bodies {
@@ -44,7 +46,7 @@ struct Seat {
     uint32_t applied_gen = 0;    // the seating whose look / place / UUID were applied (slot 0) or whose body was made (1..3)
     unsigned uuid_stage = 0;     // the stage load and seating the UUID was written in
     uint32_t uuid_gen = 0;
-    bool uuid_written = false;
+    bool uuid_ready = false;
     // The desired seat and member table can change before a retained actor is removed.
     // Only a spawn or explicit slot 0 seating establishes the actor's identity.
     AppliedBody body{};
@@ -60,6 +62,9 @@ struct Seat {
 std::array<Seat, players::kSlots> g_seats;
 std::mutex g_mu;
 std::atomic<bool> g_slot0_seated{false};
+// Only the game thread changes this binding. A disconnect can close the stream
+// inside a native receiver, or leave the visitor's body in use for a draining talk.
+std::atomic<bool> g_slot0_mirror{false};
 uint64_t g_base = 0;
 bool g_up = false;                   // game thread: the stage was up last frame
 double g_up_s = 0;
@@ -69,6 +74,10 @@ bool g_slot0_tracked = false;
 float g_slot0_last_pos[3] = {}, g_slot0_last_head = 0;
 uint64_t g_slot0_drift_logs = 0;
 std::string g_slot0_owner;           // game thread: last known owner of slot 0 (for before/after stage load logs)
+
+void release_mirror(uint64_t base) {
+    if (g_slot0_mirror.exchange(false, std::memory_order_acq_rel)) bag::invalidate_mirror(base, 0);
+}
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -107,6 +116,11 @@ bool write_uuid(unsigned slot, const std::string& uuid) {
                 static_cast<unsigned long long>(r));
         return false;
     }
+    // Row zero keeps the owner's ID outside a visitor action. The daily count is shared.
+    if (slot == 0) {
+        level_flower_count(r);
+        return true;
+    }
     uint8_t* at = reinterpret_cast<uint8_t*>(r + L::kSlotUuids + slot * L::kSlotUuidStride);
     const std::string was = uuid_hex(at);
     std::memcpy(at, u, 16);
@@ -119,8 +133,8 @@ bool write_uuid(unsigned slot, const std::string& uuid) {
 
 }  // namespace
 
-// A new day clears the ids too, and the game then gives the sender the first free row. Every seated player's id goes back into its own
-// row, so that each player's game finds itself, and with that the count.
+// A new day clears the IDs. Rebind the remote rows and share the count.
+// VisitorIdentity lends the visitor row zero during that visitor's request.
 void flower_taken(unsigned pm_slot) {
     for (unsigned s = 0; s < players::kSlots; ++s) {
         std::string uuid;
@@ -145,12 +159,24 @@ void start(uint64_t base) {
     for (Seat& s : g_seats) s = Seat{};
 }
 
+// Only the native bag selectors see an absent host while the visitor uses body zero.
+extern "C" uint32_t pkp_server_bag_owner(uint32_t native) {
+    return native == 0 && g_slot0_mirror.load(std::memory_order_acquire) ? 0xffu : native;
+}
+
 void stop() {
+    release_mirror(g_base);
     g_base = 0;
     g_slot0_seated.store(false, std::memory_order_release);
 }
 
 bool slot0_seated() { return g_slot0_seated.load(std::memory_order_acquire); }
+
+std::vector<uint8_t> visitor_look(unsigned slot) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (slot >= players::kSlots || !g_seats[slot].want) return {};
+    return g_seats[slot].seating.look;
+}
 
 bool ready(unsigned pm_slot) {
     if (!g_base || pm_slot >= players::kSlots) return false;
@@ -162,8 +188,11 @@ bool ready(unsigned pm_slot) {
         want = s.want;
         gen = s.gen;
     }
-    if (!want || !players::in_slot(g_base, pm_slot)) return false;
-    if (pm_slot == 0) return s.applied_gen == gen && s.uuid_stage == g_loads && g_loads > 0;
+    const uint64_t actor = players::in_slot(g_base, pm_slot);
+    if (!want || !actor) return false;
+    if (pm_slot == 0)
+        return g_up && s.applied_gen == gen && s.uuid_ready && s.uuid_gen == gen && s.uuid_stage == g_loads &&
+               s.body.actor == actor;
     return s.made;
 }
 
@@ -172,7 +201,7 @@ std::optional<AppliedBody> applied_body(unsigned pm_slot, const std::string& aut
     const Seat& s = g_seats[pm_slot];
     const AppliedBody& body = s.body;
     if (!body.actor || body.slot != pm_slot || body.stage_load != g_loads || s.body_uuid != authenticated_uuid ||
-        !s.uuid_written || s.uuid_stage != g_loads || s.uuid_gen != body.seating_generation ||
+        !s.uuid_ready || s.uuid_stage != g_loads || s.uuid_gen != body.seating_generation ||
         s.applied_gen != body.seating_generation || (pm_slot && !s.made) ||
         players::in_slot(g_base, pm_slot) != body.actor)
         return std::nullopt;
@@ -206,7 +235,7 @@ void set_look(unsigned pm_slot, const std::vector<uint8_t>& look) {
     Seat& s = g_seats[pm_slot];
     if (!s.want) return;
     s.seating.look = look;   // a body made later gets it too
-    s.look_new = true;
+    s.look_new = pm_slot != 0;   // The server body uses the visitor look only inside an action.
 }
 
 void unseat(unsigned pm_slot, const std::string& who) {
@@ -282,7 +311,7 @@ void apply_targets(::Ctx* c) {
         bool fresh, idle;
         {
             std::lock_guard<std::mutex> lk(g_mu);
-            if (!s.have_target || !s.want) continue;
+            if (!s.have_target || !s.want || s.applied_gen != s.gen) continue;
             std::memcpy(t, s.target, sizeof t);
             h = s.heading;
             idle = s.idle;
@@ -330,7 +359,7 @@ void apply_targets(::Ctx* c) {
 
 // Game thread: a look its player chose, or got from the game, while its body stands in the world. The entity stream shows it to everyone.
 void apply_looks(::Ctx* c) {
-    for (unsigned i = 0; i < players::kSlots; ++i) {
+    for (unsigned i = 1; i < players::kSlots; ++i) {
         Seat& s = g_seats[i];
         std::vector<uint8_t> look;
         const uint64_t ch = players::in_slot(g_base, i);
@@ -345,13 +374,55 @@ void apply_looks(::Ctx* c) {
     }
 }
 
-// Slot 0 (a 4th player in the server's own body): the player's look and place, once per seating and per stage load.
+// A remote spawn normally supplies a new visitor's initial look. The server body
+// already exists, so run the same native generator on a scratch appearance.
+// The game writes a profile too for row zero. Use a remote output row on the
+// game thread, restoring it before any visitor sees the generated bytes.
+std::vector<uint8_t> initial_look(::Ctx* c, uint64_t ch) {
+    if (!L::kLookGenerateBytes || !fn_lookup(g_base + L::kLookLoad)) return {};
+    const uint64_t root = guest::deref(g_base + L::kSaveRoot);
+    const uint64_t component = guest::scratch(c, L::kLookGenerateBytes);
+    constexpr uint32_t row = 1;
+    const uint64_t record = root + L::kLookRecords + row * L::kLookRecordSize;
+    if (!guest::ok(component, L::kLookGenerateBytes) || !guest::ok(ch + L::kPlayerLook, L::kLookGenerateBytes) ||
+        !guest::ok(record, L::kLookRecordSize)) return {};
+    std::memcpy(reinterpret_cast<void*>(component), reinterpret_cast<const void*>(ch + L::kPlayerLook), L::kLookGenerateBytes);
+    guest::wr<uint32_t>(component + L::kLookIndex, row);
+    struct SavedRow {
+        uint8_t* at;
+        std::array<uint8_t, L::kLookRecordSize> bytes;
+        ~SavedRow() { std::memcpy(at, bytes.data(), bytes.size()); }
+    } saved{reinterpret_cast<uint8_t*>(record), {}};
+    std::memcpy(saved.bytes.data(), saved.at, saved.bytes.size());
+    uint8_t* payload = saved.at + L::kLookPayload;
+    std::memset(payload, 0, L::kLookBytes);
+    guest::call_n<2>(c, g_base + L::kLookLoad, {component, 1}, component);
+    return {payload, payload + L::kLookBytes};
+}
+
+// Slot 0 (a 4th player in the server's own body): the player's place, once per seating and per stage load.
 void seat_slot0(::Ctx* c, Seat& seat, const Seating& st, uint32_t gen) {
     const uint64_t ch = players::in_slot(g_base, 0);
     if (!ch) return;
+    if (st.look.empty()) {
+        auto generated = initial_look(c, ch);
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!seat.want || seat.gen != gen || seat.seating.uuid != st.uuid) return;
+        if (seat.seating.look.empty()) {
+            if (players::dressed(generated)) {
+                seat.seating.look = std::move(generated);
+                NXLOG_I(kTag, "bodies: native starting look for visitor 0 (load %u, gen %u)", g_loads, gen);
+            } else {
+                NXLOG_W(kTag, "bodies: native starting look unavailable for visitor 0 (load %u, gen %u)", g_loads, gen);
+            }
+        }
+    }
+    if (!g_slot0_mirror.load(std::memory_order_acquire)) {
+        bag::invalidate_mirror(g_base, 0);
+        g_slot0_mirror.store(true, std::memory_order_release);
+    }
     seat.applied_gen = gen;
     g_slot0_owner = st.who;
-    const bool looked = st.look.size() == L::kLookBytes && players::set_look(c, g_base, ch, st.look);
     if (st.has_pos) {
         players::warp_to(c, g_base, ch, st.pos);
         players::set_heading(c, ch, st.heading);
@@ -364,7 +435,7 @@ void seat_slot0(::Ctx* c, Seat& seat, const Seating& st, uint32_t gen) {
     seat.body = {0, ch, g_loads, gen};
     seat.body_uuid = st.uuid;
     NXLOG_I(kTag, "bodies: PM slot 0 is %s's body now (load %u, gen %u, body 0x%llx): look %s, %s (at %.1f %.1f %.1f)", st.who.c_str(),
-            g_loads, gen, static_cast<unsigned long long>(ch), looked ? "set" : "kept (the world owner's)",
+            g_loads, gen, static_cast<unsigned long long>(ch), st.look.empty() ? "new visitor" : "sent separately",
             st.has_pos ? "warped to its record's place" : "where it stood", p[0], p[1], p[2]);
 }
 }  // namespace
@@ -375,11 +446,12 @@ void game_frame(::Ctx* c, bool up) {
     if (up) apply_looks(c);
     const double t = now_s();
     if (up != g_up) {
+        release_mirror(g_base);
         g_up = up;
         if (up) {
             g_up_s = t;
             ++g_loads;
-            g_seats[0].applied_gen = 0;   // the stage start made slot 0 again (0xb2920): a 4th player's look goes on it again
+            g_seats[0].applied_gen = 0;   // the stage start made slot 0 again (0xb2920): the visitor is bound again
             g_slot0_tracked = false;
             std::string s0_who = "(idle)";
             {
@@ -403,7 +475,7 @@ void game_frame(::Ctx* c, bool up) {
     }
     if (!up || t - g_up_s < kSettleSeconds) return;
     for (unsigned s = 0; s < players::kSlots; ++s) {
-        if (s && followers::waiting(s)) continue;   // the creatures that follow this body are let go later in this frame, and that needs it
+        if (followers::waiting(s)) continue;   // the creatures that follow this body are let go later in this frame, and that needs it
         Seat& seat = g_seats[s];
         bool want;
         uint32_t gen;
@@ -431,14 +503,20 @@ void game_frame(::Ctx* c, bool up) {
             if (ch)   // not expected (the removal is synchronous): the seat then has no authenticated body, as before this replacement
                 NXLOG_W(kTag, "bodies: PM slot %u still holds actor 0x%llx after the previous occupant's body was removed", s, static_cast<unsigned long long>(ch));
         }
-        if (want && (seat.uuid_stage != g_loads || seat.uuid_gen != gen)) {
+        // A replacement can arrive between frames without an intervening empty seat.
+        // A rejoin during a draining talk keeps the same UUID and its live mirror.
+        if (!s && want && seat.applied_gen != gen && seat.body_uuid != st.uuid) release_mirror(g_base);
+        if (want && (seat.uuid_stage != g_loads || seat.uuid_gen != gen || (s == 0 && !seat.uuid_ready))) {
             seat.uuid_stage = g_loads;
             seat.uuid_gen = gen;
-            seat.uuid_written = write_uuid(s, st.uuid);
+            seat.uuid_ready = write_uuid(s, st.uuid);
         }
         if (s == 0) {
-            if (want && seat.applied_gen != gen) seat_slot0(c, seat, st, gen);
+            if (want && seat.uuid_ready && seat.applied_gen != gen) seat_slot0(c, seat, st, gen);
             else if (!want) {
+                release_mirror(g_base);
+                seat.body = {};
+                seat.body_uuid.clear();
                 g_slot0_tracked = false;
                 g_slot0_owner.clear();
             }

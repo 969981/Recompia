@@ -138,6 +138,7 @@ void install(const FeatureInstall& in) {
     const world::server::server_config::Values scfg = world::server::server_config::load();
     world::server::Config c;
     c.port = static_cast<uint16_t>(settings::get_int(settings::Key::WorldPort));
+    c.experimental_four_players = scfg.experimental_four_players;
     c.max_players = static_cast<int>(settings::get_int(settings::Key::WorldMaxPlayers));
     c.password = settings::get_str(settings::Key::WorldPassword);
     c.autosave_minutes = static_cast<int>(settings::get_int(settings::Key::WorldAutosaveMinutes));

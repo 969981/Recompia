@@ -25,6 +25,7 @@ bool write_online(uint64_t base, const std::vector<proto::BagSlot>& slots);
 // Host per-visitor bag mirror (R + kBagMirror + member * kBagMirrorStride, valid byte R + kBagMirrorValid + member).
 bool read_mirror(uint64_t base, unsigned member, std::vector<proto::BagSlot>* out);
 bool write_mirror(uint64_t base, unsigned member, const std::vector<proto::BagSlot>& slots);
+void invalidate_mirror(uint64_t base, unsigned member);
 int used(const std::vector<proto::BagSlot>& s);   // slots holding an item
 // The first slot holding `item` (word bits 0..30 equal) with a count; -1 if none.
 int find(const std::vector<proto::BagSlot>& s, uint32_t item);

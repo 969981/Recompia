@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "core/pkp_guest.h"
@@ -21,6 +22,16 @@ using Slots = std::vector<proto::BagSlot>;
 
 constexpr uint32_t kItemWord = 0x7fffffffu;
 constexpr size_t kPlaceBytes = 5;
+
+// Only the storage-only record constructed here may keep the server's hold.
+// An ordinary TalkEnd on the same thread must still release the creature.
+thread_local uint64_t kept_record = 0;
+
+struct KeepHolder {
+    explicit KeepHolder(uint64_t record) : previous(std::exchange(kept_record, record)) {}
+    ~KeepHolder() { kept_record = previous; }
+    uint64_t previous;
+};
 
 bool same(const Slots& a, const Slots& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(),
@@ -45,6 +56,10 @@ std::vector<uint8_t> block(uint16_t creature, const Slots& storage) {
 
 }  // namespace
 
+extern "C" uint32_t pkp_server_keep_storage_holder(uint64_t record) {
+    return record && record == kept_record;
+}
+
 std::string settle(::Ctx* c, uint64_t base, unsigned slot, uint16_t creature, const proto::Answer& a) {
     if (a.bag.empty()) return "nothing came back: bag and storage stay";
     bag::Contents own;
@@ -57,7 +72,8 @@ std::string settle(::Ctx* c, uint64_t base, unsigned slot, uint16_t creature, co
     // The handler goes on with the creature when the sender holds it. The server does, for the whole talk.
     const uint64_t actor = residents::actor_by_id(base, creature), vt = actor ? guest::deref(actor) : 0, fn = vt ? guest::deref(vt + L::kActorVtHolder) : 0;
     const unsigned holder = fn ? guest::call(c, fn, actor, 0, 0, 0, 0, guest::scratch(c, 0x200)) & 0xff : 0xffu;
-    if (!fn || holder == slot) return "REFUSED: the creature is held by member " + std::to_string(holder) + ", the player themselves or nobody readable";
+    const bool keep = holder == 0 && slot == 0;
+    if (!fn || (holder == slot && !keep)) return "REFUSED: the creature is held by member " + std::to_string(holder) + ", the player themselves or nobody readable";
     const net_codec::Message msg(c, base, L::kMsgHashReqResUseLarge);
     if (!L::kHostTalkEnd || !msg || !bag::write_mirror(base, slot, own.slots)) return "REFUSED: the request cannot be made";
     const uint64_t record = msg.ptr() + L::kResUseLargeBodyOff;
@@ -69,15 +85,19 @@ std::string settle(::Ctx* c, uint64_t base, unsigned slot, uint16_t creature, co
     guest::wr<uint16_t>(msg.ptr() + L::kResUseLargeKindOff, L::kResUseTalkEnd);
     const std::vector<uint8_t> bytes = block(creature, a.storage);
     guest::call(c, base + L::kBlockSet, msg.ptr() + L::kResUseLargeBlockOff, reinterpret_cast<uint64_t>(bytes.data()), bytes.size(), 0, 0, guest::scratch(c, 0x200));
-    const bool taken = guest::call(c, base + L::kHostTalkEnd, 0, slot, record, 0, 0, guest::scratch(c, 0x200)) & 1;
-    const std::string sums = "stacks: bag " + std::to_string(bag::used(own.slots)) + " -> " + std::to_string(bag::used(a.bag)) + ", storage " +
-                             std::to_string(bag::used(before)) + " -> " + std::to_string(bag::used(a.storage)) + "; creature held by member " + std::to_string(holder);
-    if (!taken) return "REFUSED by the game, it does not add up; " + sums;
-    if (!bag::read_mirror(base, slot, &own.slots) || !bag::write(base, own)) return "taken by the game, but the bag could NOT be written; " + sums;
+    bool taken;
+    {
+        const KeepHolder hold(keep ? record : 0);
+        taken = guest::call(c, base + L::kHostTalkEnd, 0, slot, record, 0, 0, guest::scratch(c, 0x200)) & 1;
+    }
     const uint64_t vt_after = guest::deref(actor);
     const unsigned after = vt_after == vt ? guest::call(c, fn, actor, 0, 0, 0, 0, guest::scratch(c, 0x200)) & 0xff : 0xffu;
-    return "taken by the game" + std::string(same(container::read(place), a.storage) ? "" : ", but the storage DIFFERS from the player's") + "; " + sums +
-           ", after it by " + std::to_string(after);
+    const std::string sums = "stacks: bag " + std::to_string(bag::used(own.slots)) + " -> " + std::to_string(bag::used(a.bag)) + ", storage " +
+                             std::to_string(bag::used(before)) + " -> " + std::to_string(bag::used(a.storage)) + "; creature held by member " + std::to_string(holder) +
+                             " -> " + std::to_string(after) + (keep ? " (server talk)" : "");
+    if (!taken) return "REFUSED by the game, it does not add up; " + sums;
+    if (!bag::read_mirror(base, slot, &own.slots) || !bag::write(base, own)) return "taken by the game, but the bag could NOT be written; " + sums;
+    return "taken by the game" + std::string(same(container::read(place), a.storage) ? "" : ", but the storage DIFFERS from the player's") + "; " + sums;
 }
 
 }  // namespace nxrt::games::pkp::world::server::talk_storage

@@ -28,7 +28,7 @@ constexpr double kInviteSeconds = 30.0;    // from the player's arrival to the c
 constexpr double kAskAgainSeconds = 1.0;   // the game's test may say no while the creature is busy
 constexpr unsigned kEveryFrames = 10;
 
-enum class Where : uint8_t { Travels, Here, Gone };
+enum class Where : uint8_t { Gone, Travels, Here };
 struct Carried {
     unsigned slot = 0;
     uint16_t data = 0;      // the creature's data id: its actor id changes with the area
@@ -129,6 +129,11 @@ void let_go(::Ctx* c, uint16_t creature) {
 bool hand_over(::Ctx* c, Carried& k, double t) {
     const Where where = g_where[k.slot].load(std::memory_order_acquire);
     const uint16_t creature = find(c, k.data);
+    // Another player can invite it before the traveller arrives. Member zero is a real leader once on its session list.
+    if (creature && k.slot != 0 && party::leader_of(c, g_base, creature) == party::actor_of_member(0) && on_list(L::kPartyHostLists, creature)) {
+        off_own_lists(creature);
+        return true;
+    }
     if (where == Where::Gone || (where == Where::Travels && t - k.since_s > kPlayerSeconds)) {
         if (creature) let_go(c, creature);
         NXLOG_I(kTag, "followers: creature data %u stays here by itself: the player of slot %u is not coming", k.data, k.slot);
@@ -148,12 +153,17 @@ bool hand_over(::Ctx* c, Carried& k, double t) {
             guest::wr<uint16_t>(sp + 0x20, creature);
             guest::call(c, g_base + L::kFollowInvite, guest::deref(g_base + L::kPartyManager), sp + 0x10, sp + 0x20, 0, 0, sp);
         }
-        if (before == own && on_list(L::kPartyHostLists + k.slot, creature)) change_leader(c, creature, own, player);
+        // Arrival uses member zero even before a visitor takes over. Its session list confirms the handover.
+        const bool listed = on_list(L::kPartyHostLists + k.slot, creature);
+        if (before == own && listed) {
+            if (player == own) off_own_lists(creature);
+            else change_leader(c, creature, own, player);
+        }
         const uint16_t leader = party::leader_of(c, g_base, creature);
-        if (leader && leader != own) {
+        if (leader && (leader != own || (leader == player && listed))) {
             NXLOG_I(kTag, "followers: creature 0x%x (data %u) of slot %u has the leader 0x%x now (before: 0x%x, on the player's list: %d), %.1f s after "
                           "the player's arrival, asked %u times", creature, k.data, k.slot, leader, before,
-                    on_list(L::kPartyHostLists + k.slot, creature) ? 1 : 0, t - k.here_s, k.asked);
+                    listed ? 1 : 0, t - k.here_s, k.asked);
             return true;
         }
     }
@@ -178,8 +188,9 @@ void pack(::Ctx* c) {
     if (!g_base) return;
     g_carried.clear();
     size_t stay = 0;
-    for (unsigned slot = 1; slot < L::kPartySlotLists && slot < players::kSlots; ++slot) {
-        g_where[slot].store(Where::Travels, std::memory_order_release);
+    for (unsigned slot = 0; slot < L::kPartySlotLists && slot < players::kSlots; ++slot) {
+        Where here = Where::Here;
+        if (!g_where[slot].compare_exchange_strong(here, Where::Travels, std::memory_order_acq_rel)) continue;
         for (const uint16_t id : party::members(g_base, L::kPartyHostLists + slot)) {
             const uint16_t data = data_of(c, id);
             const bool able = data && can_come(c, id);

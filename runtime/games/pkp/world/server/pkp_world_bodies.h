@@ -2,9 +2,9 @@
 // World server: the players' bodies in the server's game (modding-docs world-server/gate0 G0.1-RUNTIME.md; P3-NOTES.md). A player seated in
 // PM slot 1..3 gets a player made in that slot with member index = the slot (spawn, init mode cleared, the player's look from its record,
 // placed where its record says, else beside slot 0); a freed seat's player is removed. PM slot 0 is the server's own body: a 4th player
-// takes it as it is (its look set to the player's, warped to the record's place) and it stays as an idle body when that player leaves
+// takes it as it is (warped to the recorded place, with appearance sent separately) and it stays as an idle body when that player leaves
 // (no spawn, no removal). Every area load wipes slots 1..3 (0x288480, G0.1-STATIC 2), so seated slots are made again each time the stage
-// comes up (logged as a respawn). Each seated slot's UUID is written into the stage save's member UUID table (layout::kSlotUuids, R9 S11)
+// comes up (logged as a respawn). Each remote body's UUID is written into the stage save's member UUID table (layout::kSlotUuids, R9 S11)
 // when the stage is up.
 // seat() on the main thread (the session layer), game_frame() on the game thread.
 #pragma once
@@ -41,8 +41,10 @@ bool driven_position(unsigned pm_slot, float out[3]);
 // P7: an area travel began: every body's target and every seating's place are forgotten (main thread).
 void on_travel();
 // H12: true on the game thread once `pm_slot`'s body is ready to be sampled by entities (for slot 0: after seat_slot0
-// has applied the 4th player's look and UUID for the current stage load; for 1..3: once spawned).
+// has bound the 4th player's UUID for the current stage load; for 1..3: once spawned).
 bool ready(unsigned pm_slot);
+// The visitor using the server body keeps their appearance separate from the world owner's save.
+std::vector<uint8_t> visitor_look(unsigned slot);
 
 // Game thread only, after game_frame and before any acting scope changes the player table.
 // A point-in-time observation for an authenticated session. It does not reserve a connection

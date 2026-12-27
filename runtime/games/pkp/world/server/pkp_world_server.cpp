@@ -46,12 +46,15 @@
 #include "world/shared/pkp_world_ledger.h"
 #include "world/shared/pkp_world_msg_policy.h"
 #include "world/shared/pkp_world_net_codec.h"
+#include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server {
 namespace {
 
 namespace wl = nxrt::world_link;
 using proto::kTag;
+// Player-manager indices identify bodies. The dedicated process retains host authority for every seat.
+constexpr int kNativeMembers = players::kSlots;
 constexpr double kStatusLogSeconds = 60.0;   // the status block in the log while players are connected
 constexpr float kJumpUnits = 300.0f;         // one position further than this from the last (a run is ~25 units per 50 ms) is logged
 
@@ -72,20 +75,23 @@ std::string fmt(const char* f, ...) {
 bool Server::start(const Config& cfg, uint64_t main_base, std::string* err) {
     cfg_ = cfg;
     main_base_ = main_base;
-    cap_ = std::clamp(cfg.max_players, 1, kMaxVisitors);
+    const int limit = cfg.experimental_four_players ? kNativeMembers : kNativeMembers - 1;
+    cap_ = std::clamp(cfg.max_players, 1, limit);
+    slots_.clear();
+    slots_.resize(static_cast<size_t>(std::min(cap_ + 1, kNativeMembers)));
     while (!session_) entropy::fill(&session_, sizeof session_);
     wl::Options o;
     o.log_tag = "wlink";
     o.port = cfg.port;
-    o.max_conns = static_cast<size_t>(kPlayerSlots) + 2;   // room to answer a full server's extra joins with our own reason
+    o.max_conns = slots_.size() + 2;   // room to answer a full server's extra joins with our own reason
     o.relay_address = cfg.relay_address;
     o.relay_id = cfg.server_id;
     link_ = wl::Endpoint::listen(o, err);
     if (!link_) return false;
     records::load();
     player_data::load();
-    if (cfg.max_players > kMaxVisitors)
-        NXLOG_W(kTag, "server: world_max_players = %d, capped to %d visitors (slot 0 reserved for native host)", cfg.max_players, cap_);
+    if (cfg.max_players > limit)
+        NXLOG_W(kTag, "server: world_max_players = %d, capped to %d players by the world settings", cfg.max_players, cap_);
     NXLOG_I(kTag, "server: session %08x on UDP port %u, up to %d players, password %s, protocol %u", session_,
             static_cast<unsigned>(link_->local_port()), cap_, cfg.password.empty() ? "none" : "set", static_cast<unsigned>(proto::kProtocolVersion));
     return true;
@@ -113,22 +119,19 @@ int Server::players() const {
 }
 
 int Server::pick_slot(const std::string& uuid) const {
-    for (int i = 0; i < kPlayerSlots; ++i)   // a held slot of the same player first: its rejoin
-        if (slots_[i].state == Slot::Held && slots_[i].uuid == uuid) return i;
     int seated = 0;
-    for (const Slot& s : slots_) seated += s.state != Slot::Free;
+    for (int i = 0; i < static_cast<int>(slots_.size()); ++i) {
+        if (slots_[i].state == Slot::Held && slots_[i].uuid == uuid) return i;
+        seated += slots_[i].state != Slot::Free;
+    }
     if (seated >= cap_) return -1;
-    // A seat fenced by Strength (a grant, a pickup in flight or a quarantine) is skipped, and never makes a join fall
-    // through to slot 0, the native host's: the other visitor seats stay usable.
-    bool fenced = false;
-    for (int i : kSeatOrder) {
-        if (slots_[i].state != Slot::Free) continue;
-        if (i == 0 && fenced) {
-            NXLOG_I(kTag, "server: slot 0 not offered for a join: a visitor seat is fenced by an unresolved Strength grant");
-            break;
-        }
+    // The configured limit counts visitors, not seat numbers. A fence can force a small server to use a higher native seat.
+    // Offer the server's existing body last, and only when the operator enabled every native seat.
+    const int candidates = cap_ == kNativeMembers ? kNativeMembers : kNativeMembers - 1;
+    for (int n = 1; n <= candidates; ++n) {
+        const int i = n % kNativeMembers;
+        if (i < static_cast<int>(slots_.size()) && slots_[i].state != Slot::Free) continue;
         if (strength::fenced(static_cast<unsigned>(i))) {
-            fenced = true;
             NXLOG_I(kTag, "server: slot %d skipped for a join: %s", i,
                     strength::quarantined(static_cast<unsigned>(i)) ? "quarantined until the server restarts"
                                                                     : "an unresolved Strength grant or pickup fences it");
@@ -206,7 +209,8 @@ void Server::on_request(const wl::Event& e) {
     if (trip_.state != Trip::None && trip_.has_dream)
         return refuse(e.conn, e.peer, who, proto::kRefuseFull, "everyone is travelling to a Dream Island; join again once they return");
     if (dream::active(main_base_)) {
-        const bool held_alone = !players() && pick_slot(h.uuid) >= 0 && slots_[pick_slot(h.uuid)].state == Slot::Held;
+        const int seat = pick_slot(h.uuid);
+        const bool held_alone = !players() && seat >= 0 && seat < static_cast<int>(slots_.size()) && slots_[seat].state == Slot::Held;
         return refuse(e.conn, e.peer, who, proto::kRefuseFull,
                       held_alone ? fmt("you disconnected on a Dream Island; the island will close in about %.0f s and return to the mainland — join again then",
                                        kHoldSeconds)
@@ -232,11 +236,12 @@ void Server::on_request(const wl::Event& e) {
     const int i = pick_slot(h.uuid);
     if (i < 0) {
         bool fenced = false;
-        for (int k = 1; k < kPlayerSlots; ++k) fenced = fenced || strength::fenced(static_cast<unsigned>(k));
+        for (int k = cap_ == kNativeMembers ? 0 : 1; k < kNativeMembers; ++k) fenced = fenced || strength::fenced(static_cast<unsigned>(k));
         return refuse(e.conn, e.peer, who, proto::kRefuseFull,
                       fenced ? fmt("no seat is free (%d of %d players): a seat is still out of use after an interrupted carry", players(), cap_)
                              : fmt("the server is full (%d of %d players)", players(), cap_));
     }
+    if (i >= static_cast<int>(slots_.size())) slots_.resize(static_cast<size_t>(i) + 1);
     // A held seat whose native Strength ownership is unresolved is not re-seated, even for its own player. Once the hold ends the
     // seat is freed and a later join gets another one.
     if (slots_[i].state == Slot::Held && strength::fenced(static_cast<unsigned>(i)))
@@ -476,7 +481,7 @@ void Server::on_message(const wl::Event& e) {
         }
         const int slot = static_cast<int>(s - slots_.data());
         auto& stream = s->ability;
-        const bool stream_match = slot >= 1 && slot <= kMaxVisitors &&
+        const bool stream_match = slot >= 0 && slot < static_cast<int>(slots_.size()) &&
                                   nt.session == session_ && nt.snapshot_id == stream.snapshot_id && nt.epoch == stream.epoch;
         const bool seq_fresh = nt.seq > stream.tunnel_rx_seq;
         const uint32_t nt_seq = nt.seq;
@@ -495,7 +500,7 @@ void Server::on_message(const wl::Event& e) {
         // A stale or repeated sequence must not settle the message that really has it.
         const bool own_seq = stream_match && seq_fresh;
         own_seq ? ledger::open(le) : ledger::record(le);
-        if (slot < 1 || slot > kMaxVisitors)
+        if (slot < 0 || slot >= static_cast<int>(slots_.size()))
             why = "slot is not a visitor seat";
         else if (!stream_match)
             why = "wrong session, snapshot or epoch";
@@ -644,6 +649,7 @@ void Server::frame(double now_s, uint64_t ticks) {
     unsigned slot = 0;
     const char* why = nullptr;
     while (strength::take_drop(&slot, &why)) {
+        if (slot >= slots_.size()) continue;
         Slot& s = slots_[slot];
         const bool live = s.state == Slot::Connected && strength::fenced(slot);
         NXLOG_W(kTag, "server: %s (slot %u) Strength drop requested (%s): %s", s.name.c_str(), slot, why ? why : "unknown",
@@ -1062,7 +1068,7 @@ void Server::stream() {
     if (!entities::take(&out)) return;
     if (out.have_state) ++states_out_;
     for (const proto::EntitySpawn& e : out.spawns) {   // a body made with the game's random look: that look is the player's from now on
-        if (e.kind != proto::EntityKind::Player || e.key >= kPlayerSlots || slots_[e.key].state == Slot::Free) continue;
+        if (e.kind != proto::EntityKind::Player || e.key >= slots_.size() || slots_[e.key].state == Slot::Free) continue;
         const records::Record* r = records::find(slots_[e.key].uuid);
         if (r && r->look.empty() && r->look_kept.empty() && records::set_look(r->uuid, e.look, "the look its body got from the game"))
             bodies::set_look(e.key, e.look);   // an area trip makes the body again: with this look, not another random one
@@ -1305,7 +1311,8 @@ void Server::stop(uint16_t code, const std::string& text) {
     NXLOG_I(kTag, "server: stopping (%s): %d players told", text.c_str(), players());
     for (Slot& s : slots_)
         if (s.state == Slot::Connected) leave_stream(s);
-    for (unsigned slot = 0; slot < slots_.size(); ++slot) ledger::end(slot, "server stopping");   // slot 0: messages to everyone
+    for (unsigned slot = 0; slot < slots_.size(); ++slot) ledger::end(slot, "server stopping");
+    ledger::end(ledger::kUnseated, "server stopping");
     link_->stop(code, text);
     for (const wl::Event& e : link_->poll())
         if (e.kind == wl::Event::Disconnected) on_disconnected(e);
@@ -1317,9 +1324,10 @@ void Server::stop(uint16_t code, const std::string& text) {
 std::vector<std::string> Server::list_lines() const {
     std::vector<std::string> v;
     v.push_back(fmt("%d of %d players", players(), cap_));
-    for (int i = 0; i < kPlayerSlots; ++i) {
+    for (int i = 0; i < static_cast<int>(slots_.size()); ++i) {
         const Slot& s = slots_[i];
         const int slot = i;
+        if (!slot && cap_ < kNativeMembers && s.state == Slot::Free) continue;
         if (s.state == Slot::Free) {
             v.push_back(fmt("  slot %d: free", slot));
         } else if (s.state == Slot::Held) {
@@ -1336,7 +1344,7 @@ std::vector<std::string> Server::status_lines() const {
     std::vector<std::string> v;
     uint64_t tx = 0, rx = 0;
     std::vector<std::string> rows;
-    for (int i = 0; i < kPlayerSlots; ++i) {
+    for (int i = 0; i < static_cast<int>(slots_.size()); ++i) {
         const Slot& s = slots_[i];
         wl::Stats st;
         if (s.state != Slot::Connected || !link_ || !link_->stats(s.conn, &st)) continue;

@@ -107,7 +107,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         log_change(id, it != g_sent.end() ? it->second : bubbles::State{}, s);
         g_out.push_back({-1, event_of(id, s)});
     }
-    for (unsigned to = 1; to < g_snapshot.size(); ++to) {
+    for (unsigned to = 0; to < g_snapshot.size(); ++to) {
         if (!g_snapshot[to]) continue;
         g_out.push_back({static_cast<int>(to), forget()});
         for (const auto& [id, s] : now) g_out.push_back({static_cast<int>(to), event_of(id, s)});

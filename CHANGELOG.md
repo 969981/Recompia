@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Co-op
+- Hosts can opt into experimental four-player co-op. Use a disposable world because items or progress may be lost. The default limit stays at three. Update the server and every player together.
+
 ## 0.28.3 (build F: Faun Hotfix a3)
 
 **Update:** Choose **Finish update** or **Set up again** once, even for solo play. Your shaders are kept. For co-op, update the server and every player to 0.28.3 and choose **Update co-op**. Stable co-op supports up to three players. Four-player testing stays on the separate experimental channel.

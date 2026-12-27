@@ -125,6 +125,9 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
         (anim::is_base(e.anim.action) ? g_res_base_rows : e.anim.action ? g_res_other_rows : g_res_none_rows) += 1;
         g_res_motion_rows += e.anim.motion != 0;
     }
+    const auto player_look = [&] {
+        return key == 0 ? bodies::visitor_look(key) : players::look(g_base, actor);
+    };
     const Key k = key_of(kind, key);
     auto it = g_seen.find(k);
     if (it == g_seen.end()) {
@@ -132,7 +135,7 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
         s.kind = kind;
         s.key = key;
         s.actor_id = guest::rd<uint16_t>(actor + L::kPlayerActorId);
-        s.look = kind == proto::EntityKind::Player ? players::look(g_base, actor) : residents::record(g_base, key);
+        s.look = kind == proto::EntityKind::Player ? player_look() : residents::record(g_base, key);
         ++g_spawns;
         if (g_spawns <= 80 || kind == proto::EntityKind::Player)
             NXLOG_I(kTag, "entities: spawn %s %u (actor id 0x%04x) at %.1f %.1f %.1f%s%s", proto::kind_name(kind), key, s.actor_id, e.pos[0], e.pos[1],
@@ -145,7 +148,7 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
         it = g_seen.emplace(k, n).first;
     } else {
         if (kind == proto::EntityKind::Player) {
-            const std::vector<uint8_t> cur_look = players::look(g_base, actor);
+            const std::vector<uint8_t> cur_look = player_look();
             if (cur_look.size() == L::kLookBytes && cur_look != it->second.look) {
                 proto::EntitySpawn s;
                 s.kind = kind;

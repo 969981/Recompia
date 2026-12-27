@@ -18,6 +18,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 #include "core/pkp_hook_set.h"
@@ -32,7 +33,27 @@ struct SavedKnownPlayer {
     std::array<uint8_t, layout::kKnownPlayerStride> bytes{};
 };
 
+// Member zero borrows the server body. Bind only its personal rows during a
+// synchronous native request, restoring the owner before the next game step.
+class VisitorIdentity {
+public:
+    VisitorIdentity(uint64_t base, unsigned slot, const std::string& uuid);
+    ~VisitorIdentity();
+    bool valid() const { return valid_; }
+    VisitorIdentity(const VisitorIdentity&) = delete;
+    VisitorIdentity& operator=(const VisitorIdentity&) = delete;
+
+private:
+    bool valid_ = false;
+    uint64_t root_ = 0;
+    std::array<uint8_t, layout::kUserIdSize> member_{}, honey_{};
+    std::array<uint8_t, layout::kAbilityBytes> flags_{};
+    std::array<uint8_t, layout::kLookBytes> look_{};
+    uint16_t pp_ = 0;
+};
+
 struct Scope {
+    std::unique_ptr<VisitorIdentity> visitor;
     bool ok = false;
     unsigned slot = 0;
     unsigned into = 0;        // the PM slot the acting body sits in inside the scope

@@ -177,7 +177,7 @@ std::string in_the_way(bool up) {
     if (!up) return "the area is not up";
     if (!trip::idle(g_base, &why)) return why;
     if (trip::scene_running(g_base)) return "a talk or event is running on the server";
-    for (unsigned slot = 1; slot < players::kSlots; ++slot)
+    for (unsigned slot = 0; slot < players::kSlots; ++slot)
         if (strength::fenced(slot) && !strength::quarantined(slot)) return "the player in slot " + std::to_string(slot) + " carries an object";
     return {};
 }

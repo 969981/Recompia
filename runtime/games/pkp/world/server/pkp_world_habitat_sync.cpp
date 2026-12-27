@@ -15,6 +15,7 @@
 #include "world/server/pkp_world_tunnel.h"
 #include "world/shared/pkp_world_covers.h"
 #include "world/shared/pkp_world_habitats.h"
+#include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_shelves.h"
 
 namespace nxrt::games::pkp::world::server::habitat_sync {
@@ -32,13 +33,13 @@ constexpr uint32_t kFirstFind = L::kHabitatRows + L::kArrivalRows, kFirstBuried 
 // After those the rooms of buildings: changes only, a player who joins makes them from the save.
 constexpr uint32_t kRows = kAll + L::kBuildingSaveCount;
 constexpr uint32_t kSnapshotRowsPerFrame = 64;
-constexpr size_t kMaxWaiting = size_t{kRows} * 4;
+constexpr size_t kMaxWaiting = size_t{kRows} * (players::kSlots + 1);
 constexpr uint64_t kSummaryEveryNs = 5'000'000'000ull;
 
 uint64_t g_base = 0;
 // Game thread. Per seat: the next row of its snapshot, kAll once it has them all, kNone while nobody asked.
 constexpr uint32_t kNone = ~0u;
-std::array<uint32_t, 4> g_next{kNone, kNone, kNone, kNone};
+std::array<uint32_t, players::kSlots> g_next{};
 bool g_was_active = false;
 uint64_t g_changes = 0, g_summary_at = 0;
 hb::Summary g_summary;
@@ -47,7 +48,7 @@ shelves::Summary g_shelves;
 
 std::mutex g_mu;
 std::set<uint32_t> g_raised;
-std::array<bool, 4> g_asked{};
+std::array<bool, players::kSlots> g_asked{};
 struct Found {
     unsigned slot = 0;
     uint16_t habitat = 0;
@@ -103,7 +104,7 @@ void add_changes(::Ctx* c, const std::set<uint32_t>& raised, std::vector<items_s
         proto::GameEvent m;
         if (!write(c, i, hb::kLive, &m)) continue;
         unsigned to = 0;
-        for (unsigned slot = 1; slot < g_next.size(); ++slot) {
+        for (unsigned slot = 0; slot < g_next.size(); ++slot) {
             if (g_next[slot] == kNone || (i < kAll && i >= g_next[slot])) continue;   // its snapshot still comes to this row
             out->push_back({static_cast<int>(slot), m});
             ++to;
@@ -142,7 +143,7 @@ void add_changes(::Ctx* c, const std::set<uint32_t>& raised, std::vector<items_s
 }
 
 void add_snapshots(::Ctx* c, std::vector<items_sync::Outgoing>* out) {
-    for (unsigned slot = 1; slot < g_next.size(); ++slot) {
+    for (unsigned slot = 0; slot < g_next.size(); ++slot) {
         uint32_t& next = g_next[slot];
         if (next >= kAll) continue;   // kNone too
         for (uint32_t n = 0; n < kSnapshotRowsPerFrame && next < kAll; ++n, ++next) {
@@ -209,6 +210,7 @@ void log_summary() {
 
 void install(HookSet& hooks, uint64_t base) {
     g_base = base;
+    g_next.fill(kNone);
     if (base) hooks.add_entry(base + L::kGameEventRaise, &on_raise);
 }
 
@@ -248,7 +250,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         return;
     }
     std::set<uint32_t> raised;
-    std::array<bool, 4> asked{};
+    std::array<bool, players::kSlots> asked{};
     std::vector<Found> found;
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -262,7 +264,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         for (uint32_t& next : g_next)
             if (next != kNone) next = 0;
     }
-    for (unsigned slot = 1; slot < asked.size(); ++slot)
+    for (unsigned slot = 0; slot < asked.size(); ++slot)
         if (asked[slot]) g_next[slot] = 0;
     record_found(c, found);
     std::vector<items_sync::Outgoing> out;

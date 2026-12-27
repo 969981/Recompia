@@ -13,6 +13,7 @@
 #include "nxrt/qpc.h"
 #include "world/server/pkp_world_tunnel.h"
 #include "world/shared/pkp_world_items.h"
+#include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::items_sync {
 namespace {
@@ -20,7 +21,7 @@ namespace {
 namespace L = layout;
 using proto::kTag;
 
-constexpr size_t kMaxWaiting = size_t{L::kWorldItemRows} * 4;   // a snapshot for each player and room for changes
+constexpr size_t kMaxWaiting = size_t{L::kWorldItemRows} * (players::kSlots + 1);   // a snapshot for each player and room for changes
 constexpr uint64_t kSummaryEveryNs = 5'000'000'000ull;
 
 uint64_t g_base = 0;
@@ -32,7 +33,7 @@ world_items::Summary g_summary;
 
 std::mutex g_mu;
 std::map<uint16_t, uint8_t> g_raised;   // row -> parts the game raised since the last frame
-std::array<bool, 4> g_snapshot{};
+std::array<bool, players::kSlots> g_snapshot{};
 bool g_snapshot_all = false;
 std::vector<Outgoing> g_out;
 
@@ -144,7 +145,7 @@ void game_frame(::Ctx* c, bool stage_up) {
     }
     if (!g_usable) return;
     std::map<uint16_t, uint8_t> raised;
-    std::array<bool, 4> snapshot{};
+    std::array<bool, players::kSlots> snapshot{};
     bool all = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -157,7 +158,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         add_snapshot(c, &out, -1);
     } else {
         for (const auto& [row, parts] : raised) add_change(c, &out, row, parts);
-        for (unsigned slot = 1; slot < snapshot.size(); ++slot)
+        for (unsigned slot = 0; slot < snapshot.size(); ++slot)
             if (snapshot[slot]) add_snapshot(c, &out, static_cast<int>(slot));
     }
     log_summary();

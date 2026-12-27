@@ -9,6 +9,7 @@
 #include "world/server/pkp_world_talks.h"
 #include "world/server/pkp_world_weather.h"
 #include "world/server/pkp_world_abilities.h"
+#include "world/shared/pkp_world_players.h"
 
 #include <atomic>
 #include <csignal>
@@ -134,7 +135,7 @@ bool Console::frame(Server& s) {
             }
         } else if (cmd == "tpnpc") {
             unsigned chara = 0, slot = 0;
-            if (std::sscanf(arg.c_str(), "%u %u", &chara, &slot) != 2 || slot > 3) {
+            if (std::sscanf(arg.c_str(), "%u %u", &chara, &slot) != 2 || slot >= players::kSlots) {
                 say("tpnpc: give the resident's chara and a player slot (0..3)");
             } else {
                 say(s.place_resident(chara, slot));
@@ -142,7 +143,7 @@ bool Console::frame(Server& s) {
         } else if (cmd == "tp") {
             unsigned slot = 0;
             float pos[3] = {}, heading = 0;
-            if (std::sscanf(arg.c_str(), "%u %f %f %f %f", &slot, &pos[0], &pos[1], &pos[2], &heading) != 5 || slot > 3) {
+            if (std::sscanf(arg.c_str(), "%u %f %f %f %f", &slot, &pos[0], &pos[1], &pos[2], &heading) != 5 || slot >= players::kSlots) {
                 say("tp: give a player slot (0..3), x y z and a heading (radians)");
             } else {
                 say(s.place_player(slot, pos, heading));
@@ -151,7 +152,7 @@ bool Console::frame(Server& s) {
             for (const std::string& l : requests::lines()) say(l);
         } else if (cmd == "give") {
             unsigned slot = 0, item = 0, count = 0;
-            if (std::sscanf(arg.c_str(), "%u %i %u", &slot, &item, &count) != 3 || slot > 3 || !item || item > 0x1fff || !count || count > 255) {
+            if (std::sscanf(arg.c_str(), "%u %i %u", &slot, &item, &count) != 3 || slot >= players::kSlots || !item || item > 0x1fff || !count || count > 255) {
                 say("give: give a player slot (0..3), an item id (1..0x1fff) and a count (1..255)");
             } else {
                 actions::give(slot, item, static_cast<uint8_t>(count));

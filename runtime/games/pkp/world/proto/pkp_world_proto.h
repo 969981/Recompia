@@ -34,7 +34,8 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 87;   // 87: talk messages and choices can be written in each player's own language.
+inline constexpr uint16_t kProtocolVersion = 88;   // 88: member zero can be a fourth visitor on opted-in servers.
+                                                   // 87: talk messages and choices can be written in each player's own language.
                                                    // 84: Hello includes shared mod versions and settings.
                                                    // 83: more scene commands and player poses are shown, handcar rides end, creature trace hints
                                                    // (Welcome::v2_group, Kind::CarryOver, Kind::CarryResult). 80 says with each creature's state which thought it shows in its bubble. 79 plays the introduction of the free-build town: the press that starts it (StoryNoticeKind::Scene) and the name the player types (kNamesTown). 78 takes things out of the PC's Get Items lists (IntentType::TakeOut), tells the server which creatures are in a photo with the player (PhotoType::WithCreature), and with each creature's state whom it does its photo pose with. 77 says with each creature's state which photo subject its pose makes. 76 shows the talking player the camera's move to a creature the script has just made (kMakesCreature), and
@@ -962,7 +963,7 @@ bool decode(const uint8_t* body, size_t n, CarryResult* m, std::string* why);
 inline constexpr size_t kMaxRosterName = 24;   // the game's own limit, in bytes
 struct Roster {
     struct Player {
-        uint8_t member = 0;     // its seat, 1 and up
+        uint8_t member = 0;     // its native member index, including zero
         uint8_t uid[16] = {};
         uint8_t sex = 0;        // the first byte of its look; 0: not known yet
         uint32_t picture = 0;   // 0: not known yet; else the 4-byte portrait packed by that player's game

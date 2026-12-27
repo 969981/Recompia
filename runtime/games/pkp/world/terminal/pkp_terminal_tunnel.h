@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Clean-room terminal client: D0 native-visitor tunnel.
-// Places the client in native Link Play visitor mode (GM+0x90 = 0x5, v2 member mask, seat 1..3) once placed,
+// Places the client in native Link Play visitor mode (GM+0x90 = 0x5, v2 member mask, seat 0..3) once placed,
 // captures allowlisted outgoing WithResend messages at 0x53f300 into Kind::NativeTunnel, dispatches host
 // responses back into native visitor receivers, and enforces invariant-7 deadlines on the request queue.
 #pragma once

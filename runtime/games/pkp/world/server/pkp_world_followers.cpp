@@ -443,7 +443,7 @@ void before_session(::Ctx* c) {
 
 void session_ends(::Ctx* c, const char* why) {
     if (!g_base) return;
-    for (unsigned slot = 1; slot < L::kPartySlotLists; ++slot) {
+    for (unsigned slot = 0; slot < L::kPartySlotLists; ++slot) {
         const std::vector<uint16_t> there = party::members(g_base, L::kPartyHostLists + slot);
         for (const uint16_t id : there) leave(c, party::actor_of_member(slot), id);
         if (!there.empty())

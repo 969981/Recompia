@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server protocol: who is connected (pkp_world_proto.h).
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::proto {
 
@@ -24,7 +25,7 @@ bool decode(const uint8_t* body, size_t n, Roster* m, std::string* why) {
         p.picture = r.u32();
         r.bytes(p.uid, sizeof p.uid);
         p.name = r.str();
-        if (!r.ok || !p.member || p.name.size() > kMaxRosterName) {
+        if (!r.ok || p.member >= players::kSlots || p.name.size() > kMaxRosterName) {
             if (why) *why = "Roster too short, or a seat or name is out of range";
             return false;
         }

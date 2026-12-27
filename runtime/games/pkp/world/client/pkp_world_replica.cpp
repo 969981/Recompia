@@ -281,6 +281,9 @@ int pm_slot_for(int k, int member) {
 }
 
 void drive_players(::Ctx* c, const std::vector<Pose>& poses, const std::map<uint16_t, std::vector<uint8_t>>& looks, int member, double t) {
+    // Stage loading initially gives the local body member 0. Wait for its assigned ID before spawning another member 0.
+    const uint64_t own = players::in_slot(g_base, 0);
+    if (!own || member < 0 || players::member_index(own) != static_cast<unsigned>(member)) return;
     std::array<bool, players::kSlots> want{};
     for (const Pose& p : poses) {
         if (p.kind != proto::EntityKind::Player || !p.have) continue;

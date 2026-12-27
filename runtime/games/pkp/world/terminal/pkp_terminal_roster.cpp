@@ -31,13 +31,13 @@ uint64_t g_kept = 0;
 
 static_assert(proto::kMaxRosterName + 1 == L::kMemberNameBytes);
 
-// Game thread. The records of seats without a player are emptied, so a name never outlives its player. Record 0 is the server's.
+// Game thread. The records of seats without a player are emptied, so a name never outlives its player. Only identity fields change, leaving the host add-on bits intact.
 void write_records(const proto::Roster& list) {
     const uint64_t root = guest::deref(g_base + L::kSaveRoot), table = root + L::kMemberTable;
     if (!root || !guest::ok(table, L::kMemberCount * L::kMemberSize)) return;
     uint32_t lang = 0;
     guest::read(guest::deref(g_base + L::kLanguage), lang);
-    for (uint32_t m = 1; m < L::kMemberCount; ++m) {
+    for (uint32_t m = 0; m < L::kMemberCount; ++m) {
         const auto it = std::find_if(list.players.begin(), list.players.end(), [m](const proto::Roster::Player& p) { return p.member == m; });
         const proto::Roster::Player p = it == list.players.end() ? proto::Roster::Player{} : *it;
         const uint64_t rec = table + uint64_t{m} * L::kMemberSize;

@@ -24,6 +24,9 @@ import os
 import shutil
 import sys
 
+# Launcher capability marker for the optional fourth seat in server.toml.
+FOUR_PLAYER_OPT_IN = True
+
 LINUX = sys.platform.startswith('linux')
 # program -> what it links against in sdk/: its runtime's import library on Windows, the shared object itself on Linux (game-build/world,
 # PKP_RT_DLL=ON). The runtime lies beside the program at run time
@@ -31,7 +34,7 @@ PROGRAMS = {'recompia-server': 'librecompia_server_rt.so', 'recompia-world': 'li
     'recompia-server': 'recompia_server_rt.lib', 'recompia-world': 'recompia_world_rt.lib'}
 EDITS = {
     'recompia-server': ['server_ability_use_201.py', 'server_strength_201.py', 'server_challenge_players_201.py',
-                        'server_event_visitor_300.py'],
+                        'server_event_visitor_300.py', 'server_bag_owner_300.py', 'server_talk_storage_300.py'],
     'recompia-world': [
         'visitor_break_201.py', 'visitor_mode_store_diag_201.py', 'client_pc_ui_stores_201.py',
         'client_bag_remove_stores_201.py', 'client_tunnel_stores_201.py', 'client_ability_use_201.py', 'client_talk_offer_201.py',

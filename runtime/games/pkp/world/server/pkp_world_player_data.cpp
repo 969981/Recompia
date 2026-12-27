@@ -169,7 +169,7 @@ void sync_pp(::Ctx* c, uint64_t base, bool up) {
                 s.send_pp = true;
                 s.sync_body_pp = true;
             }
-            if (s.sync_body_pp && d.pp) mirror_pp = *d.pp;
+            if (slot && s.sync_body_pp && d.pp) mirror_pp = *d.pp;
         }
         if (!mirror_pp) continue;
         const auto body = bodies::applied_body(slot, owner);
@@ -236,6 +236,12 @@ void game_frame(double now_s) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_now_s = now_s;
     write_locked(now_s, false, "tried again");
+}
+
+std::optional<uint16_t> pp_for(const std::string& uuid) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    const auto it = g_data.find(uuid);
+    return it == g_data.end() ? std::nullopt : it->second.pp;
 }
 
 bool seated(unsigned slot) {

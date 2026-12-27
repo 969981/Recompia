@@ -7,7 +7,7 @@
 //              written. A key with no actor here (the server spawned it after this client's snapshot) is made through the game's spawn
 //              path from the server's record (world/shared/pkp_world_residents.h); a despawn removes the actor through the game's
 //              removal, and a local resident the server has not had for 10 s is removed the same way. All logged.
-//   players    every other seated player is a body in a free PM slot (member k -> PM slot k; the server's own body, member 0, goes to
+//   players    every other seated player is a body in a free PM slot (member k -> PM slot k; the fourth visitor, member 0, goes to
 //              the PM slot this client's member index left free), made with the server's look and driven the same way; removed on a
 //              despawn, made again after an area load.
 //   time       the server's daytime is written with the clock held (logic off) and the time zone refreshed, so night shows; the

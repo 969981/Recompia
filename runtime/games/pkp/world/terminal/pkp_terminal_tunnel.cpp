@@ -799,7 +799,7 @@ void sync_state(::Ctx* c, bool stage_up, int member) {
         bound = s.bound_locked();
         renewed = s.epoch != s.taken_epoch;
     }
-    const bool valid_seat = member >= 1 && member <= 3;
+    const bool valid_seat = member >= 0 && static_cast<unsigned>(member) < players::kSlots;
     const uint64_t own = stage_up ? players::in_slot(s.base, 0) : 0;
     const bool placed = client::own_player::placed();
     const bool want = stage_up && bound && valid_seat && (placed || tunnel_session::active()) &&

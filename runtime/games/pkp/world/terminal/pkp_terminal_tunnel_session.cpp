@@ -44,9 +44,13 @@ int on_ret0(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// The visitor session has two endpoints. Its host index must differ from self even when this visitor
+// occupies member 0. Only the tunnel talks to the server. Player IDs and visitor permissions stay unchanged.
+constexpr uint8_t host_index(uint8_t own) { return own == 0 ? 1 : 0; }
+
 int on_member_count(::Ctx* c, uint64_t, void*) {
     if (!st().active.load(std::memory_order_acquire)) return 0;
-    c->x[0] = 2;  // host (0) + self (seat 1..3)
+    c->x[0] = 2;  // server + self
     return 1;
 }
 
@@ -54,8 +58,8 @@ int on_member_connected(::Ctx* c, uint64_t, void*) {
     State& s = st();
     if (!s.active.load(std::memory_order_acquire)) return 0;
     const int8_t slot = static_cast<int8_t>(c->x[1] & 0xffu);
-    const int8_t own = static_cast<int8_t>(s.member.load(std::memory_order_acquire));
-    c->x[0] = (slot == 0 || slot == own) ? 1 : 0;
+    const uint8_t own = s.member.load(std::memory_order_acquire);
+    c->x[0] = (slot == host_index(own) || slot == own) ? 1 : 0;
     return 1;
 }
 
@@ -63,8 +67,8 @@ int on_repl_state1(::Ctx* c, uint64_t, void*) {
     State& s = st();
     if (!s.active.load(std::memory_order_acquire)) return 0;
     const int8_t slot = static_cast<int8_t>(c->x[0] & 0xffu);
-    const int8_t own = static_cast<int8_t>(s.member.load(std::memory_order_acquire));
-    c->x[0] = (slot == 0 || slot == own) ? 1 : 0;
+    const uint8_t own = s.member.load(std::memory_order_acquire);
+    c->x[0] = (slot == host_index(own) || slot == own) ? 1 : 0;
     return 1;
 }
 
@@ -131,9 +135,9 @@ int on_menu_online_test(::Ctx* c, uint64_t, void*) {
 
 // Online the game asks the host's member record which add-on content the world may use (the gate to such an area among others). The dedicated
 // server has no player and no record, and its world runs the same game files: this player's own content stands in its record.
-void fill_host_add_ons(::Ctx* c) {
+void fill_host_add_ons(::Ctx* c, uint8_t host) {
     const uint64_t base = st().base, root = guest::deref(base + L::kSaveRoot), owned = guest::deref(base + L::kAddOns);
-    const uint64_t bits = root + L::kMemberTable + L::kMemberAddOns;   // record 0, the host's
+    const uint64_t bits = root + L::kMemberTable + uint64_t{host} * L::kMemberSize + L::kMemberAddOns;
     if (!L::kAddOnOwned || !root || !owned || !guest::ok(bits, 2)) return;
     uint16_t own = 0;
     const uint64_t sp = guest::scratch(c);
@@ -190,7 +194,8 @@ bool activate(::Ctx* c, uint8_t member) {
     s.wait_activate_start_ns = 0;
     s.wait_activate_logged_ns = 0;
 
-    guest::wr<uint8_t>(nm + L::kNetHostIndex, 0);
+    const uint8_t host = host_index(member);
+    guest::wr<uint8_t>(nm + L::kNetHostIndex, host);
     guest::wr<uint8_t>(nm + L::kNetOwnIndex, member);
     guest::wr<uint8_t>(nm + L::kSendGateFlag, 0);
     guest::wr<uint8_t>(gm + L::kStateSession, static_cast<uint8_t>(L::kSessionOnline | L::kSessionVisitor));
@@ -205,14 +210,15 @@ bool activate(::Ctx* c, uint8_t member) {
     write_session(gm, L::kSessionOnline | L::kSessionVisitor);
     guest::call(c, s.base + L::kReqQueueResetVisitor, world + L::kWorldRequests, 0, 0, 0, 0, sp);
 
-    fill_host_add_ons(c);
+    fill_host_add_ons(c, host);
 
     uint32_t mask_lo = 0;
     guest::read(gm + L::kGmMaskWord, mask_lo);
     log_session_byte(s.base, kTag);
     uint32_t world_kind = ~0u;
     guest::read(gm + L::kStateWorldKind, world_kind);
-    NXLOG_I(kTag, "terminal tunnel: visitor session set (mask=0x%08x, above it 0x%02x, session_bits=0x%02x, world kind %u)", mask_lo,
+    NXLOG_I(kTag, "terminal tunnel: visitor session set (member=%u host index=%u mask=0x%08x, above it 0x%02x, session_bits=0x%02x, world kind %u)",
+            unsigned(member), unsigned(host), mask_lo,
             static_cast<unsigned>(guest::rd<uint8_t>(gm + L::kGmMaskWord + 4)),
             static_cast<unsigned>(guest::rd<uint8_t>(gm + L::kStateSession)), world_kind);
     return true;

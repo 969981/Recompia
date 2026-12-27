@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the session layer (modding-docs world-server/PLAN.md sections 3.5, 8). Listens on the world link, checks each hello
 // (exact build, password, UUID), binds the player's UUID to a player slot and tracks joins, leaves and drops, each logged with its
-// reason. Player slots are the PM slots, taken in the order 1, 2, 3, 0 (D3: up to 4): slots 1..3 get a body made for the player
-// (pkp_world_bodies.h); slot 0 is the server's own body (G0.1-RUNTIME.md), which a 4th player takes as it is and leaves as an idle body.
+// reason. Seat 0 uses the server's own body when every native seat is enabled. No player receives host authority.
 // The PM slot is also the player's member index, so a client knows which of the server's players it is. A player whose connection drops
 // (timeout, stall) keeps the slot for kHoldSeconds, so a rejoin with the same UUID gets it back; a clean quit frees it at once.
 // Every join (and rejoin) is answered, after the welcome, with the join snapshot (pkp_world_snapshot.h) on the reliable channel; a server
 // that cannot make one closes the connection (kByeNoSnapshot).
 #pragma once
-#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -24,9 +22,6 @@
 
 namespace nxrt::games::pkp::world::server {
 
-inline constexpr int kPlayerSlots = 4;                                 // PM slots 0..3
-inline constexpr int kMaxVisitors = 3;                                 // visitor seats 1..3; slot 0 reserved for native host
-inline constexpr std::array<int, kPlayerSlots> kSeatOrder = {1, 2, 3, 0};   // slot 0 (the server's body) last
 inline constexpr size_t kCellRowsPerMessage = 1024;                   // a CellDelta's u16 row count, and a reliable message's size
 inline constexpr double kHoldSeconds = 30.0;                          // PLAN 8: a dropped player's slot waits this long for a rejoin
 inline constexpr double kCarryAnswerSeconds = 10.0;                   // a client reads its old co-op save at once
@@ -34,6 +29,7 @@ inline constexpr double kAbsentSeconds = 3.0;                         // a place
 
 struct Config {
     uint16_t port = 0;
+    bool experimental_four_players = false;
     int max_players = 3;        // [pkp] world_max_players
     std::string password;       // empty: none
     int autosave_minutes = 3;  // [pkp] world_autosave_minutes (0: off)
@@ -201,11 +197,11 @@ private:
     void on_message(const nxrt::world_link::Event& e);
     void refuse(nxrt::world_link::ConnId conn, const std::string& peer, const std::string& who, uint16_t code, const std::string& text);
     Slot* slot_of(nxrt::world_link::ConnId conn);
-    int pick_slot(const std::string& uuid) const;   // index into slots_, or -1
+    int pick_slot(const std::string& uuid) const;   // native visitor index, or -1
     void ensure_local_hello();
 
     Config cfg_;
-    int cap_ = 0;                   // players seated at most: min(max_players, kPlayerSlots)
+    int cap_ = 0;                   // simultaneous visitors, including held seats
     bool console_save_ = false;     // a console save is pending (its result becomes a note)
     bool stop_saving_ = false, stop_saved_ = false;   // begin_stop's save asked / done
     uint32_t bags_held_ = 0, bags_kept_ = 0;   // the world saves whose bags were taken, and written (snapshot::watch)
@@ -251,7 +247,7 @@ private:
     proto::Hello local_;
     uint32_t session_ = 0;
     std::unique_ptr<nxrt::world_link::Endpoint> link_;
-    std::array<Slot, kPlayerSlots> slots_{};
+    std::vector<Slot> slots_;   // indexed by native seat, including the host body and any spares used after a fence
     double now_s_ = 0, started_s_ = 0;
     // the sim tick rate, measured once a second
     uint64_t rate_ticks_ = 0;

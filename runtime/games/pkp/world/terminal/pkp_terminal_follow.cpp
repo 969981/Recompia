@@ -145,7 +145,7 @@ void stop() {
 }
 
 void on_incoming(const proto::GameEvent& msg) {
-    if (msg.row < 1 || msg.row >= L::kPartySlotLists || msg.data.size() != L::kPartyMax * 2) {
+    if (msg.row >= L::kPartySlotLists || msg.data.size() != L::kPartyMax * 2) {
         NXLOG_W(kTag, "follow: list for member %u with %zu bytes is not one this client knows", msg.row, msg.data.size());
         return;
     }
@@ -167,7 +167,7 @@ void game_frame(::Ctx* c) {
         wanted = g_wanted;
     }
     std::array<uint64_t, L::kPartySlotLists> bodies{};
-    for (unsigned m = 1; m < wanted.size(); ++m) {
+    for (unsigned m = 0; m < wanted.size(); ++m) {
         const party::List own = party::list(g_base, L::kPartyHostLists + m), told = party::list(g_base, L::kPartyToldLists + m);
         if (!own.at || !told.at) {
             if (!g_list_missing) NXLOG_E(kTag, "follow: the game's lists for member %u are not there; nobody is shown following", m);
@@ -187,7 +187,7 @@ void game_frame(::Ctx* c) {
             NXLOG_I(kTag, "follow: the hold-up prompt to part ways is %s (#%u)", prompt ? "shown" : "hidden", g_prompts);
         g_prompt = prompt;
     }
-    for (unsigned m = 1; m < wanted.size(); ++m) {
+    for (unsigned m = 0; m < wanted.size(); ++m) {
         const uint64_t body = bodies[m];
         const Ids now = party::members(g_base, L::kPartyHostLists + m);
         if (now == g_shown[m]) continue;

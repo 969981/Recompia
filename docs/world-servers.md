@@ -1,6 +1,6 @@
 # World Servers guide
 
-Run a shared world server so up to 3 players can build, explore and play through the story together on one persistent world, even when the player who set it up is not playing.
+Run a shared world server so players can build, explore and play through the story together on one persistent world, even when the player who set it up is not playing.
 
 Co-op is a beta. It runs on Windows and Linux (the Steam Deck too), with game version 3.0.0. Nobody hosts from inside the game: a separate server program holds the one world and its one save, and every player joins as an equal visitor, also on the PC the server runs on.
 
@@ -23,7 +23,7 @@ Co-op is a beta. It runs on Windows and Linux (the Steam Deck too), with game ve
 - **The same release on the server and every player's PC.** The server checks the build version when a player joins and refuses mismatched builds with a clear message.
 - **Co-op set up.** Switch to **Co-op** on Recompia's page and press **Set up co-op** once. It builds the two co-op programs from your own game files, after the single-player game, and later updates keep them up to date.
 - **Game files of version 3.0.0.** Solo still plays 2.0.1a; co-op does not.
-- **Up to 3 players per world for now.** The game has room for four, and the server takes one place itself. Each player has their own bag, money, look, ability points and position, all kept on the server. All progress is shared: quests, requests, challenges, friendship with creatures, recipes, the stamp card and unlocks have one record for the whole world, and someone who joins later gets it too.
+- **Up to 3 players by default.** Hosts can enable a fourth player experimentally. Use a disposable world because items or progress may be lost. The fourth player uses the server’s character slot without gaining host privileges. Each player has their own bag, money, look, ability points and position, all kept on the server. All progress is shared: quests, requests, challenges, friendship with creatures, recipes, the stamp card and unlocks have one record for the whole world, and someone who joins later gets it too.
 - **Language and settings per player.** Each player can pick their own **Game language** in the launcher (**Settings > Files > Game language**, or the **Game language** button on the **Co-op** page); menus, conversations, choices and overhead speech bubbles appear in that player's own language. A few lines may still appear in the server's language. Recompia's **Settings** tabs are also available in-game during co-op (tabs and options that only apply to single player or the server stay hidden).
 - **Dream Islands (experimental):** Inspect a doll where Drifloon lives. Accepting the trip takes everyone along without a separate vote. Finish joining before departure. Anyone who disconnects must wait until the group returns before rejoining. If a player cannot land, the server asks the group to return home. Cloud Islands remain unavailable.
 
@@ -97,7 +97,8 @@ Each world folder has a `server.toml` file created automatically on first start.
 |---|---|---|
 | `world_name` | `"My World"` | Display name of the world. |
 | `port` | `47620` | UDP port for direct connections. |
-| `max_players` | `3` | Maximum simultaneous players (`1` to `3` for now). A higher value counts as `3`. |
+| `max_players` | `3` | Maximum simultaneous players (`1` to `3`, or `4` with the experiment enabled). |
+| `experimental_four_players` | `false` | Set to `true` and set `max_players` to `4` to allow a fourth player. Restart the server after editing. All players need the same game build. |
 | `password` | `""` | Optional password required to join (empty = open). |
 | `autosave_minutes` | `3` | How often the server saves the world automatically while someone plays (`0` disables timed autosave). |
 | `backup_every` | `20` | Create a timestamped backup folder every N autosaves (`0` disables automatic backups). |

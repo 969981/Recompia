@@ -23,7 +23,7 @@ using proto::kTag;
 struct State {
     uint64_t base = 0;
     std::atomic<bool> active{false};
-    std::atomic<uint8_t> seated_mask{0};  // bit i = visitor slot i (1..3) seated
+    std::atomic<uint8_t> seated_mask{0};  // bit i = visitor slot i (0..3) seated
     std::array<uint8_t, L::kAbilityBytes> last_abilities{};
     bool have_abilities = false;
 };
@@ -49,10 +49,8 @@ int on_member_count(::Ctx* c, uint64_t, void*) {
     State& s = st();
     if (!s.active.load(std::memory_order_acquire)) return 0;
     const uint8_t mask = s.seated_mask.load(std::memory_order_acquire);
-    uint64_t count = 1;  // host (slot 0)
-    for (unsigned i = 1; i <= 3; ++i)
-        if (mask & (1u << i)) ++count;
-    c->x[0] = count;
+    // Native member zero is present even when its body is unoccupied. Count it only once.
+    c->x[0] = std::popcount(mask | 1u);
     return 1;
 }
 
@@ -61,7 +59,7 @@ int on_several_players(::Ctx* c, uint64_t, void*) {
     static std::atomic<int> last{-1};
     State& s = st();
     if (!s.active.load(std::memory_order_acquire)) return 0;
-    const int players = std::popcount(static_cast<uint8_t>(s.seated_mask.load(std::memory_order_acquire) & 0xe));
+    const int players = std::popcount(s.seated_mask.load(std::memory_order_acquire));
     if (last.exchange(players, std::memory_order_relaxed) != players)
         NXLOG_I(kTag, "challenges: %d players online: the daily challenges for %s count", players, players > 1 ? "several players" : "one player");
     c->x[0] = players > 1 ? 1 : 0;
@@ -194,14 +192,14 @@ bool activate(::Ctx* c) {
     const uint64_t sp = guest::scratch(c, 0x200);
     guest::call(c, s.base + L::kPermMaskBuild, gm, 1, 1, 0, 0, sp);
     write_session(gm, L::kSessionOnline | L::kSessionHost);
-    for (unsigned slot = 1; slot <= 3; ++slot)
+    for (unsigned slot = 0; slot < L::kMemberCount; ++slot)
         guest::call(c, s.base + L::kReqQueueResetHost, world + L::kWorldRequests, slot, 0, 0, 0, sp);
 
     uint32_t mask_lo = 0;
     guest::read(gm + L::kGmMaskWord, mask_lo);
     const uint8_t sess_bits = guest::rd<uint8_t>(gm + L::kStateSession);
     log_session_byte(s.base, kTag);
-    NXLOG_I(kTag, "server tunnel: HOST ACTIVE (mask=0x%08x, above it 0x%02x, session=0x%02x, slot 0 reserved for native host)",
+    NXLOG_I(kTag, "server tunnel: HOST ACTIVE (mask=0x%08x, above it 0x%02x, session=0x%02x)",
             mask_lo, static_cast<unsigned>(guest::rd<uint8_t>(gm + L::kGmMaskWord + 4)), static_cast<unsigned>(sess_bits));
     return true;
 }
@@ -224,7 +222,7 @@ bool deactivate(::Ctx* c, bool stage_up, const char* why) {
 }
 
 void set_seated(unsigned slot, bool seated) {
-    if (slot < 1 || slot > 3) return;
+    if (slot >= L::kMemberCount) return;
     const uint8_t bit = static_cast<uint8_t>(1u << slot);
     if (seated) st().seated_mask.fetch_or(bit, std::memory_order_acq_rel);
     else st().seated_mask.fetch_and(static_cast<uint8_t>(~bit), std::memory_order_acq_rel);
@@ -234,7 +232,8 @@ void clear_seated() { st().seated_mask.store(0, std::memory_order_release); }
 
 void sync_member(unsigned slot, const std::string& uuid) {
     const uint64_t base = st().base;
-    if (slot < 1 || slot >= L::kMemberCount) return;
+    // VisitorIdentity lends row zero to the acting player only for the duration of the request.
+    if (slot == 0 || slot >= L::kMemberCount) return;
     const uint64_t r = guest::deref(base + L::kSaveRoot);
     if (!r) return;
     const uint64_t entry = r + L::kMemberTable + uint64_t{slot} * L::kMemberSize;
