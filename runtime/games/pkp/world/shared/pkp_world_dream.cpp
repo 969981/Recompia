@@ -72,6 +72,16 @@ uint8_t read_return_stage(uint64_t base) {
     return 1;
 }
 
+int raw_return_stage(uint64_t base) {
+    const uint64_t r = save_root(base);
+    return r ? guest::rd<uint8_t>(r + L::kDreamReturnStage) : -1;
+}
+
+uint32_t phase(uint64_t base) {
+    const uint64_t st = island_state_ptr(base);
+    return st ? guest::rd<uint32_t>(st + L::kDreamStatePhase) : UINT32_MAX;
+}
+
 void write_return_stage(uint64_t base, uint8_t stage) {
     const uint64_t r = save_root(base);
     if (!r || stage < 1 || stage > trip::kMaxStage || stage == L::kStageDreamIsland) return;

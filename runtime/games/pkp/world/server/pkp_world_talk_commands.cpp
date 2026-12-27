@@ -42,6 +42,9 @@ constexpr uint32_t kStatusPanel = 0x3a;
 // 0x21 and 0x3c advance environment time on the server and skip host-only placement online; they do not travel to another area.
 constexpr uint32_t kTravels[] = {0x9b};
 
+constexpr uint32_t kAsksVote = 0x79;
+constexpr uint32_t kDreamVotes = 2;   // its first argument: 0 a trip to a Dream Island, 1 the trip home. Both count as agreed (pkp_world_dream_vote.h)
+
 struct Closed {
     uint32_t id;
     const char* what;
@@ -49,7 +52,7 @@ struct Closed {
 constexpr Closed kClosed[] = {
     {0x2b, "opens a shop"},
     {0x44, "asks for the player's name"},
-    {0x79, "asks every player to vote"},
+    {kAsksVote, "asks every player to vote"},
     {0x7a, "moves the players together"},
     {0x7e, "waits for the players' votes"},
     {0x81, "opens a screen that is not mapped"},
@@ -77,6 +80,7 @@ const char* closed_reason(uint32_t id) {
 }
 
 Run command_run(uint32_t id, uint32_t argc, const uint32_t* args) {
+    if (id == kAsksVote && arg(argc, args, 0) < kDreamVotes) return Run::Server;
     if (closed_reason(id)) return Run::Closed;
     if (in(kWindow, id)) return Run::Window;
     if (in(kPickers, id) || in(kCards, id) || in(kTownPc, id) || in(kView, id)) return Run::Screen;

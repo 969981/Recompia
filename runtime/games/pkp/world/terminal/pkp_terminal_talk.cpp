@@ -634,6 +634,24 @@ void put_hand(uint64_t base, proto::Intent* in) {
     in->count = in->item && h.out ? 1 : 0;
 }
 
+// An event of this game's own runs or waits, such as a tutorial.
+bool lane_busy(uint64_t base) {
+    const uint64_t q = guest::deref(base + L::kEventQueue), r = guest::deref(base + L::kEventRunners);
+    if (!q || !r) return false;
+    return guest::rd<uint32_t>(q + L::kQueuePending) || guest::rd<uint32_t>(r + L::kRunnerNow) < L::kRunnerIdleFrom ||
+           guest::rd<uint32_t>(r + L::kRunnerNext) < L::kRunnerIdleFrom;
+}
+
+// The first Inspect at a doll queues its tutorial and then the question. The game's own queue shows one after the other; the question comes
+// from the server here, so it is asked for once the tutorial is closed. Both at once leave two windows that wait for each other.
+struct Inspect {
+    proto::Intent in;
+    uint16_t actor = 0;
+    double since_s = 0;   // 0: none
+};
+Inspect g_inspect;
+constexpr double kInspectSeconds = 120.0;
+
 void send_ask(uint64_t base, uint16_t actor, proto::Intent in) {
     if (g_talk || g_ask_s) {
         NXLOG_I(kTag, "talk: press at actor 0x%x ignored: %s", actor, g_talk ? "a talk runs" : "an ask is under way");
@@ -695,8 +713,10 @@ void ask_craft_inspect(uint64_t base, uint16_t actor, uint16_t param) {
     proto::Intent in;
     in.swap = proto::Intent::kTalkCraftInspect;
     in.swap_items[0] = param;
-    NXLOG_I(kTag, "talk: craft-station inspect at actor 0x%x (param 0x%x)", actor, param);
-    send_ask(base, actor, in);
+    const bool wait = lane_busy(base);
+    NXLOG_I(kTag, "talk: craft-station inspect at actor 0x%x (param 0x%x)%s", actor, param, wait ? ": asked after the tutorial that is shown first" : "");
+    if (wait) g_inspect = {in, actor, now_s()};
+    else send_ask(base, actor, in);
 }
 
 void ask_worn_take(uint64_t base, uint16_t actor) {
@@ -715,7 +735,15 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
     }
     if (why.empty() && !stage_up && (g_talk || g_ask_s || g_held_body || g_hud_until)) why = "the area went away";
     if (!why.empty() && (g_talk || g_ask_s || g_window || g_held_body || g_hud_until)) finish(c, base, stage_up, why.c_str());
+    if (!stage_up || !why.empty()) g_inspect = {};
     if (!stage_up) return;
+    if (g_inspect.since_s && now_s() - g_inspect.since_s > kInspectSeconds) {
+        NXLOG_W(kTag, "talk: the tutorial before the question at actor 0x%x is open for %.0f s: the question is dropped", g_inspect.actor, kInspectSeconds);
+        g_inspect = {};
+    } else if (g_inspect.since_s && !lane_busy(base)) {
+        const Inspect next = std::exchange(g_inspect, {});
+        send_ask(base, next.actor, next.in);
+    }
     if (g_ask_s && now_s() - g_ask_s > kAskSeconds) {
         NXLOG_W(kTag, "talk: the server answered an ask with neither a start nor an end for %.0f s: the player may ask again", kAskSeconds);
         notice::too_busy("no answer to an ask for a talk");

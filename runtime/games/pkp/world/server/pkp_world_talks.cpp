@@ -33,7 +33,6 @@
 #include "world/server/pkp_world_talk_window.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
-#include "world/shared/pkp_world_trip.h"
 
 namespace nxrt::games::pkp::world::server::talks {
 namespace {
@@ -235,7 +234,7 @@ void force_end(Talk& t, const std::string& why) {
     if (t.worlds) scene_limits::cut(why);   // unrecorded, the story would wait for this scene for ever
 }
 
-// The talk came to something co-op has closed, a trip to a Dream Island for one. A player who already answered in it is told with the game's own
+// The talk came to something co-op has closed. A player who already answered in it is told with the game's own
 // line; one who saw nothing yet hears it from their own game when the talk ends.
 void end_closed(Talk& t, const std::string& why) {
     if (t.force.empty() && t.answers) {
@@ -720,9 +719,6 @@ void start(::Ctx* c, const Ask& ask, bool up) {
     if (!ctx || (!newcomer && !actor)) return refuse(slot, in, "that creature is not there");
     if (in.swap == proto::Intent::kTalkCraftInspect && !L::kCraftInspectStart)
         return refuse(slot, in, "this game version has no craft-station inspect");
-    // The doll summons Drifloon before the trip reaches the closed vote (#1270).
-    if (in.swap == proto::Intent::kTalkCraftInspect && trip::closed_island(L::kStageDreamIsland, true))
-        return refuse(slot, in, "Dream Island trips are closed");
     if (in.swap == proto::Intent::kTalkWornTake && !L::kWornTakeStart)
         return refuse(slot, in, "this game version has no worn-item take");
     if (in.swap && in.swap != proto::Intent::kTalkCraftInspect && in.swap != proto::Intent::kTalkWornTake && !L::kSwapStart)

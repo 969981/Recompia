@@ -302,7 +302,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/shared/pkp_world_title.cpp"
         "${_pkp}/world/shared/pkp_world_trip.cpp"
         "${_pkp}/world/shared/pkp_world_domains.cpp"
-        "${_pkp}/world/shared/pkp_world_dream.cpp")
+        "${_pkp}/world/shared/pkp_world_dream.cpp"
+        "${_pkp}/world/shared/pkp_world_dream_vote.cpp")
     target_link_libraries(nxrt_game_pkp_world_common PUBLIC nxrt_game_pkp_core nxrt_gfx PRIVATE nxrt_miniz)
     target_include_directories(nxrt_game_pkp_world_common PRIVATE "${_pkp_gen}")   # pkp_hook_sites.inc
 

@@ -20,6 +20,7 @@
 #include "world/terminal/pkp_terminal_item_requests.h"
 #include "world/terminal/pkp_terminal_story_notices.h"
 #include "world/terminal/pkp_terminal_talk.h"
+#include "world/terminal/pkp_terminal_ui_stores.h"
 
 namespace nxrt::games::pkp::world::terminal::activity {
 namespace {
@@ -102,6 +103,16 @@ int event_offer(::Ctx* c, uint64_t, void*) {
     // Its end gives an item, which only the server can put into the saved bag, and switches a thing of the world off.
     if constexpr (L::kMachineTalk != 0) {
         if (slot == 0 && id == L::kMachineTalk && story_notices::machine_pressed()) {
+            c->x[0] = 0;
+            return 1;
+        }
+    }
+    // The Inspect press at a doll asks the save itself whether the tutorial was seen. The save here is the server's copy, and what one player
+    // has read is not in it: the tutorial would come again with every press.
+    if constexpr (L::kQueueRecTip != 0) {
+        if (slot == 0 && id == 0 && peek<uint32_t>(record + L::kQueueRecKind) == L::kTipEventKind &&
+            peek<uint32_t>(record + L::kQueueRecTip) == L::kDollTip && ui_stores::tip_seen(L::kDollTip)) {
+            trace::activity(trace::client, "event offer slot=0: tutorial id=%u was read already: not shown again", L::kDollTip);
             c->x[0] = 0;
             return 1;
         }

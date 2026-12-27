@@ -99,6 +99,11 @@ bool tip_unlock(uint64_t rows_root, uint32_t id, bool unlock) {
     return shared;
 }
 
+bool tip_seen(uint32_t id) {
+    std::lock_guard lock(g_history_mu);
+    return id && id <= layout::kTipMax && (g_history[id * 2 + 1] & 4) != 0;
+}
+
 void install(uint64_t base) {
     clear_tutorial_history();
     g_base = base;

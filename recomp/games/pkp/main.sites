@@ -631,6 +631,11 @@ midhook 0x71004f3fc0
 #   the result of the vote about the trip home, right before its check (w8, 0 = cancelled)
 midhook 0x71004f36f4
 entryhook 0x7100a6fc4c
+#   Co-op, the loader's own start of an island on stage 12 (pkp_world_trip.cpp): with a theme and without one (w1 = who asked)
+entryhook 0x7100a67740
+entryhook 0x7100a67e80
+#   Co-op client, the island's own frame step (pkp_terminal_frame.cpp)
+entryhook 0x7100a65448
 #   Link Play, the host's story dig spots (pkp_link_digspots.cpp): the dig-spot manager's frame 0x710097d184, at `bl 0x710097d660`
 #   (the glows' refresh; x0 = the manager)
 midhook 0x7100a47404

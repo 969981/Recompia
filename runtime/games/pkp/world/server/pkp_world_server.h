@@ -146,6 +146,7 @@ private:
         trip::Move move;
         proto::TravelReason reason = proto::TravelReason::Map;
         uint8_t requester = proto::kTravelByServer;
+        nxrt::world_link::ConnId requester_conn = 0;   // a late refusal belongs to this connection alone
         bool has_dream = false;
         dream::State dream;
         bool asked_again = false;   // the arrival's save, a second time
@@ -153,7 +154,12 @@ private:
         double since_s = 0, log_s = 0;
     } trip_;
     std::string travel_ask(const trip::Move& m, proto::TravelReason reason, uint8_t requester, const dream::State* dream = nullptr);
+    std::string dream_ask(bool enter, dream::State ds, uint8_t requester);
+    void island_home_frame();
+    bool island_failed_ = false;   // the last arrival on a Dream Island had no place to land
+    double island_home_since_s_ = 0, island_home_try_s_ = 0;
     void on_travel(Slot& s, const uint8_t* body, size_t n);
+    void travel_cancel(Slot& s, const std::string& why);   // the answer to a trip that will not be made
     void travel_state(Trip::State to);
     bool travel_send(Slot& s, proto::TravelType type, const std::vector<uint8_t>* save = nullptr);
     void travel_drop(Slot& s, const std::string& why);

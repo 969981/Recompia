@@ -202,6 +202,16 @@ void Server::on_request(const wl::Event& e) {
     if (const records::Record* prev = records::find(h.uuid); prev && !prev->bag_kept.empty())
         return refuse(e.conn, e.peer, who, proto::kRefuseBadRecord,
                       "your saved bag in players.txt could not be read by this server; it was kept unchanged so nothing is lost");
+    // Refuse before replacing an existing connection, including while the server is still on the departure map.
+    if (trip_.state != Trip::None && trip_.has_dream)
+        return refuse(e.conn, e.peer, who, proto::kRefuseFull, "everyone is travelling to a Dream Island; join again once they return");
+    if (dream::active(main_base_)) {
+        const bool held_alone = !players() && pick_slot(h.uuid) >= 0 && slots_[pick_slot(h.uuid)].state == Slot::Held;
+        return refuse(e.conn, e.peer, who, proto::kRefuseFull,
+                      held_alone ? fmt("you disconnected on a Dream Island; the island will close in about %.0f s and return to the mainland — join again then",
+                                       kHoldSeconds)
+                                 : "everyone is on a Dream Island right now — try again once they return");
+    }
     for (Slot& s : slots_) {
         // The same player again while its old connection still counts: a client that crashed or was killed restarts well inside the
         // link's timeout. The new join wins: the old connection is closed and its slot held, so the join below is that slot's rejoin.
@@ -218,13 +228,6 @@ void Server::on_request(const wl::Event& e) {
         s.awaiting = false;
         s.streaming = s.travelling = false;
         s.since_s = now_s_;
-    }
-    if (dream::active(main_base_)) {
-        const bool held_alone = !players() && pick_slot(h.uuid) >= 0 && slots_[pick_slot(h.uuid)].state == Slot::Held;
-        return refuse(e.conn, e.peer, who, proto::kRefuseFull,
-                      held_alone ? fmt("you disconnected on a Dream Island; the island will close in about %.0f s and return to the mainland — join again then",
-                                       kHoldSeconds)
-                                 : "everyone is on a Dream Island right now — try again once they return");
     }
     const int i = pick_slot(h.uuid);
     if (i < 0) {
@@ -705,7 +708,7 @@ void Server::frame(double now_s, uint64_t ticks) {
             dream_empty_try_s_ = now_s;
             trip::Move m;
             m.filer = trip::Filer::ByStage;
-            m.stage = dream::read_return_stage(main_base_);
+            m.stage = travel::dream_home();
             NXLOG_I(kTag, "server dream: island is empty (no connected or held seats); returning to stage %u", m.stage);
             const std::string why = travel_ask(m, proto::TravelReason::DreamLeave, proto::kTravelByServer);
             if (!why.empty()) NXLOG_W(kTag, "server dream: empty-island return refused: %s (will retry in %.0f s)", why.c_str(), kDreamEmptyRetrySeconds);

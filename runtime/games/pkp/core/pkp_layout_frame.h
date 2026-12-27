@@ -142,7 +142,7 @@ inline constexpr FrameStep kWorldSteps[] = {
     {V300(0xa58684, 0x98dc24), StepBy::Game, "queue of requests to placed objects"},
     {V300(0xa617e0, 0x996d20), StepBy::Game, "preview around the player for an ability"},
     {V300(0xa5c634, 0x991bcc), StepBy::Game, "daily finds; what is in one is given on the server"},
-    {V300(0xa65448, 0x99a988), StepBy::Missing, "Dream Island; changes the area and the save, so the client build leaves it out"},
+    {kDreamFrameStep, StepBy::Game, "Dream Island; only while the island is built and entered, the trips are the server's"},
     {V300(0xa716a0, 0x9a6420), StepBy::Server, "the game skips it on a visitor"},
     {V300(0xa7ffa0, 0x9b4a00), StepBy::Game, "markers or name plates"},
     {V300(0xa80f80, 0x9b59e0), StepBy::Server, "host's part of the photos"},

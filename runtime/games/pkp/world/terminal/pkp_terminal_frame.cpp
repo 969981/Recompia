@@ -15,6 +15,8 @@
 #include "world/terminal/pkp_terminal_frame_steps.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_drops.h"
+#include "world/shared/pkp_world_dream.h"
+#include "world/terminal/pkp_terminal_travel.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_trip.h"
 #include "world/terminal/pkp_terminal_puppets.h"
@@ -478,6 +480,20 @@ int on_post_frame(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// The game builds an island and brings the player onto it in this step. It also starts and ends trips, which is the server's part, so
+// here it runs only after the loader has started an island.
+int on_island_step(::Ctx* c, uint64_t, void*) {
+    if (!g_base) return 0;
+    static uint32_t last = UINT32_MAX;
+    uint32_t phase = UINT32_MAX;
+    const bool run = world::dream::active(g_base) && guest::read(c->x[0] + L::kDreamStatePhase, phase) && phase >= 1 && phase <= L::kDreamEnterLast;
+    if (run && phase >= L::kDreamLandFailFirst && phase <= L::kDreamLandFailLast) travel::landing_failed();
+    if (!run) phase = UINT32_MAX;
+    if (phase != last) NXLOG_I(kTag, "island: the game's own step is at %d (was %d; 1 to 15 build, -1 = nothing to do)", int(phase), int(last));
+    last = phase;
+    return run ? 0 : 1;
+}
+
 // Three functions on 3.0.0, each with this guard: one missed would let this game run creatures by itself.
 // Logic-wall tripwire on resident AI (0x298b20): cut during stage bring-up too, and count any invocation once stage_ready is active.
 int on_resident_ai(::Ctx*, uint64_t, void* part) {
@@ -526,6 +542,7 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kFrameInWorld, &on_zero_up_frame);
     hooks.add_entry(base + L::kFrameAltArm, &on_zero_up_frame);
     hooks.add_entry(base + L::kGmPostFrame, &on_post_frame);
+    hooks.add_entry(base + L::kDreamFrameStep, &on_island_step);
     activity::install(hooks, base);
     hooks.add_entry(base + L::kResidentUpdate, &on_resident_ai);
     if constexpr (kGameBuild >= 300) {

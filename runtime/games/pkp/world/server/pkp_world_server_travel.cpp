@@ -32,6 +32,8 @@ constexpr double kNoticeSeconds = 3.0;     // Settling, at least, when others re
 constexpr double kSaveSeconds = 120.0;     // Saving
 constexpr double kArriveSeconds = 240.0;   // Go -> the player's first placed position
 constexpr double kLogSeconds = 10.0;
+constexpr double kIslandHomeSeconds = 120.0;   // after an arrival that failed: the way home must have begun
+constexpr double kIslandHomeRetrySeconds = 5.0;
 }  // namespace
 
 std::string Server::travel(const trip::Move& m) {
@@ -48,7 +50,7 @@ std::string Server::travel_ask(const trip::Move& m, proto::TravelReason reason, 
     else if (trip_.state != Trip::None) why = "another trip is under way";
     else if (stop_saving_) why = "the server is stopping";
     else if (m.filer == trip::Filer::ByStage && (!m.stage || m.stage > trip::kMaxStage)) why = "there is no such area";
-    else if (trip::closed_island(m.stage, dream))
+    else if (m.stage == layout::kStageCloudIsland || m.stage == layout::kStageDreamIsland)
         why = "that island cannot be visited together yet";
     else if (dream && (!dream_in || dream_in->seed == 0))
         why = "Dream Island trip has no island data";
@@ -65,6 +67,7 @@ std::string Server::travel_ask(const trip::Move& m, proto::TravelReason reason, 
     trip_.move = m;
     trip_.reason = reason;
     trip_.requester = requester;
+    trip_.requester_conn = requester < slots_.size() ? slots_[requester].conn : 0;
     trip_.has_dream = dream_in != nullptr;
     trip_.dream = dream_in ? *dream_in : dream::State{};
     trip_.told = false;
@@ -75,6 +78,30 @@ std::string Server::travel_ask(const trip::Move& m, proto::TravelReason reason, 
     return {};
 }
 
+// A trip to a Dream Island, or home from it: asked by a player's game, or by the talk the server's game runs for a player.
+std::string Server::dream_ask(bool enter, dream::State ds, uint8_t requester) {
+    trip::Move m;
+    m.filer = trip::Filer::ByStage;
+    if (!enter) {
+        if (!dream::active(main_base_)) return "everyone is not on a Dream Island";
+        m.stage = travel::dream_home();
+        return travel_ask(m, proto::TravelReason::DreamLeave, requester);
+    }
+    if (dream::active(main_base_)) return "return from this Dream Island before visiting another";
+    if (ds.seed == 0) return "Dream Island seed cannot be 0";
+    // The island snapshot carries the island map but starts a restarted world back home. A fresh join cannot use it.
+    for (const Slot& s : slots_)
+        if (s.state == Slot::Connected && (s.awaiting || !s.streaming || !s.placed))
+            return "wait for everyone to finish joining before visiting a Dream Island";
+    m.stage = layout::kStageDreamOffline;
+    m.w[2] = 1;   // offline Dream Island dream mark
+    ds.themed = ds.themed || ds.theme ? 1 : 0;
+    if (!(ds.scale > 0.0f)) ds.scale = 1.0f;
+    const int here = trip::stage(main_base_);
+    ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != layout::kStageDreamIsland) ? static_cast<uint8_t>(here) : 1;
+    return travel_ask(m, proto::TravelReason::DreamEnter, requester, &ds);
+}
+
 void Server::on_travel(Slot& s, const uint8_t* body, size_t n) {
     proto::Travel t;
     std::string why;
@@ -83,33 +110,30 @@ void Server::on_travel(Slot& s, const uint8_t* body, size_t n) {
         return;
     }
     const uint8_t slot = static_cast<uint8_t>(&s - slots_.data());
+    // Only a failed local landing carries the entry trip id. The player has loaded this area, but may have no
+    // valid position for travel_arrived. Finish waiting for that seat and use the same group return as a host failure.
+    if (t.reason == proto::TravelReason::DreamLeave && t.id) {
+        if (s.streaming && !s.awaiting && t.id == trip_.id && trip_.has_dream &&
+            (trip_.state == Trip::Following || trip_.state == Trip::None) && dream::active(main_base_)) {
+            s.travelling = false;
+            island_failed_ = true;
+            NXLOG_W(kTag, "server travel %u: slot %u could not land on the island, everyone will return home", t.id, slot);
+        } else {
+            NXLOG_W(kTag, "server travel: ignored stale island landing failure from slot %u for trip %u", slot, t.id);
+        }
+        return;
+    }
     if (!s.streaming || s.travelling || s.awaiting) why = "you are still arriving";
     else if (t.reason == proto::TravelReason::DreamEnter) {
-        if (dream::active(main_base_)) why = "return from this Dream Island before visiting another";
-        else if (t.dream_seed == 0) why = "Dream Island seed cannot be 0";
-        else {
-            trip::Move m;
-            m.filer = trip::Filer::ByStage;
-            m.stage = layout::kStageDreamOffline;
-            m.w[2] = 1;   // offline Dream Island dream mark
-            dream::State ds;
-            ds.seed = t.dream_seed;
-            ds.theme = t.dream_theme;
-            ds.themed = t.dream_themed ? 1 : (t.dream_theme ? 1 : 0);
-            ds.param = t.dream_param;
-            ds.scale = t.dream_scale > 0.0f ? t.dream_scale : 1.0f;
-            const int here = trip::stage(main_base_);
-            ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != layout::kStageDreamIsland) ? static_cast<uint8_t>(here) : 1;
-            why = travel_ask(m, t.reason, slot, &ds);
-        }
+        dream::State ds;
+        ds.seed = t.dream_seed;
+        ds.theme = t.dream_theme;
+        ds.themed = t.dream_themed;
+        ds.param = t.dream_param;
+        ds.scale = t.dream_scale;
+        why = dream_ask(true, ds, slot);
     } else if (t.reason == proto::TravelReason::DreamLeave) {
-        if (!dream::active(main_base_)) why = "everyone is not on a Dream Island";
-        else {
-            trip::Move m;
-            m.filer = trip::Filer::ByStage;
-            m.stage = dream::read_return_stage(main_base_);
-            why = travel_ask(m, t.reason, slot);
-        }
+        why = dream_ask(false, {}, slot);
     } else {
         trip::Move m;
         m.filer = static_cast<trip::Filer>(t.filer);
@@ -118,7 +142,10 @@ void Server::on_travel(Slot& s, const uint8_t* body, size_t n) {
         std::memcpy(m.w, t.w, sizeof m.w);
         why = travel_ask(m, t.reason, slot);
     }
-    if (why.empty()) return;
+    if (!why.empty()) travel_cancel(s, why);
+}
+
+void Server::travel_cancel(Slot& s, const std::string& why) {
     proto::Travel no;
     no.type = proto::TravelType::Cancel;
     no.text = why;
@@ -166,7 +193,8 @@ void Server::travel_drop(Slot& s, const std::string& why) {
 void Server::travel_refuse(const std::string& why) {
     notes_.push_back("travel " + std::to_string(trip_.id) + " refused: " + why);
     NXLOG_I(kTag, "server travel %u: refused: %s", trip_.id, why.c_str());
-    if (trip_.requester < slots_.size() && slots_[trip_.requester].state == Slot::Connected) {
+    if (trip_.requester < slots_.size() && slots_[trip_.requester].state == Slot::Connected &&
+        slots_[trip_.requester].conn == trip_.requester_conn) {
         proto::Travel no;
         no.id = trip_.id;
         no.type = proto::TravelType::Cancel;
@@ -217,8 +245,7 @@ bool Server::travel_save(const snapshot::Result& r) {
     if (trip_.state == Trip::Leaving || trip_.state == Trip::Moving) return true;   // the old area's
     if (trip_.state != Trip::Saving) return false;
     char want[32];
-    if (dream::active(main_base_)) std::snprintf(want, sizeof want, "CMNDAT.BIN");
-    else std::snprintf(want, sizeof want, "STGDAT%02d.BIN", trip::stage(main_base_));
+    std::snprintf(want, sizeof want, "STGDAT%02d.BIN", trip::stage(main_base_));
     bool has = false;
     for (const auto& [path, bytes] : r.files) has |= path.size() >= std::strlen(want) && path.ends_with(want);
     if (!r.ok || !has) {
@@ -256,8 +283,45 @@ void Server::travel_arrived(Slot& s) {
             static_cast<int>(&s - slots_.data()), now_s_ - s.go_s);
 }
 
+// Nobody could land on the Dream Island. The arrival itself is carried to its end like any other, so that every player's game is in the same
+// area as the server, then all go home together.
+void Server::island_home_frame() {
+    if (!island_failed_ || trip_.state != Trip::None || stop_saving_) return;
+    if (!dream::active(main_base_)) {
+        NXLOG_I(kTag, "server dream: after the failed arrival the group is in area %d", trip::stage(main_base_));
+        island_failed_ = false;
+        island_home_since_s_ = island_home_try_s_ = 0;
+        return;
+    }
+    if (!island_home_since_s_) island_home_since_s_ = now_s_;
+    if (now_s_ - island_home_since_s_ > kIslandHomeSeconds) {
+        NXLOG_E(kTag, "server dream: the way home from the failed arrival did not begin within %.0f s: the players are disconnected, and the empty "
+                "island closes by itself", kIslandHomeSeconds);
+        for (Slot& s : slots_)
+            if (s.state == Slot::Connected) travel_drop(s, "the way home from the island did not begin");
+        island_failed_ = false;
+        island_home_since_s_ = island_home_try_s_ = 0;
+        return;
+    }
+    if (island_home_try_s_ && now_s_ - island_home_try_s_ < kIslandHomeRetrySeconds) return;
+    island_home_try_s_ = now_s_;
+    const std::string why = dream_ask(false, {}, proto::kTravelByServer);
+    if (!why.empty()) NXLOG_W(kTag, "server dream: the way home is refused: %s (asked again in %.0f s)", why.c_str(), kIslandHomeRetrySeconds);
+}
+
 void Server::travel_frame() {
+    island_home_frame();
     for (const trip::Move& m : travel::take_requests()) travel_ask(m, proto::TravelReason::Story, proto::kTravelByServer);
+    for (const travel::DreamRequest& r : travel::take_dream_requests()) {
+        // A talk holds its seat through its end. A disconnected speaker cannot take the party along or receive a late reply.
+        if (r.slot != proto::kTravelByServer && (r.slot >= slots_.size() || slots_[r.slot].state != Slot::Connected ||
+                !slots_[r.slot].streaming || slots_[r.slot].awaiting || slots_[r.slot].travelling)) {
+            NXLOG_W(kTag, "server dream: discarded request from departed or moving speaker in slot %u", r.slot);
+            continue;
+        }
+        const std::string why = dream_ask(r.enter, r.dream, r.slot);
+        if (!why.empty() && r.slot < slots_.size() && slots_[r.slot].state == Slot::Connected) travel_cancel(slots_[r.slot], why);
+    }
     travel::Report r;
     while (travel::take_report(&r)) {
         if (r.id != trip_.id || trip_.state == Trip::None) continue;
@@ -269,6 +333,7 @@ void Server::travel_frame() {
                 travel_left();
                 break;
             case travel::Report::Arrived:
+                island_failed_ = r.island_failed;
                 notes_.push_back("travel " + std::to_string(trip_.id) + ": the server is in stage " + std::to_string(r.stage));
                 travel_state(Trip::Saving);
                 records::flush(now_s_, true, "area travel arrival");

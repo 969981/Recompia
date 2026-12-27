@@ -342,6 +342,9 @@ constexpr uint32_t kNoMode = 0xffffffffu;
 constexpr uint64_t kWaterControllerActor = V300(8, 8), kWaterControllerState = V300(16, 16);
 constexpr uint64_t kQueueRecId = 0, kQueueRecKind = 0x664, kQueueRecFlags = 0x704;
 constexpr uint64_t kQueueRecActor = V300(0x660, 0);   // record: u16 the creature the event is about; the game's "none" (kSceneActorPtr): no creature
+// 3.0.0: a tutorial that a press queues by itself: kind kTipEventKind, no event id, the tip's id at +kQueueRecTip.
+constexpr uint32_t kTipEventKind = 5, kDollTip = 0xdd;   // kDollTip: what a doll is for. Shown at the Inspect press while its seen bit is clear
+constexpr uint64_t kQueueRecTip = V300(0x1d0, 0);
 constexpr uint64_t kQueueNodeRec = 8, kQueueNodeChildren = 0x10, kQueueNodeStarted = 0x128;
 constexpr uint32_t kQueueRecords = 0x40, kQueuePendingMax = 0x30;
 constexpr uint64_t kEventRunners = M(0x36e7ff8), kRunnerSize = V300(0x2030ull, 0x2010ull), kRunnerNow = 8, kRunnerNext = 0xc, kRunnerEvent = 0x10;
@@ -2350,6 +2353,15 @@ constexpr uint64_t kStageAssetLoaderReady = 0x14;
 // kOwnMemberIndexFn() -> u8 at kOwnMemberIndex of *(main + kOwnMemberIndexRef): this process's own member index. The enter's 0x99cac0
 // keeps island phase 1 only when its requester (w1) equals it, else it sets phase 0 (rig3 run 2: requester 0, phase 0, enter refused).
 constexpr uint64_t kOwnMemberIndexFn = M(0x27a9a8);
+// The island start itself (x0 islandState, w1 requester): with a theme (the function that comparison is in) and without one. Loader
+// state 11 calls them with kDreamAskedAlone, which is the own index only in a game played alone.
+constexpr uint64_t kDreamStartThemed = V300(0xa67740ull, 0ull), kDreamStartPlain = V300(0xa67e80ull, 0ull);
+constexpr uint8_t kDreamAskedAlone = 0xff;
+// The island's step in every frame (x0 islandState): enter phases 1..kDreamEnterLast build the island (1..15) and bring the player onto
+// it, then the phase goes back to -1. Phase 0 starts a trip from another area; the leave phases (kDreamStateLeavePhase) end one.
+constexpr uint32_t kDreamFrameStep = V300(0xa65448, 0x99a988), kDreamEnterLast = 0x1a;
+// Steps of the arrival: no place to land (its fade, the way home), and the first one with the player on the island.
+constexpr uint32_t kDreamLandFailFirst = 0x11, kDreamLandFailLast = 0x14, kDreamLanded = 0x16;
 constexpr uint64_t kDreamStateRoot = M(0x35fa5d0), kDreamStateOffset = V300(0x342fc0ull, 0x327d40ull);
 constexpr uint64_t kDreamStateReq = 0x0, kDreamStatePhase = 0x4, kDreamStateLeavePhase = 0x8;
 constexpr uint64_t kDreamStateParam = 0x1b8, kDreamStateScale = 0x1bc, kDreamStateThemed = 0x1dc, kDreamStateTarget = 0x1f0;

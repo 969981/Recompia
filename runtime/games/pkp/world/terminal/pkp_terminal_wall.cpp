@@ -45,8 +45,6 @@
 #include "world/terminal/pkp_terminal_moves.h"
 #include "world/terminal/pkp_terminal_pp.h"
 #include "world/terminal/pkp_terminal_story_notices.h"
-#include "world/shared/pkp_world_trip.h"
-#include "world/terminal/pkp_terminal_notice.h"
 #include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_tunnel.h"
 #include "world/terminal/pkp_terminal_writer_log.h"
@@ -448,11 +446,6 @@ int on_swap_start(::Ctx* c, uint64_t, void*) {
 // asks for creature ownership (which the tunnel refuses) and clears a byte in the visitor's host-copy of m_CraftRefine. When a creature is
 // named, send the press to the server so it runs the same event as a talk.
 int on_craft_inspect_start(::Ctx* c, uint64_t, void*) {
-    if (trip::closed_island(L::kStageDreamIsland, true)) {
-        NXLOG_I(kTag, "talk: doll inspect refused before summon, Dream Island trips are closed");
-        notice::refused("Dream Island trips are closed");
-        return 1;
-    }
     const uint16_t param = static_cast<uint16_t>(c->x[1] & 0xffffu);
     const uint16_t actor = guest::ok(c->x[2], 2) ? guest::rd<uint16_t>(c->x[2]) : 0x0800u;
     if (!residents::actor_by_id(st().base, actor)) {

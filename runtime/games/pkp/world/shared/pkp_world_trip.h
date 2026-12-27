@@ -24,8 +24,6 @@ struct Move {
     uint32_t index = 0;
     uint32_t w[4] = {};
 };
-// Palette Town shares the offline island stage and stays open without the dream flag.
-bool closed_island(uint8_t stage, bool dream);
 std::string describe(const Move& m);
 // The filer's flag for a trip to the offline Dream Island or back. That island and the free-build town share one stage number, and only this
 // flag tells them apart. An area gate's filer always clears it.

@@ -3,8 +3,8 @@
 // The game keeps Dream Island's seed/theme/themed only in memory (*(GM + kDreamGenObj) + kDreamGenSeed/Theme/Themed) and its
 // manager parameters only in memory (islandState = *(main + kDreamStateRoot) + kDreamStateOffset), while the return stage lives
 // in CMNDAT at R + kDreamReturnStage. The server carries the memory-only state alongside CMNDAT.BIN in its travel snapshot
-// (/G00/DREAMSTATE.BIN) so every client generates the exact same island; on disk, CMNDAT.BIN records the return stage and
-// STGDAT12.BIN is skipped so Palette Town is never overwritten and a restart boots into the return stage.
+// (/G00/DREAMSTATE.BIN). The land is in STGDAT12.BIN, the area file the island shares with the free-build town: a player's game shows the
+// island in that file and never builds it again. CMNDAT.BIN names the return stage as the area to start in.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -31,6 +31,8 @@ std::string describe(const State& s);
 bool active(uint64_t base);                   // true when on Dream Island (stage 0xb, or 0xc loaded with the dream mark; without it 0xc is the free-build town)
 uint64_t island_state_ptr(uint64_t base);   // *(main + kDreamStateRoot) + kDreamStateOffset, or 0
 uint8_t read_return_stage(uint64_t base);   // R + kDreamReturnStage (falls back to 1 if invalid or 0xb)
+int raw_return_stage(uint64_t base);        // the same as it stands, -1: not readable
+uint32_t phase(uint64_t base);              // the step of the game's own island state, UINT32_MAX: none
 void write_return_stage(uint64_t base, uint8_t stage);
 bool read_memory(uint64_t base, State* out);
 bool apply_memory(uint64_t base, const State& s, const char* who);

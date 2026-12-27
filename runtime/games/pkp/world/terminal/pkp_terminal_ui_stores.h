@@ -17,6 +17,7 @@ void clear_tutorial_history();
 // record for the world: the server is asked to unlock it. True: the call is over, the server's copy brings the tip. False: it may run,
 // on popup A's private rows or because the tip is unlocked already.
 bool tip_unlock(uint64_t rows_root, uint32_t id, bool unlock);
+bool tip_seen(uint32_t id);   // popup A showed it to this player in this session
 
 }  // namespace nxrt::games::pkp::world::terminal::ui_stores
 

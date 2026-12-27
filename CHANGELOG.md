@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Co-op
+- Experimental Dream Island trips with Drifloon (#1270). Everyone travels and returns together. New and returning players can join again once the group is home. Cloud Islands remain unavailable.
+
 ## 0.28.2 (build F: Faun Hotfix a2)
 
 ### Co-op

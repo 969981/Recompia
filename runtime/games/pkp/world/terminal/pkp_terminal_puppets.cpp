@@ -15,6 +15,7 @@
 #include "nxrt/log.h"
 #include "nxrt/mods.h"
 #include "world/client/pkp_world_replica.h"
+#include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/terminal/pkp_terminal_wall.h"
 
@@ -452,11 +453,50 @@ void log_creature_data(const std::vector<ActorEntry>& actors, float dt) {
     }
 }
 
+// Why a creature beside the own player is not seen: every reason the game has to hide a body is one bit of kBodyFades (bit n = kind n of
+// kActorFadeSet), next to the flags its model needs to be drawn. One line for each change.
+void log_creature_hidden(const std::vector<ActorEntry>& actors) {
+    if constexpr (L::kBodyFades == 0) return;
+    struct Seen { uint32_t state = 0; uint16_t action = 0; };
+    constexpr float kBeside = 400.0f;   // 4 blocks
+    constexpr uint32_t kFadeKinds = (1u << 19) - 1;
+    static std::unordered_map<uint32_t, Seen> seen;
+    static uint32_t lines = 0;
+    float own[4] = {};
+    const auto me = std::find_if(actors.begin(), actors.end(), [](const ActorEntry& e) { return e.is_own; });
+    if (me == actors.end() || !players::position(me->actor, own)) return;
+    for (const ActorEntry& e : actors) {
+        float at[4] = {};
+        if (!is_creature(e) || !guest::ok(e.actor + L::kResidentChara, 4) || !players::position(e.actor, at)) continue;
+        const uint32_t chara = guest::rd<uint32_t>(e.actor + L::kResidentChara);
+        const float away = std::hypot(at[0] - own[0], at[1] - own[1], at[2] - own[2]);
+        if (away > kBeside) {
+            seen.erase(chara);   // its next visit is logged again
+            continue;
+        }
+        const uint32_t fades = guest::rd<uint32_t>(e.actor + L::kBodyFades) & kFadeKinds;
+        const uint8_t draw = guest::rd<uint8_t>(e.actor + L::kActorDrawFlag), model = guest::rd<uint8_t>(e.actor + L::kActorModelFlag);
+        const Seen now{fades | (draw != 0 ? 1u << 30 : 0u) | (model != 0 ? 1u << 31 : 0u), anim::action(e.actor)};
+        const auto [it, first] = seen.try_emplace(chara, now);
+        if (!first && it->second.state == now.state && it->second.action == now.action) continue;
+        it->second = now;
+        if (++lines > 300 && lines % 50 != 0) continue;
+        NXLOG_I(kTag, "puppets: creature %u beside the own player (%.1f blocks): hidden by 0x%05x (bit = kind of fade, 0 = by nothing), draw %u, "
+                      "model %u, choice %u, see-through %.2f, size %.2f, action %u, at %.0f %.0f %.0f, drawn at %.0f %.0f %.0f (line %u)",
+                chara, away / 100.0f, fades, draw, model, guest::rd<uint8_t>(e.actor + L::kActorVisChoice),
+                guest::rd<float>(e.actor + L::kActorDrawAlpha),
+                guest::rd<float>(e.actor + L::kActorOffAnimScale + L::kActorAnimScaleValOff), now.action, at[0], at[1], at[2],
+                guest::rd<float>(e.actor + L::kActorOffXformPos), guest::rd<float>(e.actor + L::kActorOffXformPos + 4),
+                guest::rd<float>(e.actor + L::kActorOffXformPos + 8), lines);
+    }
+}
+
 // The game decides which bodies may ask for their movement data next. Where a creature stands still or stays away, the log shows whether
 // it is in that list.
 void ask_for_movements(::Ctx* c, uint64_t base, uint64_t pm, const std::vector<ActorEntry>& actors, float dt) {
     count_down_waits(actors, dt);
     log_creature_data(actors, dt);
+    log_creature_hidden(actors);
     set_s0(c, dt);
     guest::call(c, base + L::kActorVisBudget, pm);
     if constexpr (kGameBuild >= 300) {
