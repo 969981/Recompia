@@ -216,6 +216,11 @@ bool spirv_vote_all_false(const std::vector<uint32_t>& in, std::vector<uint32_t>
 // selection at run time. `reads` gets the reads changed. False (out untouched) for another stage or a module without such a read.
 bool spirv_ubo_whole_vec4(const std::vector<uint32_t>& in, std::vector<uint32_t>& out, int* reads = nullptr);
 
+// Uniform block reads at a computed row held inside the block (nvn_spirv_ubo_bounds.cpp): in a vertex module, a row past the end of the
+// block's array gives 0 instead of whatever memory holds. `reads` gets the reads guarded. False (out untouched) for another stage or a
+// module without such a read.
+bool spirv_ubo_bounds(const std::vector<uint32_t>& in, std::vector<uint32_t>& out, int* reads = nullptr);
+
 // Two nested dispatch loops taken out (nvn_spirv_unloop.cpp): a vertex module whose two loops only pick one of three paths through three
 // local bool flags becomes plain selections, with the same values and side effects. False (out untouched) for another stage or a module
 // where any part of that is not proven.

@@ -503,6 +503,15 @@ static VkShaderModule create_module(const std::vector<uint32_t>& words, const ch
         code = &whole_vec4;
         NXLOG_D(kTag, "ubo_whole_vec4: shader %s: %d uniform reads", what ? what : "?", vec4_reads);
     }
+    // Vertex shaders' uniform block reads at a computed row past the block's end give 0 (spirv_ubo_bounds), on Apple GPUs only (0x106b):
+    // Metal does not check them, and a skinned mesh or its shadow was gone for single frames (#1370). Every other GPU keeps its words, and
+    // with them its driver cache.
+    std::vector<uint32_t> bounded;
+    int bounded_reads = 0;
+    if (device().properties().vendorID == 0x106b && spirv_ubo_bounds(*code, bounded, &bounded_reads)) {
+        code = &bounded;
+        NXLOG_D(kTag, "ubo_bounds: shader %s: %d uniform reads", what ? what : "?", bounded_reads);
+    }
     // Vertex shaders whose loops only pick a path, without the loops (spirv_unloop_two_stage), on Adreno only (Qualcomm, 0x5143), where the
     // loops cost GPU time. Every other GPU keeps its words, and with them its driver cache.
     std::vector<uint32_t> unlooped;
