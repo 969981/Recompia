@@ -1,15 +1,12 @@
 # Changelog
 
-## Unreleased
-
-### Co-op
-- Hosts can opt into experimental four-player co-op. Use a disposable world because items or progress may be lost. The default limit stays at three. Update the server and every player together.
-
 ## 0.28.3 (build F: Faun Hotfix a3)
 
-**Update:** Choose **Finish update** or **Set up again** once, even for solo play. Your shaders are kept. For co-op, update the server and every player to 0.28.3 and choose **Update co-op**. Stable co-op supports up to three players. Four-player testing stays on the separate experimental channel.
+**Update:** Install launcher 1.2.2 or later and Recompia 0.28.3. Choose **Finish update** or **Set up again** once, even for solo play. For co-op, update the server and all players together and choose **Update co-op**.
 
 ### Co-op
+- **Four-player co-op is experimental and off by default.** With the server stopped, the host can open a world in **Co-op** and turn on **Four-player co-op (experimental)** under **Server settings**. This affects only that world. The normal limit stays at three. Use a new test world because items or progress may be lost. No channel switch is needed.
+- If you tried the four-player alpha, switch back to **Stable** first. Everyone needs the same build.
 - Experimental Dream Island trips with Drifloon (#1270). Everyone travels and returns together. New and returning players can join again once the group is home. Cloud Islands remain unavailable.
 - Workbench result scenes leave nearby Pokémon under server control to avoid a brief error after successful crafting (#1587).
 - Escort requests such as Galcremie's Accessory Shop check the position of the player leading the Pokémon (#1588).
