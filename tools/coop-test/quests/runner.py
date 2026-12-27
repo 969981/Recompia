@@ -30,7 +30,7 @@ class Quest:
     def __init__(self, port, quest, tables, limits, clock=time.time):
         self.port, self.id, self.tables, self.limits, self.clock = port, quest, tables, limits, clock
         self.seen, self.passed, self.tried, self.acts, self.notes = set(), [], {}, [], []
-        self.last_tried = {}
+        self.completed_acts = []
         self.row, self.differing, self.untold = {}, {}, {}
 
     def mirror(self):
@@ -86,7 +86,8 @@ class Quest:
             state = self.port.quest(self.id)["state"]
             if state == 4:
                 self.passed += sorted(self.seen - set(self.passed))
-                return self._result(FINISHED, note="" if self.acts else "by staging alone: nothing was played")
+                note = "by staging alone: nothing was played" if not self.acts else ("no driver act completed" if not self.completed_acts else "")
+                return self._result(FINISHED, note=note)
             row = self.row = self.port.why(self.id)
             self._see(row)
             records, gates = trace.open_wants(row, self.can)
@@ -98,12 +99,24 @@ class Quest:
             want = self._next(records, gates) if len(self.acts) < self.limits.acts else None
             if want and self.clock() < end:
                 self.tried[want.key()] = self.tried.get(want.key(), 0) + 1
-                self.last_tried[want.key()] = want
-                self.acts.append(f"{drivers.name(want)} record={want.record} args={want.args}")
+                driver_name = drivers.name(want)
+                self.acts.append(f"{driver_name} record={want.record} args={want.args}")
+                step_start = len(self.port.steps)
+                ok = False
                 try:
                     drivers.find(want).act(self.port, want, self.tables)
+                    ok = True
                 except ActError as e:
                     self.notes.append(str(e))
+                if ok:
+                    raw_steps = self.port.steps[step_start:]
+                    ops = [step[0] if isinstance(step, (list, tuple)) and step else step for step in raw_steps]
+                    self.completed_acts.append({
+                        "driver": driver_name,
+                        "record": want.record,
+                        "gate": want.gate,
+                        "ops": ops,
+                    })
                 self.port.sleep(self.limits.pause)
                 moved = self.clock()
                 continue
@@ -142,7 +155,8 @@ class Quest:
         return {"quest": self.id, "verdict": verdict, "record": want.record if want else None,
                 "kind": (want.kind if want.gate is None else f"row {want.gate}") if want else None,
                 "reason": "; ".join(n for n in notes + self.notes if n)[:600], "passed_records": self.passed, "acts": self.acts,
-                "acted_records": sorted({w.record for w in self.last_tried.values() if w.record is not None})}
+                "acted_records": sorted({a["record"] for a in self.completed_acts if a["record"] is not None}),
+                "completed_acts": list(self.completed_acts)}
 
 
 def play(port, quest, tables, limits, clock=time.time):

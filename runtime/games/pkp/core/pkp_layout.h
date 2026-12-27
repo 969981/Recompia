@@ -2399,15 +2399,20 @@ constexpr uint64_t kWorkLeader = V300(0x8, 0x8), kWorkKind = V300(0x14, 0x14), k
 // 1 looks for a free spot at it, 2..6 turn, 7 walks, 8..10 arrive), + kActivityControl its control block (+ kControlOwner points back at the
 // state; + kControlWork u16 the work, + kControlCell 3 x i16 its cell, + kControlSpot 3 x i16 the spot found, + kControlTries u8 the spots
 // looked at, + kControlFlags u16, bit 0 a spot was found, + kControlRetries u32 how often the walk began again), and + kWalker the walker:
+// + kWalkerTarget 3 x f32 (in a vec4) the live current destination (updated each tick from + kWalkerTargetActor when tracking an actor),
 // + kWalkerPathStep u32 its path search's step, + kWalkerPathResult u32 (2 = none), + kWalkerState u32 (0 rests, 1 straight on, 3 / 4 asks for
-// a path), + kWalkerStuck f32 s without getting closer, + kWalkerFlags u32 (bit 3 failed, bit 4 arrived, bit 7 has a path).
+// a path), + kWalkerStuck f32 s without getting closer, + kWalkerFlags u32 (bit 0 stopped, bit 3 failed, bit 4 arrived, bit 7 pathfinding
+// exhausted, bit 8 A* pathfinding active, bit 9 target valid).
 // + kWalkerPath its path search: + kPathPause f32 s it has paused before the next attempt, + kPathAttempts u8 the attempts that failed.
-// The AI state's kAiStateWalkTo 3 x f32 is the place it walks to.
+// The AI state's kAiStateWalkTo 3 x f32 is the saved order destination for activities that store one (not updated for idle roaming or actor follow).
 constexpr uint64_t kActivityStep = V300(0xdc6, 0xdb6), kActivityControl = V300(0x2e0, 0x2e0), kControlOwner = V300(0x378, 0x378);
 constexpr uint64_t kControlWork = V300(0x36e, 0x36e), kControlCell = V300(0x370, 0x370), kControlSpot = V300(0x49a, 0x49a), kControlTries = V300(0x4a6, 0x4a6);
 constexpr uint64_t kControlFlags = V300(0x4ad, 0x4ac), kControlRetries = V300(0x6d8, 0x6d8), kAiStateWalkTo = V300(0x17c, 0x17c);
-constexpr uint64_t kWalker = V300(0x40, 0x40), kWalkerPathStep = V300(0xd4, 0xd4), kWalkerPathResult = V300(0xd8, 0xd8), kWalkerState = V300(0xe0, 0xe0);
+constexpr uint64_t kWalker = V300(0x40, 0x40), kWalkerTarget = V300(0x30, 0x30), kWalkerTargetActor = V300(0xc0, 0xc0);
+constexpr uint64_t kWalkerPathStep = V300(0xd4, 0xd4), kWalkerPathResult = V300(0xd8, 0xd8), kWalkerState = V300(0xe0, 0xe0);
 constexpr uint64_t kWalkerStuck = V300(0xf8, 0xf8), kWalkerFlags = V300(0x13d, 0x13d), kWalkerPath = V300(0xb0, 0xb0);
+constexpr uint32_t kWalkerFlagStopped = 1u << 0, kWalkerFlagFailed = 1u << 3, kWalkerFlagArrived = 1u << 4;
+constexpr uint32_t kWalkerFlagPathExhausted = 1u << 7, kWalkerFlagPathing = 1u << 8, kWalkerFlagHasTarget = 1u << 9;
 constexpr uint64_t kPathPause = V300(0x190, 0x190), kPathAttempts = V300(0x194, 0x194);
 // The player's follow call (likely the d-pad Up handler 0x2da9c0 -> 0x3fc460(x0, player)): per nearby creature kFollowCall(w0 lane,
 // &u16 creature id, w2 1, w3 1), which invites with leader = lane 0 ? [PM+0x30]+0x27fe : [PM+0x38]+0x27fe (lane = player vt+0x218).

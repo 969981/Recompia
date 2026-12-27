@@ -4,7 +4,7 @@ import re
 import time
 
 import abilities
-from common import around, block, check, choose, settle, slot_of, stand, strike, swing, trip_and_leave
+from common import around, block, check, choose, settle, slot_of, stand, strike, swing, trip_and_leave, wait
 
 LEAFAGE, WATER_GUN, ROCK_SMASH, CUT = 1, 3, 4, 5
 DRY_GROUND, DOLL = 81, 2497
@@ -102,28 +102,28 @@ def run(run):
         stand(run, slot, SPOT)
         first.call("ability")
         run.server.call("bag.give", slot=slot, item=DOLL, count=2)
-        time.sleep(2)
-        first.bag(True)
-        slots = first.call("bag")["slots"]
-        want = next(x["slot"] for x in slots if x["id"] == DOLL)
-        for _ in range(40):
-            at = first.call("bag")["selected_slot"]
-            if at == want:
-                break
-            first.press("DOWN" if want // 10 > at // 10 else "UP" if want // 10 < at // 10 else "RIGHT" if want > at else "LEFT", 4)
-            time.sleep(.25)
-        first.press("A", settle=2)
-        since = len(run.server.read_log())
+        wait(f"item {DOLL} in the own bag", 10, lambda: any(x["id"] == DOLL and x.get("count", 1) > 0 for x in first.call("bag")["slots"]))
+        picked = None
+        held = None
         seen = []
-        for button in ("ZR", "A", "A"):
-            first.press(button, 6, settle=4)
-            seen.append((button, first.status()["mode"], first.screen()))
-            if "talks: doll" in run.server.read_log()[since:]:
-                break
-        first.close()
+        since = len(run.server.read_log())
+        try:
+            first.bag(True)
+            picked = first.select_bag_item(DOLL)
+            first.press("A")
+            held = first.confirm_held_item(DOLL, picked)
+            since = len(run.server.read_log())
+            for button in ("ZR", "A", "A"):
+                first.press(button, 6, settle=4)
+                seen.append((button, first.status()["mode"], first.screen()))
+                if "talks: doll" in run.server.read_log()[since:]:
+                    break
+        finally:
+            first.close()
         log = run.server.read_log()[since:]
         line = re.search(r"talks: doll.*", log)
-        assert line, f"the doll could not be placed and inspected over the pad: {seen}"
+        if not line:
+            raise AssertionError(f"the doll could not be placed and inspected over the pad (picked={picked}, held={held}): {seen}")
         return line.group(0)
     check(run, "85: the Drifloon doll asks the server", doll)
 

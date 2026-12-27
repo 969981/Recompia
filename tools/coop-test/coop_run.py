@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -45,24 +46,138 @@ K32 = ctypes.WinDLL("kernel32", use_last_error=True)
 # ---- the machine ----
 
 class Job:
-    """Every program of the run ends with this script, however it ends."""
+    """One process-lifetime Windows job so every child ends with this script, however it ends.
 
-    def __init__(self) -> None:
+    Shared across sequential CoopRun invocations in the same process: joining the calling process
+    to a new KILL_ON_JOB_CLOSE job per run would nest jobs and leak handles (closing a job handle
+    that contains the current process would terminate this process).
+    """
+
+    _lock = threading.Lock()
+    _shared: "Job | None" = None
+    handle: W.HANDLE
+
+    def __new__(cls) -> "Job":
+        return cls.shared()
+
+    @classmethod
+    def shared(cls) -> "Job":
+        with cls._lock:
+            if cls._shared is None:
+                cls._shared = cls._create()
+            return cls._shared
+
+    @classmethod
+    def _create(cls) -> "Job":
         class Basic(ctypes.Structure):
             _fields_ = [("a", ctypes.c_int64), ("b", ctypes.c_int64), ("flags", W.DWORD), ("c", ctypes.c_size_t), ("d", ctypes.c_size_t),
                         ("e", W.DWORD), ("f", ctypes.c_size_t), ("g", W.DWORD), ("h", W.DWORD)]
 
         class Extended(ctypes.Structure):
             _fields_ = [("basic", Basic), ("io", ctypes.c_uint64 * 6), ("memory", ctypes.c_size_t * 4)]
+
+        K32.CreateJobObjectW.argtypes = [W.LPVOID, W.LPCWSTR]
         K32.CreateJobObjectW.restype = W.HANDLE
-        self.handle = W.HANDLE(K32.CreateJobObjectW(None, None))
-        info = Extended()
-        info.basic.flags = 0x2000   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if not K32.SetInformationJobObject(self.handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
-            raise Failure("no job object for the run's programs")
-        # this process too: a child is in the job from its first moment
-        if not K32.AssignProcessToJobObject(self.handle, W.HANDLE(-1)):
-            raise Failure(f"this process cannot join the job (error {ctypes.get_last_error()})")
+        K32.SetInformationJobObject.argtypes = [W.HANDLE, ctypes.c_int, W.LPVOID, W.DWORD]
+        K32.SetInformationJobObject.restype = W.BOOL
+        K32.AssignProcessToJobObject.argtypes = [W.HANDLE, W.HANDLE]
+        K32.AssignProcessToJobObject.restype = W.BOOL
+        K32.GetCurrentProcess.argtypes = []
+        K32.GetCurrentProcess.restype = W.HANDLE
+        K32.CloseHandle.argtypes = [W.HANDLE]
+        K32.CloseHandle.restype = W.BOOL
+
+        raw = K32.CreateJobObjectW(None, None)
+        if not raw:
+            raise Failure(f"no job object for the run's programs (error {ctypes.get_last_error()})")
+        handle = W.HANDLE(raw)
+        try:
+            info = Extended()
+            info.basic.flags = 0x2000   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not K32.SetInformationJobObject(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                raise Failure(f"no job object for the run's programs (error {ctypes.get_last_error()})")
+            # this process too: a child is in the job from its first moment
+            if not K32.AssignProcessToJobObject(handle, K32.GetCurrentProcess()):
+                raise Failure(f"this process cannot join the job (error {ctypes.get_last_error()})")
+        except BaseException:
+            K32.CloseHandle(handle)
+            raise
+        job = super().__new__(cls)
+        job.handle = handle
+        return job
+
+
+def _is_link(path: str) -> bool:
+    """True when path is a symlink or (on Windows) a junction / reparse point."""
+    if os.path.islink(path):
+        return True
+    if hasattr(os.path, "isjunction") and os.path.isjunction(path):
+        return True
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return bool(getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
+def _nearest_existing(path: str) -> str | None:
+    cur = path
+    while True:
+        if os.path.lexists(cur):
+            return cur
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            return None
+        cur = parent
+
+
+def _reserve_out_dir(path: str) -> str:
+    """Reserve a fresh real directory for one run: exact path if absent/empty, else a new run- subdir."""
+    for _ in range(2):
+        if os.path.lexists(path):
+            if _is_link(path):
+                raise Failure(f"output folder '{path}' is a symlink or junction")
+            if not os.path.isdir(path):
+                raise Failure(f"output path '{path}' exists and is not a folder")
+            try:
+                entries = os.listdir(path)
+            except OSError as e:
+                raise Failure(f"cannot inspect output folder '{path}': {e}") from e
+            if not entries:
+                return path
+            try:
+                target = tempfile.mkdtemp(prefix="run-", dir=path)
+            except OSError as e:
+                raise Failure(f"cannot create run folder inside '{path}': {e}") from e
+            if _is_link(target) or not os.path.isdir(target):
+                raise Failure(f"output folder '{target}' is not a usable folder")
+            return target
+
+        ancestor = _nearest_existing(path)
+        if ancestor is not None:
+            if _is_link(ancestor):
+                raise Failure(f"output folder '{path}' is inside a symlink or junction")
+            if not os.path.isdir(ancestor):
+                raise Failure(f"output path '{path}' has a non-folder ancestor '{ancestor}'")
+        try:
+            os.makedirs(path, exist_ok=False)
+        except FileExistsError:
+            continue
+        except OSError as e:
+            raise Failure(f"cannot create output folder '{path}': {e}") from e
+        if _is_link(path) or not os.path.isdir(path):
+            raise Failure(f"output folder '{path}' is not a usable folder")
+        return path
+    raise Failure(f"cannot reserve output folder '{path}'")
+
+
+def _copy_exclusive(source: str, dest: str) -> None:
+    """Copy a regular file to a new file at dest; never overwrite or follow a symlink."""
+    try:
+        with open(source, "rb") as rf, open(dest, "xb") as wf:
+            shutil.copyfileobj(rf, wf)
+    except FileExistsError as e:
+        raise Failure(f"refusing to overwrite existing output '{dest}'") from e
 
 
 def peak_gib(pid: int) -> float:
@@ -76,9 +191,16 @@ def peak_gib(pid: int) -> float:
     return round(c.peak / 2**30, 1) if ok else 0.0
 
 
+_LOOPBACK = socket.inet_ntoa(socket.INADDR_LOOPBACK.to_bytes(4, "big"))
+
+
+def local_endpoint(port: int) -> str:
+    return f"{_LOOPBACK}:{port}"
+
+
 def free_port(kind: int = socket.SOCK_STREAM) -> int:
     with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(("127.0.0.1", 0))
+        s.bind((_LOOPBACK, 0))
         return s.getsockname()[1]
 
 
@@ -186,10 +308,14 @@ class CoopRun:
     """with CoopRun(game, seed) as run: run.server and run.players are up; the end is clean or a Failure."""
 
     def __init__(self, game: str, seed: str, players: int = 1, out: str | None = None, runtimes: str | None = None, max_seconds: int = 1800,
-                 join: bool = True, keep: bool = False, quick: bool = False, area: int = 0) -> None:
+                 join: bool = True, keep: bool = False, quick: bool = False, area: int = 0,
+                 experimental_four_players: bool = False) -> None:
+        if not isinstance(experimental_four_players, bool):
+            raise ValueError("experimental_four_players must be a bool")
         self.game, self.seed, self.wanted, self.join_now, self.keep = os.path.abspath(game), os.path.abspath(seed), players, join, keep
         self.out = os.path.abspath(out or os.path.join(REPO, "work", "coop-run"))
         self.runtimes, self.max_seconds, self.quick, self.area = runtimes, max_seconds, quick, area
+        self.experimental_four_players = experimental_four_players
         self.memory: dict[str, float] = {}
         self.players: list[Companion] = []
         self.items: dict[str, Any] = {}     # a scenario's own results, kept in result.json however the run ends
@@ -199,8 +325,20 @@ class CoopRun:
         self.seconds: dict[str, float] = {}
         self.exit_codes: dict[str, int | None] = {}
         self.problems: list[str] = []
+        self._collected: list[str] = []
+        self._did_collect = False
+        self._out_reserved = False
         self.folder = ""
         self.lock = threading.Lock()
+
+    def _reserve_out(self) -> str:
+        if self._out_reserved:
+            if _is_link(self.out) or not os.path.isdir(self.out):
+                raise Failure(f"output folder '{self.out}' is not a usable folder")
+            return self.out
+        self.out = _reserve_out_dir(self.out)
+        self._out_reserved = True
+        return self.out
 
     def _timed(self, name: str, act: Callable[[], Any]) -> Any:
         t = time.time()
@@ -210,6 +348,7 @@ class CoopRun:
             self.seconds[name] = round(time.time() - t, 1)
 
     def _check(self) -> None:
+        self._reserve_out()
         if not os.path.isfile(os.path.join(self.seed, "server.toml")):
             raise Failure(f"no world in '{self.seed}' (--seed: the folder with server.toml)")
         for f in ("recompia-server.exe", "recompia-world.exe", *RUNTIMES):
@@ -226,7 +365,7 @@ class CoopRun:
 
     def __enter__(self) -> "CoopRun":
         self._check()
-        self.job = Job()
+        self.job = Job.shared()
         self.folder = tempfile.mkdtemp(prefix="coop-run-")
         try:
             self._start()
@@ -242,10 +381,11 @@ class CoopRun:
         # Its own port, and never the seed's relay entry: that names a world other people may join.
         port = free_port(socket.SOCK_DGRAM)
         own = {"world_name": '"Test run"', "port": port, "relay": '""', "server_id": '""', "password": '""', "autosave_minutes": 0,
-               "max_players": max(3, self.wanted)}
+               "experimental_four_players": "true" if self.experimental_four_players else "false",
+               "max_players": max(4 if self.experimental_four_players else 3, self.wanted)}
         toml = os.path.join(world, "server.toml")
         with open(toml, encoding="utf-8") as f:
-            rest = [line for line in f.read().splitlines() if line.split("=")[0].strip() not in own]
+            rest = [line for line in f.read().splitlines() if line.split("=")[0].strip().lower() not in own]
         with open(toml, "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join([f"{k} = {v}" for k, v in own.items()] + rest) + "\n")
         self.known = world_players(world)
@@ -277,7 +417,7 @@ class CoopRun:
             me = Companion(os.path.join(self.folder, f"player{n + 1}"))
             self.players.append(me)
             self._starts.append(argparse.Namespace(
-                game=self.game, identity=None, player=who, name=who["name"], uid=who["uuid"], connect=f"127.0.0.1:{self.server.port}",
+                game=self.game, identity=None, player=who, name=who["name"], uid=who["uuid"], connect=local_endpoint(self.server.port),
                 password="", bridge=free_port(), max_seconds=self.max_seconds, timeout=150))
         me.start(self._starts[n])
         return me
@@ -285,7 +425,7 @@ class CoopRun:
     def rejoin(self, i: int = 0) -> Companion:
         """The same player again, after it left."""
         me, args = self.players[i], self._starts[i]
-        args.bridge, args.connect = free_port(), f"127.0.0.1:{self.server.port}"
+        args.bridge, args.connect = free_port(), local_endpoint(self.server.port)
         me.start(args)
         return me
 
@@ -344,11 +484,13 @@ class CoopRun:
             if self.server.b:
                 self.server.b.close()
         self.seconds["close"] = round(time.time() - t, 1)
-        self._collect()
-        if self.keep:
-            print(f"kept {self.folder}", flush=True)
-        else:
-            wait_for("the run's folder to be deleted", 10, self._delete)
+        try:
+            self._collect()
+        finally:
+            if self.keep:
+                print(f"kept {self.folder}", flush=True)
+            elif self.folder:
+                wait_for("the run's folder to be deleted", 10, self._delete)
         if clean and problems:
             raise Failure("; ".join(problems))
 
@@ -357,22 +499,35 @@ class CoopRun:
         return not os.path.exists(self.folder)
 
     def _collect(self) -> None:
-        shutil.rmtree(self.out, ignore_errors=True)
-        os.makedirs(self.out)
+        """Copy this run's logs into its fresh output directory using exclusive file creation."""
+        out_dir = self._reserve_out()
+        self._collected = []
+        self._did_collect = True
         logs = [(self.server.log, "server.log")] * bool(self.server) + [(p.log, f"player{i}.log") for i, p in enumerate(self.players, 1)]
         logs += [(os.path.join(self.folder, f"server.before-restart{n}.log"), f"server.before-restart{n}.log") for n in range(1, self._restarts + 1)]
         logs += [(f"{p.log}.{n}", f"player{i}.earlier{n}.log") for i, p in enumerate(self.players, 1) for n in (1, 2)]
         for source, name in logs:
-            if os.path.isfile(source):
-                shutil.copyfile(source, os.path.join(self.out, name))
+            if not _is_link(source) and os.path.isfile(source):
+                _copy_exclusive(source, os.path.join(out_dir, name))
+                self._collected.append(name)
 
     def alarms(self) -> list[str]:
-        """The lines of the collected logs that a good run does not have."""
+        """The lines of this run's collected logs that a good run does not have."""
         bad = re.compile(r"GUEST BREAK|HOST EXCEPTION|a hook point is missing|write-wall VIOLATION|logic-wall VIOLATION|"
                          r"STATE ALARM|state alarm|state-alarm (?:slot=|\(client\))")
+        if not self._did_collect or not self._out_reserved or _is_link(self.out) or not os.path.isdir(self.out):
+            return []
+        try:
+            entries = os.listdir(self.out)
+        except OSError:
+            return []
+        names = set(self._collected) | {n for n in entries if n == "bot.log" or (n.startswith("bot-") and n.endswith(".log"))}
         out = []
-        for name in sorted(os.listdir(self.out)):
-            with open(os.path.join(self.out, name), encoding="utf-8", errors="replace") as f:
+        for name in sorted(names):
+            path = os.path.join(self.out, name)
+            if _is_link(path) or not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8", errors="replace") as f:
                 out += [f"{name}: {line.strip()[:200]}" for line in f if bad.search(line)]
         return out
 
@@ -416,7 +571,7 @@ def main() -> None:
     ap.add_argument("--runtimes", help="build folder with the two runtime DLLs: put into --game first when they differ")
     ap.add_argument("--scenario", help="a Python file with run(run); default: the smoke test")
     ap.add_argument("--console", action="append", default=[], help="a console command before the scenario (more than one: repeat)")
-    ap.add_argument("--out", help="folder for the logs and result.json, replaced by each run (default: work/coop-run)")
+    ap.add_argument("--out", help="folder for this run's logs and result.json (default: work/coop-run); uses a fresh run- subfolder when non-empty")
     ap.add_argument("--area", type=int, default=0, help="the area the world goes to before anybody joins (the numbers of the console's travel)")
     ap.add_argument("--quick", action="store_true", help="end the server without its last save (the world is thrown away anyway); says nothing about a clean end")
     ap.add_argument("--keep", action="store_true", help="keep the copied world")
@@ -442,14 +597,20 @@ def main() -> None:
         result["error"] = str(e)
     except Exception:   # a fault of the scenario itself
         result["error"] = traceback.format_exc()
-    if os.path.isdir(run.out):   # also after a failure
+    if run._out_reserved and os.path.isdir(run.out) and not _is_link(run.out):   # also after a failure
         result["alarms"] = run.alarms()
         result["ok"] = result["ok"] and not result["alarms"]
     result.update(items=run.items, problems=run.problems, exit_codes=run.exit_codes, seconds={**run.seconds, "all": round(time.time() - t0, 1)},
                   peak_ram_gib=run.memory, logs=run.out)
-    os.makedirs(run.out, exist_ok=True)
-    with open(os.path.join(run.out, "result.json"), "w", encoding="utf-8") as f:
-        json.dump(result, f, indent=1)
+    try:
+        out_dir = run._reserve_out()
+        result["logs"] = out_dir
+        result_path = os.path.join(out_dir, "result.json")
+        with open(result_path, "x", encoding="utf-8") as f:
+            json.dump(result, f, indent=1)
+    except (Failure, OSError) as e:
+        result["ok"] = False
+        result.setdefault("error", str(e))
     print(json.dumps(result, indent=1), flush=True)
     sys.exit(0 if result["ok"] else 1)
 

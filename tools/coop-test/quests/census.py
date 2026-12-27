@@ -119,10 +119,11 @@ def parse_rows(text, census):
 
 
 def _text(path, *options):
+    path = os.path.abspath(path)
     if not path.endswith(".py"):
         with open(path, encoding="utf-8") as f:
             return f.read()
-    done = subprocess.run([sys.executable, "-B", path, *options], cwd=os.path.dirname(os.path.dirname(os.path.abspath(path))),
+    done = subprocess.run([sys.executable, "-B", path, *options], cwd=os.path.dirname(os.path.dirname(path)),
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
     if done.returncode:
         raise RuntimeError(f"{os.path.basename(path)} failed: {done.stderr[-600:]}")

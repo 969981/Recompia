@@ -35,10 +35,13 @@ struct Role {
     bool (*server_give)(unsigned slot, uint32_t item, uint8_t count, std::string* out_msg) = nullptr;
     // Server only: the part of pkp_test_bridge_staging.cpp that needs the server's own modules (pkp_test_bridge_server.cpp).
     bool (*server_stage)(::Ctx* c, uint64_t base, const std::string& method, const std::string& line, std::string* out) = nullptr;
+    // Server only: read-only native walk telemetry for one resident actor (pkp_test_bridge_server.cpp), as a JSON object; false if unavailable.
+    bool (*server_npc_walk)(::Ctx* c, uint64_t base, uint64_t actor, std::string* out_json) = nullptr;
     void (*on_logic_violation)(const char* detail, uint64_t fn_rel) = nullptr;
 };
 
 void set_role(const Role& role);
+bool server_npc_walk(::Ctx* c, uint64_t base, uint64_t actor, std::string* out_json);   // Role::server_npc_walk, in the server only
 
 }  // namespace test_bridge
 

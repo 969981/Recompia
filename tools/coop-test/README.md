@@ -1,6 +1,113 @@
 # Co-op tests
 
-## A whole run in one command
+See [regressions.md](regressions.md) for the regression case catalog (symptom-to-script mapping, test layers, and rules for adding checks).
+
+Run `python tools/coop-test/regression_coverage.py` from the checkout root to list scripted, partial and missing cases without launching the game. Add `--fixes PATH` to check an issue table for missing entries. These counts describe the scripts available, regardless of whether anyone has run them.
+
+## Quickstart: server-side playtest suite (`playtest.py`)
+
+`playtest.py` runs a one-command, server-side regression suite using `CoopRun` (`players=0, join=False`) and `pkp_world_bot.exe` bots without starting a game client. It copies the seed world into a temporary folder (the seed is never modified), never touches the game installation (`runtimes=None`), and writes outputs only to fresh folders.
+
+```powershell
+$env:COOP_TEST_GAME = '<game folder>'
+$env:COOP_TEST_SEED = '<world folder>'
+# Optional: $env:COOP_TEST_BOT = '<path to pkp_world_bot.exe>'
+
+# Default suite: world + movement in the seed's current area (area 0), then quest 214 in area 2
+python tools\coop-test\playtest.py
+
+# Single gate-only type-5 box quest in a specific area (omitting --area uses area 0, the seed's current area)
+python tools\coop-test\playtest.py --quest 214 --area 2
+
+# World + movement probes in one area
+python tools\coop-test\playtest.py --area 2
+
+# Derive gate-only type-5 box-quest crossing candidates on demand from user-provided census/rows (candidate-only, verified live)
+$env:QUEST_CENSUS = '<quest census reader .py or saved output>'
+$env:QUEST_ROWS = '<quest rows reader .py or saved CSV>'
+python tools\coop-test\playtest.py --crossings
+python tools\coop-test\playtest.py --crossings --area 2 --census <census path> --rows <rows path>
+
+# Maximum parallel bots per area wave (1..3 supported by default; the default suite only runs up to 2 at once)
+python tools\coop-test\playtest.py --players 2
+python tools\coop-test\playtest.py --players 3
+
+# Experimental 4-bot wave (opt-in tested with read-only checks; requires 4 compatible cases — default suite never uses 4)
+python tools\coop-test\playtest.py --players 4 --experimental-four-players --cases '[{"name":"w1","kind":"world","area":0},{"name":"m1","kind":"movement","area":0},{"name":"w2","kind":"world","area":0},{"name":"m2","kind":"movement","area":0}]'
+
+# Save logs, report.txt, and result.json to a fresh subfolder and emit machine JSON only
+python tools\coop-test\playtest.py --out work\playtest --json
+
+# Custom case list (inline JSON or path to a JSON file; cannot be combined with --quest or --area)
+python tools\coop-test\playtest.py --cases '[{"name":"world","kind":"world","area":0},{"name":"movement","kind":"movement","area":0},{"name":"quest-214","kind":"quest","area":2,"quest":214,"resources":["quest"]}]'
+```
+
+| Option | What it does |
+|---|---|
+| `--game`, `--seed`, `--bot` | Installed game folder, seed world folder (copied, never edited), and optional `pkp_world_bot.exe` path (or set `COOP_TEST_GAME`, `COOP_TEST_SEED`, `COOP_TEST_BOT`) |
+| `--players` | Maximum parallel bots per area wave (`1` by default; `1..3` supported, `4` requires `--experimental-four-players`). Only as many bots as an area's widest wave are started, so the default suite never uses four |
+| `--experimental-four-players` | Opt in to the experimental 4th visitor slot when `--players 4` runs a 4-bot wave (tested with read-only checks, stays off for smaller waves and solo retries) |
+| `--quest`, `--area` | Run one quest ID (`--quest`) or `world` + `movement` in one area (`--area`). Area `0` means the seed's current area without traveling. With `--crossings`, `--area` filters candidates to that single area instead of `1..5` |
+| `--crossings` | Derive gate-only type-5 box-quest crossing **candidates** on demand via `quests.census.load` using `--census`/`--rows` (or `QUEST_CENSUS`/`QUEST_ROWS`), filtering to areas `1..5` (or `--area`), close gate type `5`, and records with empty `('and', [])` conditions (including quests with no records). Mutually exclusive with `--cases` and `--quest`. Reuses one server start per area, runs quest cases serially (default settle for the first case per area, `2` s for subsequent cases in the same area), keeps all live checks intact, and reports `not reachable` / `failed` / `tool fault` honestly |
+| `--census`, `--rows` | User-provided quest census reader `.py` (or saved `--map --records` output) and quest rows reader `.py` (or saved CSV) for `--crossings` (falls back to `QUEST_CENSUS` and `QUEST_ROWS`) |
+| `--cases` | Non-empty JSON list (or path to one) of case objects; cannot be combined with `--quest`, `--area`, or `--crossings`. Allowed `kind` values are `world`, `movement`, and `quest` (unknown kinds are rejected) |
+| `--out`, `--json`, `--quick` | Save logs, `report.txt`, and `result.json` to a fresh subfolder; print only JSON to stdout; end servers without a final save |
+| `--min-phys-gib`, `--join-timeout`, `--max-seconds` | Preflight free-RAM floor (default `8.0` GiB), bot join timeout (`45` s), and per-server limit (`600` s) |
+
+### Compare two saved runs
+
+Use the same build, seed and case list for both runs. Save one with `--players 1` and another with `--players 2`, each in a fresh output folder. Compare the files offline from the checkout root.
+
+```powershell
+python tools/coop-test/compare_playtests.py work/solo/result.json work/shared/result.json
+```
+
+The report shows time, throughput and peak server memory. It withholds differences when the cases or timing settings differ, a case was retried or a result is incomplete. Matching results alone cannot prove both runs used the same starting world. A single player can run multiple cases in sequence on one server, so this comparison measures overlap when both runs use one area.
+
+### Prerequisites
+
+- **Game installation & dev runtimes:** An installation with co-op set up (`recompia-server.exe`, `recompia-world.exe`) and developer runtime DLLs built with `NXRT_TESTTOOLS=ON`, `PKP_RT_DLL=ON`, and `PKP_RELEASE=OFF` (install updated DLLs into `--game` via `coop_run.py --runtimes <build folder>` when needed).
+- **Existing bot target (`pkp_world_bot`):** Built on request from `game-build/world` (`EXCLUDE_FROM_ALL` in `runtime/games/pkp/CMakeLists.txt`). `playtest.py` and `bot_probe.py` auto-discover `pkp_world_bot.exe` under `game-build\build\coop300\runtime\games\pkp\`, `game-build\build\coop300\`, or `--game` (or use `--bot` / `COOP_TEST_BOT`):
+
+```powershell
+cmake -S game-build\world -B game-build\build\coop300 -G Ninja -DPKP_RT_DLL=ON -DNXRT_TESTTOOLS=ON -DPKP_RELEASE=OFF
+cmake --build game-build\build\coop300 --target recompia_server_rt recompia_world_rt pkp_world_bot
+```
+
+- **Host environment:** Windows, Python 3, at least 8 GiB of available physical RAM (`--min-phys-gib`), and no other game, server, launcher, or bot process running.
+
+### Measurements vs. passes and current verification
+
+- **Server side only, uncalibrated evidence:** `playtest.py` and `bot_probe.py` never render a client, earn no gate credit, and never report a pass.
+- **Statuses:** Each case reports `observed`, `failed`, `not reachable`, or `tool fault`. `observed` means the server-side measurement completed without log alarms or bad exits — it is **not** a pass. Exit code `0` means every case was `observed` with zero alarms, problems, or bad exits.
+- **Verified scope.** The one-command quest 214 test in area 2 detected a real visitor crossing regression. On the same starting world, the quest completed with visitor detection enabled, stayed open after verified entry with that fix removed, and completed again after restoration. This establishes sensitivity for that crossing only. The report retains the conservative `observed` label for successful measurements. Two, three and four bots shared one server in read-only trials. Creatures moved, but the trials did not verify arrival at a destination.
+- **When a result counts as passed:** Only verified real-client scenarios under `coop_run.py` with concrete assertions, zero alarms, and zero write/logic wall violations are reported as **passed without a picture**; visual/rendering checks still require the real rendered game.
+
+### Shared areas, resource conflicts, and isolated retries
+
+- **Shared areas:** Cases are grouped by `area` (`0` = the seed's current area without traveling), preserving first-seen area and case order so compatible cases share one server startup per area.
+- **Waves and resource conflicts:** Within an area, read-only `world` and `movement` cases may run in parallel across up to `--players` bots when their `resources` lists do not overlap. Sharing a resource name serializes only against other cases that name the same resource; unrelated compatible cases can still run alongside either wave. Unknown `kind` values are rejected before any server starts, and any `quest` or `read_only: false` case runs alone in its own wave.
+- **Isolated retry preservation:** If a case reports `failed` inside a shared multi-case area run, `playtest.py` automatically retries that single case alone on a fresh 1-bot server. Both outcomes are preserved: the row keeps its original `status` and attaches the isolated retry under `retry` (and in the report's `Retry` column) so shared-run interference is never hidden.
+
+### Limitations and real-client fallback
+
+- **Limitations:** No rendered client, camera ray, visitor UI/input, or gate credit. `world` reports only clock progression (`pos.daytime`), horizontal NPC displacement, and `quest.list(all=True)` state diffs (never quest destination or completion). `movement` observes native NPC walk telemetry (`bot_walk.py`). `quest` handles only unstarted, gate-only `type=5` box quests with no steps (already-finished quests report `not reachable`), staged natively via `quest.start` (never `quest.state` or save edits). `--crossings` builds a static candidate list only; each candidate still depends on the seed's live state and box-crossing checks.
+- **Offline tests:** Run `python -B -m unittest tools/coop-test/test_crossing_batch.py` (and `test_playtest.py`, `test_playtest_cli.py`, `test_playtest_failures.py`, `test_playtest_schedule.py`, `test_playtest_report.py`) to verify candidate discovery, CLI validation, scheduling, and reporting without launching the game.
+- **Real-client fallback:** Use `coop_run.py` (below) whenever a regression touches visitor networking, controller input, UI screens, save/rejoin persistence, or write/logic walls. Use the real rendered game (optionally with `companion.py` as player 2) whenever visuals, camera rays/look-at, animations, or rendered UI matter. See [regressions.md](regressions.md) for which layer each case requires.
+
+## Direct single probe (`bot_probe.py`)
+
+For a single server-side probe without suite scheduling or retries, run `bot_probe.py` directly (uses the same env vars, prerequisites, preflight guards, and server-side-only scope as `playtest.py`):
+
+```powershell
+python tools\coop-test\bot_probe.py                              # default world probe in area 0
+python tools\coop-test\bot_probe.py --movement --area 0          # native NPC walk telemetry (default 45 s)
+python tools\coop-test\bot_probe.py --quest 214 --area 2         # gate-only type-5 box-quest crossing
+```
+
+Useful flags: `--bot`, `--area`, `--quest`, `--movement` (`--movement-seconds`), `--out` (fresh subfolder; never overwrites), `--json`, and `--quick`.
+
+## Real-client runs without a picture (`coop_run.py`)
 
 `coop_run.py` copies a seed world, starts the real server on the copy and the real co-op client without a picture for each player, runs a scenario, closes everything the way a player and an operator do, keeps the logs and deletes the copy. The seed is only read. It needs a developer build of the two runtime DLLs (`NXRT_TESTTOOLS`, `PKP_RT_DLL`) and an installation with co-op set up. Such a run earns no gate credit.
 
@@ -18,7 +125,7 @@ python tools\coop-test\coop_run.py --players 2 --console "status" --scenario my_
 | `--console` | A console command before the scenario; repeat it for more |
 | `--area` | The area the world goes to before anybody joins (the numbers of the console's `travel`) |
 | `--quick` | Ends the server without its last save. Not for a test of saving or of a clean end |
-| `--out`, `--keep` | Where the logs and `result.json` go (`work/coop-run`); keep the copied world |
+| `--out`, `--keep` | Where logs and `result.json` go (default `work/coop-run`): uses the folder when absent or empty, or a fresh `run-*` subfolder when non-empty (never overwrites existing files); `--keep` keeps the copied world |
 
 The exit code is 0 only when the scenario passed, every program ended with 0 and the logs have no alarm line. Starting takes most of a run, so put many checks into one scenario:
 
@@ -54,6 +161,37 @@ Bringing the world to a situation, with `run.server.call(method, ...)`. The serv
 `quest.list`, `quest.get`, `save.read` and `buried.list` also work on a player (`run.players[0].call`): compare `state` and `met` to see what a player was not told (give a change two seconds to arrive; a player's lists are not kept up). A player's slot is `status()["member"]`; slot 0 is the server's own body. Areas, abilities and the calendar are console commands: `travel`, `abilities`, `clock` (`help` lists all).
 
 On a player with a picture, `camera.get` says where the camera stands and looks, and `camera.set` (`yaw`, `pitch`, `dist`) turns it. A player without a picture sends no camera ray, so what the story asks about looking needs a picture.
+
+## Quest journal verdicts (`quests/report.py`)
+
+`quests/report.py` classifies a saved quest journal (`results.json`) offline without starting a game:
+
+```powershell
+# Run from the checkout root. Use the same output folder as the quest run.
+$folder = if ($env:QUEST_OUT) { $env:QUEST_OUT } else { 'work\quest-run' }
+$results = Join-Path $folder 'results.json'
+python tools\coop-test\quests\report.py verdict $results
+
+# Scope to specific quest IDs/ranges and emit machine-readable JSON
+python tools\coop-test\quests\report.py verdict $results --ids '15,75,330-340' --json
+
+# Compare only if a previous journal exists
+python tools\coop-test\quests\report.py table $results --ids '15,75'
+$previous = Join-Path $folder 'previous.json'
+if (Test-Path -LiteralPath $previous) {
+    python tools\coop-test\quests\report.py compare $previous $results --ids '15,75'
+}
+```
+
+- **Statuses (worst wins: `failed` > `tool_fault` > `unreachable` > `observed`):**
+  - `failed`: log alarms, crashes, stuck quests, or state updates the player was not told (`untold`).
+  - `tool_fault`: malformed or incomplete journal fields, runner errors, or missing per-record action proof.
+  - `unreachable`: quest or record did not run, was blocked/skipped, or completed without a qualifying player action.
+  - `observed`: finished with zero alarms, zero untold updates, and at least one verified player action (`walk`, `press`, `eat`, `talk`, `follow`).
+- **Fresh vs. resumed results:** `--ids` scopes the verdict to the requested quests and ignores other rows in the journal (`ignored_journal`). During a run, if every requested quest was already in the journal (`0` played in the current invocation), the summary reports `unreachable` rather than green; set `QUEST_FRESH=1` to re-run them fresh.
+- **Per-record evidence and no false credit:** Per-record checks require matching `completed_acts` with a player action op for that record. Finishing via staging/setup ops alone — including a final setup item grant (`give`) with no player action — gets no credit (`unreachable`, flagged as limited bag-condition evidence only). Legacy journal rows missing `completed_acts` fail closed (`tool_fault`) rather than receiving credit.
+- **Evidence.** An `observed` journal entry records a measured outcome without a picture. A regression check must catch the original fault before the team can rely on it. Visual checks require a rendered client.
+- **Rebuild note for live checks:** Walking telemetry and live-held checks for meals and dolls require rebuilding the test-enabled server and client runtime DLLs (`NXRT_TESTTOOLS=ON`, `PKP_RT_DLL=ON`, `PKP_RELEASE=OFF`) and installing them into the game folder (`coop_run.py --runtimes <build folder>`).
 
 ## Edits of the game's code
 

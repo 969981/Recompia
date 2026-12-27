@@ -26,6 +26,15 @@ from bridge import BridgeClient, BridgeError  # noqa: E402
 FLOOR_GIB, CLIENT_GIB = 4.0, 4.8   # free commit kept at all times; what one client without a picture takes
 TAP = 6                            # frames of a button tap at 30 fps
 SEATED = 4                         # status "mode" while sitting
+BAG_GRID_SLOTS = 120               # main bag grid slots 0..119 (core/pkp_layout.h kBagSlots)
+BAG_PAGE_SLOTS = 30                # 3 rows of 10 per bag page (kBagPageSlots)
+BAG_COLS = 10                      # selector 0 columns on the bag screen (kHandySlots)
+HANDY_SLOT0 = 120                  # handy bag row slots 120..129 (kHandySlot0 = 0x78)
+HANDY_SLOTS = 10                   # handy bag row slots (kHandySlots)
+BAG_WHOLE_SLOTS = HANDY_SLOT0 + HANDY_SLOTS
+_BAG_CURSOR_INTS = ("index", "page", "grid_first", "grid_last", "handy_first", "handy_last")
+_BAG_CURSOR_BOOLS = ("browsing", "input_off")
+_WORLD_CLEAR_FLAGS = ("menu_up", "loading", "fade_out", "fade_busy", "input_locked")
 K32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 
@@ -82,6 +91,52 @@ def wait_for(what: str, seconds: float, test: Callable[[], Any], step: float = 0
         if time.time() > end:
             raise Failure(f"gave up after {seconds:.0f} s waiting for {what}")
         time.sleep(step)
+
+
+def _is_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def is_world_screen(ui: Any) -> bool:
+    return (
+        isinstance(ui, dict)
+        and ui.get("kind") == "none"
+        and all(ui.get(k) is False for k in _WORLD_CLEAR_FLAGS)
+    )
+
+
+def _bag_row_col(index: int, bc: dict[str, Any]) -> tuple[int, int]:
+    """Row and column of selector 0 `index` on the Bag screen (10 columns; handy row sits below the grid)."""
+    hf, hl = bc["handy_first"], bc["handy_last"]
+    gf, gl = bc["grid_first"], bc["grid_last"]
+    if hf >= 0 and hf <= index <= hl:
+        grid_rows = ((gl - gf) // BAG_COLS + 1) if (gf >= 0 and gl >= gf) else 0
+        base_row = (gf // BAG_COLS) if gf >= 0 else 0
+        return base_row + grid_rows, index - hf
+    return index // BAG_COLS, index % BAG_COLS
+
+
+def _bag_target_index(slot: int, bc: dict[str, Any]) -> int:
+    """Map bag slot 0..129 to live selector 0 index on the open Bag screen (pkp_touch_map_entries.cpp)."""
+    if slot >= HANDY_SLOT0:
+        hf, hl = bc["handy_first"], bc["handy_last"]
+        if hf < 0 or hl < hf:
+            raise Failure(f"bag has no handy row for slot {slot}: {bc}")
+        want = hf + (slot - HANDY_SLOT0)
+        if want > hl:
+            raise Failure(f"handy slot {slot} maps to index {want} outside [{hf}..{hl}]: {bc}")
+        return want
+    gf, gl = bc["grid_first"], bc["grid_last"]
+    if gf < 0 or gl < gf:
+        raise Failure(f"bag has no grid range for slot {slot}: {bc}")
+    offset = slot % BAG_PAGE_SLOTS
+    want = gf + offset
+    if want > gl:
+        raise Failure(
+            f"bag slot {slot} (page {slot // BAG_PAGE_SLOTS}, offset {offset}) maps to index {want} "
+            f"outside grid [{gf}..{gl}]: {bc}"
+        )
+    return want
 
 
 # ---- the companion ----
@@ -311,6 +366,246 @@ class Companion:
             wait_for("the bag to " + ("open" if up else "close"), seconds, lambda: (self.screen() == "bag") == up)
             time.sleep(0.4)
         return {"screen": self.screen()}
+
+    def _bag_cursor(self) -> dict[str, Any]:
+        ui = self.call("ui.screen")
+        if ui.get("kind") != "bag":
+            raise Failure(f"bag is not open (screen={ui.get('kind')!r})")
+        bc = ui.get("bag_cursor")
+        if not isinstance(bc, dict):
+            raise Failure(f"ui.screen reply has no bag_cursor object: {ui!r}")
+        bad = [k for k in _BAG_CURSOR_INTS if not _is_int(bc.get(k))] + [k for k in _BAG_CURSOR_BOOLS if not isinstance(bc.get(k), bool)]
+        if bad:
+            raise Failure(f"ui.screen bag_cursor missing/invalid fields {bad}: {bc!r}")
+        if bc["page"] < 0:
+            raise Failure(f"ui.screen bag_cursor has negative page: {bc!r}")
+        return bc
+
+    def _wait_bag_cursor(self, seconds: float = 4.0) -> dict[str, Any]:
+        last: dict[str, Any] = {}
+
+        def ready() -> dict[str, Any] | None:
+            nonlocal last
+            last = self._bag_cursor()
+            return last if last["browsing"] and not last["input_off"] else None
+
+        try:
+            return wait_for("the bag cursor to accept input", seconds, ready)
+        except Failure as e:
+            if "gave up after" in str(e):
+                raise Failure(f"bag cursor not ready after {seconds:.1f} s: {last}") from None
+            raise
+
+    def _find_bag_slot(self, item: int, slot: int | None = None) -> tuple[int, dict[str, Any]]:
+        bag = self.call("bag")
+        if bag.get("readable") is False:
+            raise Failure("bag is not readable")
+        slots = bag.get("slots", [])
+        if slot is not None:
+            entry = next((s for s in slots if s.get("slot") == slot), None)
+            if entry is None or entry.get("id") != item or entry.get("count", 1) <= 0:
+                raise Failure(f"bag slot {slot} does not hold item {item} (found={entry!r})")
+            target = slot
+        else:
+            matches = [s for s in slots if s.get("id") == item and s.get("count", 1) > 0]
+            if not matches:
+                raise Failure(f"item {item} is missing from bag (used={len(slots)})")
+            if len(matches) > 1:
+                raise Failure(f"item {item} is ambiguous in bag: slots {[m.get('slot') for m in matches]}")
+            entry = matches[0]
+            target = entry.get("slot")
+        if not _is_int(target) or not (0 <= target < BAG_WHOLE_SLOTS):
+            raise Failure(f"bag slot {target!r} for item {item} is outside 0..{BAG_WHOLE_SLOTS - 1}")
+        return target, entry
+
+    def select_bag_item(
+        self,
+        item: int,
+        slot: int | None = None,
+        *,
+        max_page_steps: int = 8,
+        max_cursor_steps: int = 24,
+        ready_timeout: float = 4.0,
+    ) -> dict[str, Any]:
+        """Move the live Bag screen cursor (ui.screen.bag_cursor) onto `item` using real pad input and confirm it."""
+        bc = self._wait_bag_cursor(ready_timeout)
+        target_slot, _ = self._find_bag_slot(item, slot)
+        is_handy = target_slot >= HANDY_SLOT0
+        want_page = None if is_handy else target_slot // BAG_PAGE_SLOTS
+        page_steps, cursor_steps = 0, 0
+
+        if want_page is not None and bc["page"] != want_page:
+            # If a container panel sits above the bag (grid_first > 0), move into the bag grid so L/R pages the bag.
+            if bc["grid_first"] > 0 and 0 <= bc["index"] < bc["grid_first"]:
+                stalled = 0
+                while bc["index"] < bc["grid_first"]:
+                    if cursor_steps >= max_cursor_steps:
+                        raise Failure(f"bag cursor did not leave container panel before paging for item {item} (slot {target_slot}): {bc}")
+                    at = bc["index"]
+                    self.press("DOWN", 4, 0.25)
+                    cursor_steps += 1
+                    bc = self._wait_bag_cursor(ready_timeout)
+                    stalled = stalled + 1 if bc["index"] == at else 0
+                    if stalled >= 2:
+                        raise Failure(f"bag cursor stalled at index {at} pressing DOWN into bag grid: {bc}")
+
+            stalled = 0
+            visited_pages = {bc["page"]}
+            while bc["page"] != want_page:
+                if page_steps >= max_page_steps:
+                    raise Failure(f"bag did not reach page {want_page} for item {item} (slot {target_slot}) in {max_page_steps} L/R steps: {bc}")
+                prev_page = bc["page"]
+                btn = "R" if want_page > prev_page else "L"
+                self.press(btn, 4, 0.25)
+                page_steps += 1
+                bc = self._wait_bag_cursor(ready_timeout)
+                if bc["page"] == prev_page:
+                    stalled += 1
+                    if stalled >= 2:
+                        raise Failure(f"bag page stalled at {prev_page} pressing {btn} toward page {want_page} for item {item} (slot {target_slot}): {bc}")
+                else:
+                    if bc["page"] in visited_pages:
+                        raise Failure(f"bag page wrapped from {prev_page} to {bc['page']} without reaching page {want_page} for item {item} (slot {target_slot}): {bc}")
+                    visited_pages.add(bc["page"])
+                    stalled = 0
+
+        want_index = _bag_target_index(target_slot, bc)
+        stalled = 0
+        while bc["index"] != want_index:
+            at = bc["index"]
+            if at < 0:
+                raise Failure(f"bag cursor index is unreadable ({at}) for item {item} (slot {target_slot}): {bc}")
+            if cursor_steps >= max_cursor_steps:
+                raise Failure(f"bag cursor did not reach index {want_index} for item {item} (slot {target_slot}) in {max_cursor_steps} steps: {bc}")
+            cur_r, cur_c = _bag_row_col(at, bc)
+            dst_r, dst_c = _bag_row_col(want_index, bc)
+            btn = ("DOWN" if dst_r > cur_r else "UP") if dst_r != cur_r else ("RIGHT" if dst_c > cur_c else "LEFT")
+            self.press(btn, 4, 0.25)
+            cursor_steps += 1
+            bc = self._wait_bag_cursor(ready_timeout)
+            if want_page is not None and bc["page"] != want_page:
+                raise Failure(f"bag page drifted from {want_page} to {bc['page']} while selecting item {item} (slot {target_slot}): {bc}")
+            want_index = _bag_target_index(target_slot, bc)
+            stalled = stalled + 1 if bc["index"] == at else 0
+            if stalled >= 2:
+                raise Failure(f"bag cursor stalled at index {at} pressing {btn} toward {want_index} for item {item} (slot {target_slot}): {bc}")
+
+        try:
+            _, entry = self._find_bag_slot(item, target_slot)
+        except Failure as e:
+            raise Failure(f"item {item} changed in bag slot {target_slot} before confirmation: {e}") from None
+        bc = self._bag_cursor()
+        if not bc["browsing"] or bc["input_off"]:
+            raise Failure(f"bag cursor became unavailable before confirmation for item {item} (slot {target_slot}): {bc}")
+        if want_page is not None and bc["page"] != want_page:
+            raise Failure(f"bag page changed from {want_page} to {bc['page']} before confirmation for item {item} (slot {target_slot}): {bc}")
+        if bc["index"] != _bag_target_index(target_slot, bc):
+            raise Failure(f"bag cursor moved from {want_index} to {bc['index']} before confirmation for item {item} (slot {target_slot}): {bc}")
+        return {
+            "item": item,
+            "slot": target_slot,
+            "region": "handy" if is_handy else "grid",
+            "page": bc["page"],
+            "index": bc["index"],
+            "count": entry.get("count", 0),
+            "page_steps": page_steps,
+            "cursor_steps": cursor_steps,
+        }
+
+    def confirm_held_item(
+        self,
+        item: int,
+        picked: dict[str, Any],
+        *,
+        close_timeout: float = 6.0,
+        hold_timeout: float = 2.5,
+    ) -> dict[str, Any]:
+        """Confirm bag closed to world screen and live item_out holds the picked/selected nonempty bag slot for `item`."""
+        if not _is_int(item) or item <= 0:
+            raise Failure(f"invalid item id {item!r} for confirm_held_item (picked={picked!r})")
+        want_slot = picked.get("slot") if isinstance(picked, dict) else None
+        if not _is_int(want_slot) or not (0 <= want_slot < BAG_WHOLE_SLOTS):
+            raise Failure(f"select_bag_item did not return a valid slot for item {item} (picked={picked!r})")
+
+        last_ui: Any = None
+
+        def world_ready() -> dict[str, Any] | None:
+            nonlocal last_ui
+            last_ui = self.call("ui.screen")
+            return last_ui if is_world_screen(last_ui) else None
+
+        try:
+            ui = wait_for(f"bag to close to world screen after taking item {item}", close_timeout, world_ready)
+        except Failure:
+            raise Failure(f"bag to close to world screen after taking item {item} failed (last ui.screen={last_ui})") from None
+
+        last_state: dict[str, Any] = {}
+
+        def hand_ready() -> dict[str, Any] | None:
+            nonlocal last_state
+            bag = self.call("bag")
+            st = self.call("status")
+            readable = isinstance(bag, dict) and bag.get("readable") is True
+            slots = bag.get("slots") if isinstance(bag, dict) and isinstance(bag.get("slots"), list) else None
+            sel = bag.get("selected_slot") if isinstance(bag, dict) else None
+            item_out = st.get("item_out") if isinstance(st, dict) else None
+            item_out_slot = st.get("item_out_slot") if isinstance(st, dict) else None
+            item_out_id = st.get("item_out_id") if isinstance(st, dict) else None
+            item_out_count = st.get("item_out_count") if isinstance(st, dict) else None
+            entry = (
+                next((x for x in slots if isinstance(x, dict) and x.get("slot") == item_out_slot), None)
+                if slots is not None and _is_int(item_out_slot)
+                else None
+            )
+            last_state = {
+                "readable": readable,
+                "selected_slot": sel,
+                "expected_slot": want_slot,
+                "slot_entry": entry,
+                "item_out": item_out,
+                "item_out_slot": item_out_slot,
+                "item_out_id": item_out_id,
+                "item_out_count": item_out_count,
+                "status": st,
+            }
+            if not readable or slots is None:
+                return None
+            if not _is_int(sel) or sel != want_slot:
+                return None
+            if item_out is not True:
+                return None
+            if not _is_int(item_out_slot) or item_out_slot != want_slot:
+                return None
+            if not _is_int(item_out_id) or item_out_id != item:
+                return None
+            if not _is_int(item_out_count) or item_out_count <= 0:
+                return None
+            if (
+                entry is None
+                or not _is_int(entry.get("id"))
+                or entry["id"] != item
+                or not _is_int(entry.get("count"))
+                or entry["count"] <= 0
+            ):
+                return None
+            return last_state
+
+        try:
+            held = wait_for(f"held item {item} to settle in world", hold_timeout, hand_ready)
+        except Failure:
+            raise Failure(
+                f"item {item} was not confirmed in hand after bag closed (picked={picked}, state={last_state}, ui={ui})"
+            ) from None
+
+        return {
+            "ui": ui,
+            "status": held["status"],
+            "selected_slot": held["selected_slot"],
+            "item_out": held["item_out"],
+            "item_out_slot": held["item_out_slot"],
+            "item_out_id": held["item_out_id"],
+            "item_out_count": held["item_out_count"],
+        }
 
     def open_box(self, seconds: float = 6) -> dict[str, Any]:
         t = self.call("target")

@@ -17,11 +17,25 @@ AND, OR = s.AND, s.OR
 
 
 class Base(unittest.TestCase):
+    @staticmethod
+    def _stand_in_eat(run, p, slot, item):
+        run.server.call("bag.give", slot=slot, item=item, count=2)
+        p.bag(True)
+        p.press("A")
+
     def setUp(self):
         self.clock = s.Clock()
-        saved = port.common.time, port.meal_move.time, port.time
+        saved = port.common.time, port.meal_move.time, port.time, port.meal_move.eat
         port.common.time = port.meal_move.time = port.time = self.clock
-        self.addCleanup(lambda: (setattr(port.common, "time", saved[0]), setattr(port.meal_move, "time", saved[1]), setattr(port, "time", saved[2])))
+        port.meal_move.eat = self._stand_in_eat
+        self.addCleanup(
+            lambda: (
+                setattr(port.common, "time", saved[0]),
+                setattr(port.meal_move, "time", saved[1]),
+                setattr(port, "time", saved[2]),
+                setattr(port.meal_move, "eat", saved[3]),
+            )
+        )
 
     def rig(self, world, **tables):
         t = Tables(talk_scenes={scene: {c} for c, scene in world.talks.items()})
@@ -139,13 +153,29 @@ class Play(Base):
         self.assertEqual((passed, "story flags" in why), (False, True), why)
 
     def test_the_steps_of_a_result_replay(self):
+        # Mixed run ending in setup give: replay reaches state 4 in the world, but case verdict is unreachable
         def world():
             return s.World({1: {"records": {10: s.group(AND, s.leaf(1020, 7)), 11: s.group(AND, s.leaf(1, 10), s.leaf(2020, 5, 1, 2))}}},
                            creatures={44}, talks={44: 7})
         out = self.play(world())
-        p, t, limits = self.rig(world())
+        w_replay = world()
+        p, t, limits = self.rig(w_replay)
         case = {"name": "r", "steps": out["steps"], "expect": {"quest": 1, "state": 4}}
-        passed, why = cases.run_case(p, case, t, limits, self.clock.time)
+        ev = cases.evaluate_case(p, case, t, limits, self.clock.time)
+        self.assertEqual(w_replay.quests[1]["state"], 4)
+        self.assertEqual((ev["verdict"], ev["result"]), (report.UNREACHABLE, "failed"), ev)
+        self.assertIn("give", ev["why"])
+
+        # Positive replay ending in a real player action: reaches state 4 and earns observed
+        def action_world():
+            return s.World({1: {"records": {10: s.group(AND, s.leaf(2020, 5, 1, 2)), 11: s.group(AND, s.leaf(1, 10), s.leaf(1020, 7))}}},
+                           creatures={44}, talks={44: 7})
+        out2 = self.play(action_world())
+        w_act = action_world()
+        p2, t2, limits2 = self.rig(w_act)
+        case2 = {"name": "r-act", "steps": out2["steps"], "expect": {"quest": 1, "state": 4}}
+        passed, why = cases.run_case(p2, case2, t2, limits2, self.clock.time)
+        self.assertEqual(w_act.quests[1]["state"], 4)
         self.assertTrue(passed, why)
 
     def test_a_record_that_needed_no_act_proves_nothing(self):
@@ -177,8 +207,14 @@ class Play(Base):
         p, t, limits = self.rig(w, mirror=[{"name": "story flags", "offset": 4096, "count": 1}])
         passed, why = cases.run_case(p, {"name": "m", "quest": 1, "told": True}, t, limits, self.clock.time)
         self.assertEqual((passed, "story flags" in why), (False, True), why)
-        passed, why = cases.run_case(p, {"name": "s", "steps": [["give", 9, 1]], "expect": {"quest": 1, "state": 4}}, t, limits)
+        ev = cases.evaluate_case(p, {"name": "s", "steps": [["give", 9, 1]], "expect": {"quest": 1, "state": 4}}, t, limits, self.clock.time)
+        self.assertEqual((ev["verdict"], ev["why"].startswith("says nothing")), (report.UNREACHABLE, True), ev)
+        passed, why = cases.run_case(p, {"name": "s", "steps": [["give", 9, 1]], "expect": {"quest": 1, "state": 4}}, t, limits, self.clock.time)
+        self.assertEqual((passed, why.startswith("says nothing")), (False, True), why)
+        p2, t2, limits2 = self.rig(s.World({1: one(s.leaf(1020, 7))}, creatures={44}, talks={44: 7}))
+        passed, why = cases.run_case(p2, {"name": "s", "steps": [["start", 1], ["talk", 44]], "expect": {"quest": 1, "state": 4}}, t2, limits2, self.clock.time)
         self.assertTrue(passed, why)
+        self.assertIn(["press", "A", 6], p2.steps)
 
 
 class Batch(Base):

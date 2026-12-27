@@ -32,11 +32,14 @@
 #include "ui/pkp_title.h"
 #include "world/terminal/pkp_terminal_feature.h"
 #if NXRT_TESTTOOLS
+#include "core/pkp_items.h"
 #include "test/pkp_test_bridge.h"
 #include "test/pkp_test_bridge_probes.h"
 #include "world/client/pkp_world_own_player.h"
+#include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_container.h"
+#include "world/shared/pkp_world_item_out.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
@@ -46,6 +49,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <vector>
 
 #include "play_game.h"
 #include "play_types.h"
@@ -124,10 +128,20 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
         const bool placed = world::client::own_player::placed() && !world::client::own_player::hazard_active();   // as sent with its positions
         const uint64_t own = world::players::in_slot(b, 0);
         const auto hand = world::players::hand(own);
+        world::item_out::Hand held;
+        const bool held_readable = world::item_out::read(b, own, &held);
+        std::vector<world::proto::BagSlot> online_bag;
+        const bool held_item_readable = held_readable && world::bag::read_online(b, &online_bag) && held.place < online_bag.size();
+        const uint32_t held_item_count = held_item_readable ? online_bag[held.place].count : 0;
+        const uint32_t held_item_id = held_item_readable && held_item_count ? items::id_of(online_bag[held.place].item) : 0;
         const uint8_t mode = own && guest::ok(own + layout::kPlayerPickupStateOff, 1) ? guest::rd<uint8_t>(own + layout::kPlayerPickupStateOff) : 0;
         *out = "{\"bridge_role\":\"world_client\",\"member\":" + std::to_string(terminal_client_member()) +
                ",\"stage_up\":" + test_bridge::b2s(test_bridge::stage_is_up(b)) + ",\"placed\":" + test_bridge::b2s(placed) +
                ",\"mode\":" + std::to_string(mode) + ",\"hand\":" + std::to_string(hand.state) +
+               ",\"item_out\":" + (held_readable ? std::string(test_bridge::b2s(held.out != 0)) : std::string("null")) +
+               ",\"item_out_slot\":" + (held_readable && held.place != world::item_out::kNoPlace ? std::to_string(held.place) : std::string("null")) +
+               ",\"item_out_id\":" + (held_item_readable ? std::to_string(held_item_id) : std::string("null")) +
+               ",\"item_out_count\":" + (held_item_readable ? std::to_string(held_item_count) : std::string("null")) +
                ",\"area\":" + std::to_string(test_bridge::current_area(b)) +
                ",\"title_name_missing\":" + test_bridge::b2s(test_bridge::title_name_missing(c, b)) +
                ",\"wall_armed\":" + test_bridge::b2s(world::terminal::wall::armed()) +

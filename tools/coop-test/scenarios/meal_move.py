@@ -3,9 +3,15 @@ The test world must not have the move yet."""
 import time
 
 from common import bag_count, check, open_quest, settle, slot_of, wait
+from companion import Failure, is_world_screen
 from quest_trace import LEARNING, learned_condition
 
 MEAL, MOVE = 22, 20   # the simple salad (2645 is the number of its name)
+_TARGET_BLOCKERS = ("talk_ready", "pickup", "carry", "object", "drop")
+
+
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
 
 
 def moves(run):
@@ -15,32 +21,102 @@ def moves(run):
     return [int(n) for n in line.split("moves learned:", 1)[1].split(";")[0].split() if n.isdigit()]
 
 
+def _confirm_world_hand(p, item, picked, seconds=2.5):
+    """Confirm bag closed to world screen, live item_out holds the picked/selected nonempty bag slot for `item`, and clear world A target."""
+    try:
+        held = p.confirm_held_item(item, picked, close_timeout=6, hold_timeout=seconds)
+    except Failure as e:
+        raise AssertionError(str(e)) from None
+
+    tgt = p.call("target")
+    if not isinstance(tgt, dict):
+        raise AssertionError(f"missing target state before eating item {item} (picked={picked}, state={held}, target={tgt!r})")
+    missing_tgt = [k for k in _TARGET_BLOCKERS if k not in tgt]
+    if missing_tgt:
+        raise AssertionError(
+            f"missing target fields {missing_tgt} before eating item {item} (picked={picked}, state={held}, target={tgt})"
+        )
+    blockers = {k: tgt[k] for k in _TARGET_BLOCKERS if tgt[k]}
+    if blockers:
+        raise AssertionError(
+            f"world A is blocked by target {blockers} before eating item {item} (picked={picked}, state={held}, target={tgt})"
+        )
+    ui_now = p.call("ui.screen")
+    if not is_world_screen(ui_now):
+        raise AssertionError(
+            f"left world screen before pressing world A for item {item} (picked={picked}, ui={ui_now}, state={held}, target={tgt})"
+        )
+    return {
+        **held,
+        "ui": ui_now,
+        "target": tgt,
+    }
+
+
 def eat(run, p, slot, item):
-    """As a player does it: the food from the bag into the hand, then A."""
+    """As a player does it: select the food in the bag, take it into hand, then press A once in the world."""
     run.server.call("bag.give", slot=slot, item=item, count=2)
-    wait("the food in the own bag", 10, lambda: any(x["id"] == item for x in p.call("bag")["slots"]))
+    wait(
+        f"item {item} in the own bag",
+        10,
+        lambda: any(
+            isinstance(x, dict) and x.get("id") == item and _is_int(x.get("count")) and x["count"] > 0
+            for x in (p.call("bag").get("slots") or [])
+        ),
+    )
+    before = bag_count(run, slot, item)
+    if before <= 0:
+        raise AssertionError(f"server bag count for item {item} is {before} after bag.give")
+
     p.bag(True)
-    want = next(x["slot"] for x in p.call("bag")["slots"] if x["id"] == item)
-    for _ in range(40):
-        at = p.call("bag")["selected_slot"]
-        if at == want:
-            break
-        p.press("DOWN" if want // 10 > at // 10 else "UP" if want // 10 < at // 10 else "RIGHT" if want > at else "LEFT", 4)
-        time.sleep(.25)
-    p.press("A", settle=2)
-    had = bag_count(run, slot, item)
-    for _ in range(2):
-        p.press("A", settle=4)
-        if bag_count(run, slot, item) < had:
-            return
-    raise AssertionError(f"item {item} was not eaten: the bag still has {had}")
+    picked = p.select_bag_item(item)
+    p.press("A")
+    world_state = _confirm_world_hand(p, item, picked)
+
+    still = bag_count(run, slot, item)
+    if still != before:
+        raise AssertionError(
+            f"server bag count for item {item} changed from {before} to {still} before world A "
+            f"(picked={picked}, world={world_state})"
+        )
+
+    p.press("A")
+    try:
+        wait(f"server consumption of item {item}", 12, lambda: bag_count(run, slot, item) < before)
+    except AssertionError:
+        after = bag_count(run, slot, item)
+        after_ui = p.call("ui.screen")
+        after_st = p.call("status")
+        after_bag = p.call("bag")
+        after_tgt = p.call("target")
+        raise AssertionError(
+            f"item {item} was not consumed on the server after world A "
+            f"(before={before}, after={after}, picked={picked}, before_world_a={world_state}, "
+            f"after_ui={after_ui}, after_status={after_st}, "
+            f"after_selected_slot={after_bag.get('selected_slot') if isinstance(after_bag, dict) else None}, "
+            f"after_target={after_tgt})"
+        ) from None
+    after = bag_count(run, slot, item)
+    if after >= before:
+        raise AssertionError(
+            f"server bag count for item {item} did not decrease after world A "
+            f"(before={before}, after={after}, picked={picked}, before_world_a={world_state})"
+        )
+    return {
+        "item": item,
+        "picked": picked,
+        "before": before,
+        "after": after,
+        "world": world_state,
+    }
 
 
 def run(run):
     p = run.players[0]
     check(run, "talks at join", lambda: settle(p))
     slot = slot_of(p)
-    assert MOVE not in moves(run), "the test world already has the move"
+    if MOVE in moves(run):
+        raise AssertionError("the test world already has the move")
     open_quest(run, LEARNING)
 
     def learned():
@@ -53,7 +129,8 @@ def run(run):
             p.leave()
             run.rejoin()
             settle(p, at_least=8)
-            assert MOVE in moves(run)
+            if MOVE not in moves(run):
+                raise AssertionError(f"learned move {MOVE} was not kept over rejoin")
             return {"moves": moves(run)}
         check(run, "10: kept over a rejoin", rejoin)
     return {}
