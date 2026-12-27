@@ -1623,7 +1623,7 @@ constexpr uint32_t kUnlockBuried = 0xf;
 constexpr uint64_t kSpots = 0x820, kSpotSize = 10, kSpotGlow = 2, kSpotStage = 4, kSpotKey = 6, kSpotValid = 8;
 constexpr uint32_t kSpotCount = 19;
 constexpr uint64_t kSpotFound = V300(0x75f7b4ull, 0x7416ccull), kSpotCell = M(0xa169fc), kGlowKill = M(0x95c18);
-constexpr uint64_t kSpotBuild = M(0xa48200);   // (RM): places every story spot of this area not yet dug up whose quest is closed
+constexpr uint64_t kSpotBuild = V300(0xa48200, 0);   // (RM): places every story spot of this area not yet dug up whose quest is closed
 constexpr uint16_t kGlowNone = 0x401;
 // The drop manager: *(GM + kDropManager). Runtime entries of kDropEntrySize: the important list at + kDropImportant (kDropImportantCount),
 // the normal list at + kDropNormal (kDropNormalCount); entry +0 -> its save element (+kDropElemItem u32 item word, +kDropElemCount u8,
