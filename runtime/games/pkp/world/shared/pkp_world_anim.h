@@ -9,16 +9,18 @@ struct Ctx;
 namespace nxrt::games::pkp::world::anim {
 
 proto::Anim read(::Ctx* c, uint64_t base, uint64_t actor, bool player);   // form only for players (0 otherwise)
-uint16_t motion_index(::Ctx* c, uint64_t base, uint64_t actor);          // 0: no movement component or no motion
+uint16_t motion_index(::Ctx* c, uint64_t base, uint64_t actor, bool* loaded = nullptr);   // loaded: the movement component exists
 uint16_t action(uint64_t actor);                                         // 0: none
 uint16_t movement_index(::Ctx* c, uint64_t base, uint64_t actor);        // kMovementIndex; 0xffff none
+// The native gatherer requests these actions on pickup and deposit. Observe them only, never run the job on visitors.
+inline bool gathering(uint16_t action) { return action == 907 || action == 908; }
 bool is_base(uint16_t action);   // 100 / 101 / 103 (kStartBaseLocomotion's picks) and the actor update's own turn 884
 bool start_base(::Ctx* c, uint64_t base, uint64_t actor);                 // true: its action is a base one afterwards
 bool start_action(::Ctx* c, uint64_t base, uint64_t actor, uint16_t id);  // true: its action is `id` afterwards
 // Another player's form, as the game's own online record gives it: the wanted form and "change at once". The body's per-frame step does the
 // change (terminal puppets). False: not a form.
 bool want_form(::Ctx* c, uint64_t player, uint16_t form);
-// What the player holds up or is disguised as, and the same for another player's body, as the game's own online record gives it. The body's
+// What an actor holds up or is disguised as, as the game's own online record gives it. The body's
 // per-frame step draws it. show_carried: true when the body showed something else before.
 proto::Carried carried(uint64_t player);
 bool show_carried(uint64_t player, const proto::Carried& want);

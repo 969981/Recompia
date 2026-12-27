@@ -254,7 +254,7 @@ inline constexpr uint8_t kEntityCarries = 4;   // the row ends with its Carried 
 // An actor's animation state as the game keeps it (world/shared/pkp_world_anim.h); 0 = unknown / none. form: a player's character number
 // (+0x5a44: a transformation); motion: the index of the motion its movement component plays (walk, run, jump, glide, swim); action: its
 // action id ([+0x18b8]+0x984). Before these, a transformation showed only on its own client and every remote body slid in an idle pose.
-// What a player holds up, or is disguised as (Camouflage), as the game's own online record carries it: a block, an object or an item (0:
+// What an actor holds up, or is disguised as (Camouflage), as the game's own online record carries it: a block, an object or an item (0:
 // none), one more byte for an item, and five bytes of how it is shown.
 struct Carried {
     uint16_t block = 0, part = 0, item = 0;
@@ -265,7 +265,7 @@ struct Carried {
 };
 struct Anim {
     uint16_t form = 0, motion = 0, action = 0;
-    Carried carried;      // players
+    Carried carried;      // players and residents
     bool operator==(const Anim&) const = default;
 };
 // What a creature is doing, as the game's record of it says: its activity (0: not in this world) and its mode (3: it follows a player).
@@ -287,14 +287,14 @@ struct EntityRow {
     uint16_t thought = 0;         // creatures: the talk its thought bubble offers ("Wait... Could it be?!"), 0 none
 };
 // EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 34 bytes (u8 kind, u16 key, 3 x f32 pos,
-// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 activity, u8 photo pose, u16 photo partner, u16 thought, and 12 bytes Carried with kEntityCarries, which only the
-// few player rows can have). One state is cut into parts that each fit one datagram; a client takes each part as it comes.
+// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 activity, u8 photo pose, u16 photo partner, u16 thought, and 12 bytes Carried with kEntityCarries).
+// One state is cut into parts that each fit one datagram; a client takes each part as it comes.
 struct EntityState {
     uint32_t seq = 0, tick = 0;
     uint8_t part = 0, parts = 1;
     std::vector<EntityRow> rows;
 };
-inline constexpr size_t kRowsPerPart = 29;   // 11 + 29 * 34 = 997 B + 12 B for each disguised player + the frame head: under world_link's unreliable cap (1100 B)
+inline constexpr size_t kRowsPerPart = 23;   // 11 + 23 * (34 + 12) + 2 = 1071 B even if every actor carries something (1100 B cap)
 // EntitySpawn (reliable): u8 kind, u16 key, u16 the server's actor id (logs), u8 look length + look bytes (players: the kLookBytes of
 // the look record: sex, hair, hat, bag, upper, lower, shoes, then hair, skin, hat, bag, shoes colours; residents: the 0x32-byte record of
 // world/shared/pkp_world_residents.h, which a client with no actor for it spawns from). At most 64 look bytes.
@@ -844,7 +844,7 @@ struct Prompt {
 };
 
 enum class CueKind : uint8_t { Effect = 1, Sound = 2, Animate = 3, Banner = 4, Camera = 5, Fade = 6, AbilitySync = 7,
-    ItemGot = 8,             // the game's own pickup message: id the item, actor_id how many, at[0] 1 = the world's first
+    ItemGot = 8,             // the game's own pickup message: id the item, actor_id how many, at[0] 1 = the world's first, at[1] daily find row + 1 or zero
     Hint = 9, HintEnd = 10,     // the game's own hint: id the tip, actor_id for how long (0: until HintEnd)
     PcLesson = 11,              // the only entries the computer's menu has left: id kLesson bits, 0 = all are there
     StoryPush = 12 };           // the story pushes this player back: id the game's mode of it

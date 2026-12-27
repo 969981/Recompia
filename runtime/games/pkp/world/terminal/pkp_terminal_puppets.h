@@ -11,6 +11,9 @@ struct Ctx;
 
 namespace nxrt::games::pkp::world::terminal::puppets {
 
+// Only the live camera body linked to the local player, or zero.
+uint64_t local_drone(uint64_t pm);
+
 void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt);
 
 }  // namespace nxrt::games::pkp::world::terminal::puppets

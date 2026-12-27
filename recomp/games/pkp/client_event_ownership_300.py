@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Keep the actors of a stand trade or cooking scene on the server (#1527, #1534).
+"""Keep the actors of stand trades, cooking and workbench results on the server (#1527, #1534, #1587).
 
 These events run in the local game. The stand screen sends the trade itself and cooking has already
-sent the ingredients. Neither needs to take control of a creature to show it. At both ends of the
+sent the ingredients. The workbench reply has settled the order before the game shows its result.
+None needs to take control of a creature to show it. At both ends of the
 event use the native path without a transfer. The item requests and event cleanup stay online.
 Other events may change shared progress and must still go through the server.
 """
@@ -22,7 +23,7 @@ if lift.version == 300:
     end = 0x4d3280
     lift.top((*setup, end), """
 static inline bool pkp_event_keeps_server_owner(uint16_t event) {
-    return event == 0xdfb || event == 0xe1d || event == 0xea2;
+    return event == 0xdfb || event == 0xe1d || event == 0xea2 || event == 0xe76 || event == 0x108d;
 }
 """)
     check = "f_7100039f44(c); if (pkp_event_keeps_server_owner(rd16(c->x[19] + 16ULL))) c->x[0] = 0;"

@@ -1704,6 +1704,8 @@ constexpr uint64_t kQueueStep = V300(0x4cb440, 0x4791c0);
 // kQueueAskLook(Q, player): that request itself, lock 0x14 and the mark kQueueStep answers. An arrival event (0x243230, 0x244020) takes the
 // lock without the mark, because the end of the event gives it back (0x47a580): who drops such an event asks for a look instead.
 constexpr uint64_t kQueueAskLook = V300(0x4cccf8, 0x47aaf8);
+// Native pending event cleanup. Dispose a root with its records and children, then remove its index from the pending list.
+constexpr uint64_t kQueueDisposeRoot = V300(0x4cc9e0, 0), kQueueRemovePending = V300(0x4ccbc0, 0);
 constexpr unsigned kTalkLanes = 2;
 // The script dispatcher kScriptDispatch(track, &command {u32 id, args}) (track + kTrackRunner = its runner); before commands in its
 // close sets (ids <= 0x29 in kCloseMaskLow, 0x79 + i for bit i of kCloseMaskHigh; on 3.0.0 also 0xd1, 0xd2, 0xda, 0xe1) it closes the lane's open message window.
@@ -2037,6 +2039,8 @@ constexpr uint64_t kPcTimer = 0x3c;
 // player in PM slot 0. Quest condition 0x11 (the item word at sp + 0x18); the unique request's item and its second item (sp + 0x28);
 // the general request's item (sp + 0x18).
 constexpr uint64_t kQuestBagCounted = V300(0x12ce5c, 0x11d118), kUniqueBagCounted = V300(0x68b0a8, 0x614028), kUniqueSecondCounted = V300(0x68b778, 0x614560);
+// Unique escort request, just before its no-player branch. x23 holds the follow block, x20 the player to check.
+constexpr uint64_t kUniqueEscortPlayer = V300(0x6924bc, 0);
 constexpr uint64_t kGeneralBagCounted = V300(0x69bf10, 0x622c50);
 // The same after the bag count of the story's item condition (the item word at sp + 0x18).
 constexpr uint64_t kStoryBagCounted = V300(0x139078, 0x126f58);
@@ -2597,7 +2601,9 @@ constexpr uint64_t kFigureLook = V300(0x2a20, 0x2800);                 // kind 3
 constexpr uint64_t kFigureStageStep = V300(0xc36c4, 0xb98b0);  // (*kPreviewModelMgr, dt): loads, makes and takes away the figure or thing a screen shows
 constexpr uint64_t kManagerKind4 = V300(0x468ull, 0x260ull);               // PM +: 5 kind-4 extra actor slots
 constexpr unsigned kManagerKind4Count = 5;
-constexpr uint64_t kManagerKind5 = V300(0x490ull, 0ull);       // PM +: new in 3.0.0, 4 slots; the body manager runs them like kind 4
+constexpr uint64_t kManagerKind5 = V300(0x490ull, 0ull);       // PM +: camera drone bodies
+constexpr uint64_t kPlayerDroneId = V300(0x5740ull, 0ull);   // u16 linked camera drone
+constexpr uint64_t kDroneOwnerSlot = V300(0x2c18ull, 0ull);  // u32 local player-manager slot, not the session member
 constexpr unsigned kManagerKind5Count = V300(4u, 0u);
 // An actor id names its kind in the bits from 12 on: 1 a player, 2 to kActorKinds the lists above. The game's own test for an id that names
 // somebody, the same at every place that takes one.
@@ -2635,6 +2641,8 @@ constexpr uint64_t kActorVisStep = M(0x28ce80);             // (actor + 0x21c0)
 constexpr uint64_t kActorWornStep = V300(0x28e480, 0);                   // (actor + 0x2528), new in 3.0.0: loads and draws the accessories a body wears
 constexpr uint64_t kActorDitherQuery = M(0xf70a8);         // (target_actor) -> bit 0 occluded
 constexpr uint64_t kActorRenderSubmit = M(0x117be4);        // (render_mgr, render_handle, alpha)
+constexpr uint32_t kResidentWaitFade = 16;   // hidden while waiting to appear, controlled by resident AI
+constexpr uint32_t kActorTimerFade = V300(14, 13), kActorEdgeFade = V300(15, 14);
 constexpr uint64_t kActorFadeSet = M(0x24effc);             // (actor, mode, val, fade_sec)
 constexpr uint64_t kActorFlagSync = M(0x28ed90);            // (actor, kind, val)
 constexpr uint64_t kActorModelFsm = M(0x28ef00);            // 4-state model/motion-pack loader FSM (sets kActorModelFlag/kActorDrawFlag)
@@ -2874,7 +2882,8 @@ constexpr uint64_t kEventQueueEnqueue = M(0x4ac100);
 // states from the scripts on are one higher there (verified static).
 constexpr uint32_t kRunnerScript = V300(4, 3), kRunnerRecord = V300(5, 4), kRunnerCleanUp = V300(7, 6), kRunnerTrackMax = 32;
 // The events that move the players between areas or back home: the ones the game's own player-position question leaves out as well.
-constexpr uint16_t kTripEvents[] = {0xe90, 0xe99, 0xeb1, 0xeb2, 0x1070};
+constexpr uint16_t kReturnHomeFallback = 0xeb2, kReturnHomeBuilding = 0x1070;
+constexpr uint16_t kTripEvents[] = {0xe90, 0xe99, 0xeb1, kReturnHomeFallback, kReturnHomeBuilding};
 constexpr uint64_t kEventHold = 0x688;
 // The runner's tracks (u32), and a script command's fields (kScriptCommandSize bytes): u32 id, u64 -> arguments of 8 bytes (u32 tag, u32 value),
 // u32 their number.
@@ -3706,6 +3715,9 @@ constexpr uint64_t kFindSaveFirst = V300(0x13ff004, 0x13d3344), kFindSaveSecond 
 constexpr uint64_t kFindSaveItem = 6, kFindSaveCount = 8;
 // Of a find: kFindRenew another recipe when its own is known, kFindTake gives what is in it, kFindRemove (not while this game's player takes
 // it), kFindHold(find, u8 member, 1 take / 0 give back). kFindCount(second kind) counts one; kFindTell(*(main + kFindTold), second kind).
+// Item-get event for an ordinary find. With no callback the event presents the reward without giving it again.
+constexpr uint64_t kFindPresent = V300(0x4b11dc, 0);
+constexpr uint32_t kFindNoCallback = 0xff, kFindPresentSource = 7;
 constexpr uint64_t kFindRenew = V300(0xa59994, 0x98ef34), kFindTake = V300(0xa59e50, 0x98f3f0), kFindRemove = V300(0xa5a1f0, 0x98f790), kFindHold = V300(0xacc7c, 0xa42d8);
 constexpr uint64_t kFindCount = V300(0xa5b744, 0x990ce4), kFindTell = V300(0x6bcca0, 0x642a80), kFindTold = M(0x36e8070);
 constexpr unsigned kItemCategoryRecipe = 0xf, kItemCategoryRecipeSet = 0x15;   // of kItemCategory

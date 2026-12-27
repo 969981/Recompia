@@ -20,9 +20,8 @@ using proto::kTag;
 namespace L = layout;
 
 struct ResAnim {
-    uint16_t want = 0;
-    int tries = 0;
-    double asked_s = 0;
+    uint16_t action = 0;
+    proto::Carried carried;
     uint16_t motion = 0;
     double motion_s = 0;
 };
@@ -36,9 +35,8 @@ struct BodyAnim {
 };
 
 uint64_t g_base = 0;
-std::map<uint16_t, ResAnim> g_res;   // chara -> the server action last tried
+std::map<uint16_t, ResAnim> g_res;   // chara -> the last reported pose
 std::array<BodyAnim, players::kSlots> g_body{};
-uint64_t g_act_started = 0, g_act_refused = 0, g_act_logged = 0;
 uint64_t g_res_motion_plays = 0, g_res_motion_refused = 0;
 
 }  // namespace
@@ -47,7 +45,6 @@ void start(uint64_t base) {
     g_base = base;
     g_res.clear();
     g_body.fill(BodyAnim{});
-    g_act_started = g_act_refused = g_act_logged = 0;
     g_res_motion_plays = g_res_motion_refused = 0;
 }
 
@@ -61,8 +58,23 @@ void area_load() {
 void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, double t) {
     if (!g_base) return;
     ResAnim& r = g_res[chara];
-    if (!want.motion) return;
-    if (anim::motion_index(c, g_base, a) == want.motion) {
+    anim::show_carried(a, want.carried);
+    bool loaded = false;
+    const uint16_t have_m = anim::motion_index(c, g_base, a, &loaded);
+    if (r.carried != want.carried || (anim::gathering(want.action) && r.action != want.action)) {
+        float at[4] = {};
+        players::position(a, at);
+        NXLOG_I(kTag, "remote anim: resident %u at %.0f %.0f %.0f server action %u motion %u -> %u loaded %d carrying block %u object %u item %u",
+                chara, at[0], at[1], at[2], want.action, have_m, want.motion, int(loaded), want.carried.block, want.carried.part, want.carried.item);
+    }
+    r.action = want.action;
+    r.carried = want.carried;
+    // The game unloads distant bodies. Accept the latest pose as soon as the movement component comes back.
+    if (!loaded || !want.motion) {
+        r.motion = 0;
+        return;
+    }
+    if (have_m == want.motion) {
         r.motion = want.motion;
         return;
     }
@@ -78,7 +90,6 @@ void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, dou
                 chara_num = static_cast<uint16_t>(guest::call(c, fn, a) & 0xffff);
         }
     }
-    const uint16_t have_m = anim::motion_index(c, g_base, a);
     const bool ok = anim::play_motion(c, g_base, a, chara_num, want.motion);
     ++(ok ? g_res_motion_plays : g_res_motion_refused);
     if (g_res_motion_plays + g_res_motion_refused <= 20 || (g_res_motion_plays + g_res_motion_refused) % 500 == 0)
@@ -170,8 +181,7 @@ std::string line(::Ctx* c, unsigned slot, uint64_t ch) {
 
 std::string totals() {
     char t[160];
-    std::snprintf(t, sizeof t, "resident actions started %llu, refused %llu; resident motions played %llu, refused %llu",
-                  static_cast<unsigned long long>(g_act_started), static_cast<unsigned long long>(g_act_refused),
+    std::snprintf(t, sizeof t, "resident motions played %llu, refused %llu",
                   static_cast<unsigned long long>(g_res_motion_plays), static_cast<unsigned long long>(g_res_motion_refused));
     return t;
 }

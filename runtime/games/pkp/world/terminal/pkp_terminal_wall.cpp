@@ -44,6 +44,7 @@
 #include "world/terminal/pkp_terminal_mode.h"
 #include "world/terminal/pkp_terminal_moves.h"
 #include "world/terminal/pkp_terminal_pp.h"
+#include "world/terminal/pkp_terminal_puppets.h"
 #include "world/terminal/pkp_terminal_story_notices.h"
 #include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_tunnel.h"
@@ -379,14 +380,28 @@ uint16_t resolve_own_mov_idx(::Ctx* c, State& s) {
     return s.cached_own_mov_idx;
 }
 
+// The camera has a separate movement index. Ask the game for it each time because
+// leaving photo mode frees the body and its index can be reused by a puppet.
+bool native_movement(::Ctx* c, State& s, uint16_t index, bool graph) {
+    const uint16_t own = resolve_own_mov_idx(c, s);
+    if (own >= L::kMovementCount || index == own) return true;
+    if (index >= L::kMovementCount) return false;
+    const auto drone = puppets::local_drone(guest::deref(s.base + L::kPlayerManager));
+    if (!drone || anim::movement_index(c, s.base, drone) != index) return false;
+    static std::atomic<unsigned> logged{0};
+    const unsigned bit = graph ? 2u : 1u;
+    if (!(logged.fetch_or(bit, std::memory_order_relaxed) & bit))
+        NXLOG_I(kTag, "photo drone: movement %u reached the game's %s", index, graph ? "motion graph" : "local control query");
+    return true;
+}
+
 // Motion-graph local-control query (0x6e25c0(u16 mov_idx)): return 0 for all puppets (non-own mov_idx)
 // so 0x6d1540 / 0x6d0f88 skip local zero-velocity transitions and keep server-streamed motions playing.
 int on_move_is_local_controlled(::Ctx* c, uint64_t, void*) {
     State& s = st();
     if (!s.base) return 0;
     const uint16_t mov_idx = static_cast<uint16_t>(c->x[0] & 0xffffu);
-    const uint16_t own_idx = resolve_own_mov_idx(c, s);
-    if (own_idx >= L::kMovementCount || mov_idx == own_idx) return 0;
+    if (native_movement(c, s, mov_idx, false)) return 0;
     c->x[0] = 0;
     return 1;
 }
@@ -402,8 +417,7 @@ int on_move_graph_eval(::Ctx* c, uint64_t, void*) {
     const uint64_t hdr = guest::rd<uint64_t>(motion_ctrl + 0x08);
     if (!hdr || !guest::ok(hdr + 0x1c, 4)) return 0;
     const uint16_t mov_idx = static_cast<uint16_t>(guest::rd<uint32_t>(hdr + 0x1c) & 0xffffu);
-    const uint16_t own_idx = resolve_own_mov_idx(c, s);
-    if (own_idx >= L::kMovementCount || mov_idx == own_idx) return 0;
+    if (native_movement(c, s, mov_idx, true)) return 0;
     return 1;
 }
 
@@ -1474,7 +1488,10 @@ extern "C" void pkp_client_talk_avail_log(uint64_t resident, uint32_t slot, uint
                                   : 0u;
     const char* label = result == 0u ? "ok" : result == 2u ? "busy/blocked" : result == 3u ? "non-talkable-state" : "other";
     const auto byte = [&](uint64_t off) { return resident && guest::ok(resident + off, 1) ? guest::rd<uint8_t>(resident + off) : 0u; };
-    NXLOG_I(kTag, "client talk-avail: resident=%u actor=0x%x slot=%u -> %u (%s); action %u, mode %u, own talk line %s%s",
+    const uint32_t fades = resident && L::kBodyFades && guest::ok(resident + L::kBodyFades, 4)
+                               ? guest::rd<uint32_t>(resident + L::kBodyFades) & 0x7ffffu : 0u;
+    NXLOG_I(kTag, "client talk-avail: resident=%u actor=0x%x slot=%u -> %u (%s); action %u, mode %u, fades 0x%05x, draw %u, model %u, own talk line %s%s",
             chara, static_cast<unsigned>(actor_id), slot, result, label, resident ? world::anim::action(resident) : 0u,
-            static_cast<unsigned>(byte(L::kActorRemovedStateOff)), pkp_client_talk_line_busy() ? "taken" : "free", changed ? "" : " (periodic)");
+            byte(L::kActorRemovedStateOff), fades, byte(L::kActorDrawFlag), byte(L::kActorModelFlag),
+            pkp_client_talk_line_busy() ? "taken" : "free", changed ? "" : " (periodic)");
 }

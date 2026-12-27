@@ -326,6 +326,24 @@ int on_doing(::Ctx* c, uint64_t, void* user) {
     return 1;
 }
 
+// The escort check has the resident's leader but looks near the server's own player. Give it that leader's
+// body instead. The next instruction already handles a missing body. The game tests the area and updates progress.
+int on_escort_player(::Ctx* c, uint64_t, void*) {
+    if (!g_base) return 0;
+    uint16_t leader = 0;
+    guest::read(c->x[23] + L::kFollowLeader, leader);
+    uint64_t body = 0;
+    for (unsigned slot = 0; slot < players::kSlots; ++slot) {
+        if (party::actor_of_member(slot) != leader) continue;
+        if (g_arrived[slot]) body = body_of(slot);
+        break;
+    }
+    if (tell("escort leader " + std::to_string(leader)))
+        NXLOG_I(kTag, "story: escort checks leader 0x%x at %s (own player at %s)", leader, at_text(body).c_str(), at_text(c->x[20]).c_str());
+    c->x[20] = body;
+    return 0;
+}
+
 // Inline condition 0x889: whether the asked player holds any liquid (right before cmp w8, #kHandHolds).
 int on_holding(::Ctx* c, uint64_t, void*) {
     if (!g_base || g_asking) return 0;
@@ -450,6 +468,8 @@ void install(HookSet& hooks, uint64_t base) {
     for (const Doing& d : kDoings)
         if (d.at && !hooks.add_entry(base + d.at, &on_doing, const_cast<Doing*>(&d)))
             NXLOG_E(kTag, "story: a hook point is missing: the story never notices when a player '%s'", d.what);
+    if (L::kUniqueEscortPlayer && !hooks.add_mid(base + L::kUniqueEscortPlayer, &on_escort_player))
+        NXLOG_E(kTag, "story: missing escort leader hook, escort requests may check the wrong player");
     if (L::kStoryHolding) hooks.add_mid(base + L::kStoryHolding, &on_holding);
     hooks.add_entry(base + L::kPlayerNearCreature, &on_near);
     NXLOG_I(kTag, "story: up, its questions about the player are asked for every player");

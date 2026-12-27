@@ -541,6 +541,7 @@ midhook 0x71004f0d84
 midhook 0x710053dccc
 midhook 0x710068b0a8
 midhook 0x710068b778
+midhook 0x71006924bc
 midhook 0x710083deb8
 midhook 0x710083def8
 midhook 0x710083e1ec

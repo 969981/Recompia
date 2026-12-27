@@ -65,7 +65,7 @@ void run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in) {
             guest::wr<uint64_t>(action + 8, 0);
             guest::wr<uint16_t>(action + 4, item);
             guest::wr<uint8_t>(action + 8, static_cast<uint8_t>(count ? count : 1));
-            shown = story_items::give_with_pickup(c, slot, body, action, sp);
+            shown = story_items::give_with_pickup(c, slot, body, action, sp, row);
             guest::call(c, base + L::kFindCount, row >= L::kFindFirstOfSecond ? 1 : 0);
             const uint64_t told = guest::deref(base + L::kFindTold);
             if (told) guest::call(c, base + L::kFindTell, told, guest::rd<uint8_t>(find + L::kFindSecond));

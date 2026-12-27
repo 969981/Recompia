@@ -47,6 +47,7 @@ std::vector<uint8_t> server_look();   // the look the server last sent for this 
 // P7: an area travel began: not placed, and no Place, until the new area's Place comes (main thread).
 void on_travel();
 bool placed();
+void on_return_home();   // game thread, when the local return event runs
 bool hazard_active();
 // Mode, standing motion, event, in the order of the game's own handlers of places. For a place that is gone or was not left in time.
 void end_rest(::Ctx* c, uint64_t base, uint64_t own, uint8_t mode);

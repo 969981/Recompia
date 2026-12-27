@@ -386,6 +386,13 @@ void on_travel() {
     NXLOG_I(kTag, "own player: area travel: not placed until the new area's Place from the server is applied");
 }
 
+// A deliberate same-area warp supersedes the join position. A menu or a cancelled request never reaches here.
+void on_return_home() {
+    if (!g_guarding) return;
+    g_guarding = false;
+    NXLOG_I(kTag, "own player: Return Home ends the join place guard (%d re-places)", g_replaces);
+}
+
 bool placed() { return g_placed.load(std::memory_order_acquire); }
 
 void end_rest(::Ctx* c, uint64_t base, uint64_t own, uint8_t mode) {

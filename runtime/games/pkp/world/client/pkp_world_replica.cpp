@@ -45,6 +45,7 @@ struct Ent {
     uint16_t key = 0, actor_id = 0;
     std::vector<uint8_t> look;
     std::deque<Sample> s;
+    bool hidden_wait = false;
     proto::Activity activity;   // residents: of the newest state
     uint8_t photo_pose = 0;     // the same
     uint16_t photo_partner = 0;   // the same
@@ -58,6 +59,7 @@ struct Pose {
     float pos[3];
     float heading;
     bool have;
+    bool hidden_wait;
     proto::Activity activity;
     uint8_t photo_pose;
     uint16_t photo_partner;
@@ -139,6 +141,7 @@ bool pose_at(const Ent& e, double t, Pose* p) {
     p->key = e.key;
     p->actor_id = e.actor_id;
     p->activity = e.activity;
+    p->hidden_wait = e.hidden_wait;
     p->photo_pose = e.photo_pose;
     p->photo_partner = e.photo_partner;
     p->thought = e.thought;
@@ -694,6 +697,7 @@ void on_state(const proto::EntityState& st, double now) {
         s.anim = r.anim;
         e.s.push_back(s);
         e.activity = r.activity;
+        e.hidden_wait = !(r.flags & proto::kEntityVisible);
         e.photo_pose = r.photo_pose;
         e.photo_partner = r.photo_partner;
         e.thought = r.thought;
@@ -858,6 +862,15 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
             }
         }
         set_activity(p.key, p.activity);
+        // A new local actor can start hidden even after the server's resident has left its wait.
+        // Let the game's fade update just this reason, including on an actor replaced after joining.
+        if constexpr (L::kBodyFades != 0) {
+            const bool hidden = (guest::rd<uint32_t>(a + L::kBodyFades) & (1u << L::kResidentWaitFade)) != 0;
+            if (hidden != p.hidden_wait) {
+                guest::call_nf<3, 1>(c, g_base + L::kActorFadeSet, {a, L::kResidentWaitFade, p.hidden_wait}, {0.25f});
+                NXLOG_I(kTag, "replica: resident %u hidden wait %u -> %u from server", p.key, unsigned(hidden), unsigned(p.hidden_wait));
+            }
+        }
         set_photo_pose(c, p.key, a, p.photo_pose, p.photo_partner);
         thoughts::creature(c, g_base, p.key, a, p.thought);
         set_resident(c, a, p.pos, p.heading);

@@ -29,8 +29,9 @@ uint16_t movement_index(::Ctx* c, uint64_t base, uint64_t actor) {
     return guest::ok(actor, L::kPlayerActorId + 2) ? static_cast<uint16_t>(guest::call(c, base + L::kMovementIndex, actor) & 0xffff) : 0xffff;
 }
 
-uint16_t motion_index(::Ctx* c, uint64_t base, uint64_t actor) {
+uint16_t motion_index(::Ctx* c, uint64_t base, uint64_t actor, bool* loaded) {
     const uint64_t comp = component(c, base, actor);
+    if (loaded) *loaded = comp != 0;
     const uint64_t m = comp ? guest::rd<uint64_t>(comp + L::kMoveMotion) : 0;
     if (!guest::ok(m, 4)) return 0;
     const uint32_t i = guest::rd<uint32_t>(m);
@@ -45,10 +46,8 @@ uint16_t action(uint64_t actor) {
 proto::Anim read(::Ctx* c, uint64_t base, uint64_t actor, bool player) {
     proto::Anim a;
     if (!guest::ok(actor, L::kPlayerForm + 4)) return a;
-    if (player) {
-        a.form = guest::rd<uint16_t>(actor + L::kPlayerForm);
-        a.carried = carried(actor);
-    }
+    if (player) a.form = guest::rd<uint16_t>(actor + L::kPlayerForm);
+    a.carried = carried(actor);
     a.motion = motion_index(c, base, actor);
     a.action = action(actor);
     return a;

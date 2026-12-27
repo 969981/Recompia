@@ -110,17 +110,17 @@ int on_bag(::Ctx* c, uint64_t addr, void*) {
 
 }  // namespace
 
-unsigned give_with_pickup(::Ctx* c, unsigned slot, uint64_t body, uint64_t action, uint64_t sp) {
+unsigned give_with_pickup(::Ctx* c, unsigned slot, uint64_t body, uint64_t action, uint64_t sp, unsigned find_row) {
     guest::wr<uint64_t>(body + L::kToastCount, 0);
     {
         Pickup request{body, guest::rd<uint16_t>(action + 4)};
         guest::call(c, g_base + L::kStoryGiveItem, action, 0, 0, 0, 0, sp);
         if (Pickup::active) NXLOG_W(kTag, "story: gift %u missed the pickup request for slot %u", unsigned(request.item), slot);
     }
-    return pass_on_messages(slot, body);
+    return pass_on_messages(slot, body, find_row + 1);
 }
 
-unsigned pass_on_messages(unsigned slot, uint64_t body) {
+unsigned pass_on_messages(unsigned slot, uint64_t body, unsigned find_tag) {
     const uint64_t rows = guest::rd<uint64_t>(body + L::kToastEntries), n = std::min(guest::rd<uint64_t>(body + L::kToastCount), L::kToastMost);
     unsigned sent = 0;
     for (uint64_t i = 0; i < n && guest::ok(rows + i * L::kToastSize, L::kToastSize); ++i, ++sent) {
@@ -130,6 +130,7 @@ unsigned pass_on_messages(unsigned slot, uint64_t body) {
         cue.id = guest::rd<uint16_t>(row + 4);
         cue.actor_id = guest::rd<uint16_t>(row + 6);
         cue.at[0] = (guest::rd<uint8_t>(row + 8) & 1) ? 1.0f : 0.0f;
+        if (!sent) cue.at[1] = static_cast<float>(find_tag);
         executor::cue(static_cast<int>(slot), std::move(cue));
     }
     guest::wr<uint64_t>(body + L::kToastCount, 0);

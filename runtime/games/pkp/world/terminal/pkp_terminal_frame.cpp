@@ -10,6 +10,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
+#include "world/client/pkp_world_own_player.h"
 #include "world/terminal/pkp_terminal_activity.h"
 #include "world/terminal/pkp_terminal_follow.h"
 #include "world/terminal/pkp_terminal_frame_steps.h"
@@ -36,6 +37,7 @@ constexpr uint64_t kResidentParts[] = {L::kResidentUpdate, L::kResidentUpdateMid
 std::atomic<uint64_t> g_resident_cut[3]{};   // a creature's update left out, by part (3.0.0 has three)
 std::atomic<uint64_t> g_ai_skipped{0};   // turns of the creatures' AI skipped since the last load
 uint32_t g_frame_loads = 0;   // trip::area_loads() of the area being counted
+uint16_t g_home_event = 0;
 bool g_fade_lifted = false;
 bool g_fade_wait_logged = false;
 bool g_drops_logged = false;
@@ -214,6 +216,33 @@ void part_effects(uint64_t frame) {
     }
 }
 
+// Discard the visitor's stale stage-entry events before the first queue step. The game checks every allocated
+// record for duplicates, even outside the pending list. Clearing only the count blocked a later Return Home (#1591).
+void discard_arrival_events(::Ctx* c) {
+    const uint64_t queue = guest::deref(guest::deref(g_base + L::kGotEventQueueMgr));
+    uint32_t count = 0;
+    if (!queue || !guest::read(queue + L::kQueuePending, count) || !count || count > L::kQueuePendingMax) return;
+    if constexpr (L::kQueueDisposeRoot && L::kQueueRemovePending) {
+        // Removing entries backwards preserves the next index. Leave any started event to its runner.
+        for (uint32_t i = count; i-- > 0;) {
+            const uint64_t node = guest::deref(queue + L::kQueuePendingList + i * sizeof(uint64_t));
+            const uint64_t offset = node - (queue + L::kQueueNodes);
+            if (offset >= L::kQueueRecords * L::kQueueNodeSize || offset % L::kQueueNodeSize ||
+                guest::rd<uint8_t>(node + L::kQueueNodeStarted) || node == guest::deref(queue + L::kQueueChain)) continue;
+            const uint64_t record = guest::deref(node + L::kQueueNodeRec);
+            const unsigned event = record ? guest::rd<uint16_t>(record + L::kQueueRecId) : 0;
+            guest::call(c, g_base + L::kQueueDisposeRoot, node);
+            guest::call(c, g_base + L::kQueueRemovePending, queue + L::kQueuePending, i);
+            NXLOG_I(kTag, "zero-up frame: discarded arrival event %u, record now %u, pending %u", event,
+                    record ? unsigned(guest::rd<uint16_t>(record + L::kQueueRecId)) : 0u, guest::rd<uint32_t>(queue + L::kQueuePending));
+        }
+    } else {
+        guest::wr<uint32_t>(queue + L::kQueuePending, 0);
+    }
+    // Ask the game's queue step to release the hold once the lane is empty.
+    if constexpr (L::kQueueAskLook != 0) guest::call(c, g_base + L::kQueueAskLook, queue, 0);
+}
+
 // Which home the player stands in and whose it is: the game's name window and the button that lights up a home ask both. The host's part
 // of the habitat step asks the session, as the world step does.
 void home_steps(::Ctx* c, float dt) {
@@ -264,6 +293,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
     const float dt = c->v[0].f[0];
     if (const uint32_t loads = world::trip::area_loads(); loads != g_frame_loads) {   // each area starts its own count
         g_frame_loads = loads;
+        g_home_event = 0;
         g_zero_frames.store(0, std::memory_order_relaxed);
     }
     const uint64_t n = g_zero_frames.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -425,19 +455,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
                 if (f & L::kInputLockBit) guest::wr<uint8_t>(own + L::kInputLock, static_cast<uint8_t>(f & ~L::kInputLockBit));
             }
         }
-        // Clear any stale local stage-entry event queued on slot 0 ONCE on frame 1 (stage entry);
-        // server-forwarded presentation moments (RecipeLearned, DexRegistered) run via the slot-0 runner below.
-        if (n == 1) {
-            if (const uint64_t evq = guest::deref(guest::deref(g_base + L::kGotEventQueueMgr))) {
-                if (guest::ok(evq + L::kEventQueueSlot0Count, 4) && guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count) != 0) {
-                    const uint32_t dropped = guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count);
-                    guest::wr<uint32_t>(evq + L::kEventQueueSlot0Count, 0);
-                    // The dropped event held the player and would have let go at its end; the queue step below does it now.
-                    if constexpr (L::kQueueAskLook != 0) guest::call(c, g_base + L::kQueueAskLook, evq, 0);
-                    NXLOG_I(kTag, "zero-up frame: cleared %u stale stage-entry event-queue entries on slot 0", dropped);
-                }
-            }
-        }
+        if (n == 1) discard_arrival_events(c);
     }
     // 12. A1: The game's event queue step, every frame as in the game: it starts a waiting moment (e.g. RecipeLearned, DexRegistered) and
     // lets go the player whom leaving a room holds until the queue has been looked at, also when nothing waits. The slot-0 runner is
@@ -452,6 +470,22 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
             const bool playing = pending != 0 || rnow < L::kRunnerIdleFrom || rnext < L::kRunnerIdleFrom;
             if constexpr (L::kQueueStep != 0) guest::call(c, g_base + L::kQueueStep, evq);
             if (playing) guest::call(c, g_base + L::kRunnerTick, r0);
+            // Inspect the runner after the queue step. A cancelled choice or a refused offer never reaches this event.
+            const auto now = guest::rd<uint32_t>(r0 + L::kRunnerNow), next = guest::rd<uint32_t>(r0 + L::kRunnerNext);
+            const auto event = guest::rd<uint16_t>(r0 + L::kRunnerEvent);
+            const bool running = now < L::kRunnerIdleFrom || next < L::kRunnerIdleFrom;
+            const uint16_t home = running && (event == L::kReturnHomeFallback || event == L::kReturnHomeBuilding) ? event : 0;
+            if (g_home_event != home) {
+                if (home) world::client::own_player::on_return_home();
+                const bool out = (guest::call(c, g_base + L::kFadeIsOut, 0) & 1) != 0;
+                const bool busy = (guest::call(c, g_base + L::kFadeBusy, 0) & 1) != 0;
+                float pos[4] = {};
+                if (const uint64_t own = world::players::in_slot(g_base, 0)) world::players::position(own, pos);
+                NXLOG_I(kTag, "Return Home: event %u -> %u, runner %u/%u, pending %u, black %d fading %d, position %.1f %.1f %.1f",
+                        g_home_event, home, now, next, guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count),
+                        out, busy, pos[0], pos[1], pos[2]);
+                g_home_event = home;
+            }
         }
     }
 
