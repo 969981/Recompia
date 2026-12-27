@@ -4,6 +4,7 @@
 
 ### Graphics
 - Fixed Tinkaton's hammer, its shadow and windows flashing on Macs (#1370). Glass doors, vending machines and Smeargle's eyes, also named in the report, have not been specifically checked yet.
+- If a third-party overlay or Vulkan layer causes Vulkan startup to fail (`vkCreateInstance` error such as `-3`), the game now logs the active layers and retries with Vulkan layers disabled instead of refusing to start.
 
 ## 0.28.3 (build F: Faun Hotfix a3)
 

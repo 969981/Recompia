@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <chrono>
 #include <cstring>
 #include <map>
@@ -411,6 +412,94 @@ int vk_guard_discount_heap(const VkPhysicalDeviceMemoryProperties& mp, VkPhysica
 
 uint64_t vk_guard_gpu_bytes() { return gpu_bytes_for_guard(); }
 
+// ---- Vulkan instance failure diagnostics and layer fallback --------------------------------------------------------------------
+namespace {
+constexpr const char* kVkDiagEnvVars[] = {
+    "VK_INSTANCE_LAYERS",
+    "VK_LAYER_PATH",
+    "VK_ADD_LAYER_PATH",
+    "VK_IMPLICIT_LAYER_PATH",
+    "VK_ADD_IMPLICIT_LAYER_PATH",
+    "VK_LOADER_LAYERS_ENABLE",
+    "VK_LOADER_LAYERS_DISABLE",
+    "VK_ICD_FILENAMES",
+    "VK_DRIVER_FILES",
+    "RESHADE_BASE_PATH_OVERRIDE",
+    "ENABLE_VKBASALT",
+    "MANGOHUD",
+};
+
+std::pair<bool, std::string> env_get(const char* name) {
+#ifdef _WIN32
+    DWORD len = GetEnvironmentVariableA(name, nullptr, 0);
+    if (len == 0) return {false, {}};
+    std::string val(len, '\0');
+    DWORD got = GetEnvironmentVariableA(name, val.data(), len);
+    if (got == 0 && GetLastError() != ERROR_SUCCESS) return {false, {}};
+    val.resize(got);
+    return {true, std::move(val)};
+#else
+    const char* v = std::getenv(name);
+    if (!v) return {false, {}};
+    return {true, v};
+#endif
+}
+
+void env_set(const char* name, const std::pair<bool, std::string>& state) {
+#ifdef _WIN32
+    SetEnvironmentVariableA(name, state.first ? state.second.c_str() : nullptr);
+#else
+    if (state.first) {
+        setenv(name, state.second.c_str(), 1);
+    } else {
+        unsetenv(name);
+    }
+#endif
+}
+
+void log_vk_instance_failure(VkResult r, const std::vector<VkLayerProperties>& layers) {
+    NXLOG_E(kTag, "vkCreateInstance failed (%d); %zu instance layer(s) visible", static_cast<int>(r), layers.size());
+    for (const auto& l : layers) {
+        NXLOG_E(kTag, "  layer: %s (impl %u)", l.layerName, l.implementationVersion);
+    }
+    for (const char* name : kVkDiagEnvVars) {
+        auto v = env_get(name);
+        if (v.first) NXLOG_E(kTag, "  env %s=%s", name, v.second.c_str());
+    }
+}
+
+#if !defined(__ANDROID__) && !defined(__APPLE__)
+struct ScopedDisableVulkanLayers {
+    static constexpr const char* kKeys[] = {
+        "VK_LOADER_LAYERS_DISABLE",
+        "VK_INSTANCE_LAYERS",
+        "VK_LOADER_LAYERS_ENABLE",
+        "VK_LAYER_PATH",
+        "VK_ADD_LAYER_PATH",
+    };
+    std::pair<bool, std::string> saved[5];
+    bool changed = false;
+
+    ScopedDisableVulkanLayers() {
+        for (size_t i = 0; i < 5; ++i) saved[i] = env_get(kKeys[i]);
+        changed = !(saved[0].first && saved[0].second == "~all~");
+        for (size_t i = 1; i < 5 && !changed; ++i) {
+            if (saved[i].first) changed = true;
+        }
+        if (changed) {
+            env_set(kKeys[0], {true, "~all~"});
+            for (size_t i = 1; i < 5; ++i) env_set(kKeys[i], {false, {}});
+        }
+    }
+
+    ~ScopedDisableVulkanLayers() {
+        if (!changed) return;
+        for (size_t i = 0; i < 5; ++i) env_set(kKeys[i], saved[i]);
+    }
+};
+#endif
+} // namespace
+
 // ---- creation ---------------------------------------------------------------------------------------------------------
 std::unique_ptr<Device> Device::create(const DeviceDesc& desc, std::string* error) {
     std::unique_ptr<Device> d(new Device());
@@ -552,6 +641,23 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     if (x_portability) ici.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
     ici.pNext = vfeat_ok ? static_cast<void*>(&vfeat) : (debug_utils_ ? static_cast<void*>(&dbg) : nullptr);
     VkResult r = vkCreateInstance(&ici, nullptr, &instance_);
+    if (r != VK_SUCCESS) {
+        log_vk_instance_failure(r, layers);
+#if !defined(__ANDROID__) && !defined(__APPLE__)
+        if (!validation_ && r != VK_ERROR_OUT_OF_HOST_MEMORY) {
+            ScopedDisableVulkanLayers guard;
+            if (guard.changed) {
+                VkResult retry = vkCreateInstance(&ici, nullptr, &instance_);
+                if (retry == VK_SUCCESS) {
+                    NXLOG_W(kTag, "vkCreateInstance failed (%d) with active Vulkan layers; retrying with VK_LOADER_LAYERS_DISABLE=~all~ succeeded (an installed overlay or Vulkan layer failed to initialize)", static_cast<int>(r));
+                    r = VK_SUCCESS;
+                } else {
+                    NXLOG_E(kTag, "vkCreateInstance retry without Vulkan layers also failed (%d)", static_cast<int>(retry));
+                }
+            }
+        }
+#endif
+    }
     if (r != VK_SUCCESS) return fail("vkCreateInstance failed (" + std::to_string(r) + ")");
     volkLoadInstance(instance_);
     features_.swapchain_colorspace = x_colorspace;
