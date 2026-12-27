@@ -4,11 +4,14 @@
 
 #include <cstdint>
 
+#include "core/pkp_game_version.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_domains.h"
+#include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_trip.h"
 
 namespace nxrt::games::pkp::world::server::domain_writers {
 namespace {
@@ -19,6 +22,12 @@ namespace L = layout;
 uint64_t g_base = 0;
 domains::Ticker g_ticker("server");
 uint64_t g_recompute = 0, g_batch = 0, g_homes = 0, g_detects = 0, g_found = 0, g_scenes = 0, g_dex = 0, g_dex_scenes = 0, g_recipes = 0;
+
+// Seconds after an area is up at which its creatures are counted: soon, and again once the first player's arrival has filled it.
+constexpr double kTownLooks[] = {15.0, 120.0};
+uint32_t g_town_load = UINT32_MAX;
+size_t g_town_look = 0;
+double g_town_since = 0;
 
 bool due(uint64_t n) { return n <= kLogFirst || n % kLogEvery == 0; }
 uint64_t root() { return guest::deref(g_base + L::kSaveRoot); }
@@ -105,11 +114,47 @@ int on_recipe(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+void log_town(double after) {
+    if constexpr (kGameBuild >= 300) {
+        const uint64_t town = guest::deref(g_base + L::kArrivalManager), pm = players::manager(g_base), r = root();
+        if (!pm || !r || !guest::ok(town, L::kArrivalLargeTown + 1)) return;
+        unsigned all = 0, counted = 0;
+        for (uint64_t i = 0; i < L::kManagerKind2Count; ++i) {
+            const uint64_t a = guest::deref(pm + L::kManagerKind2 + 8 * i);
+            if (!guest::ok(a, L::kActorOffEdgeFlags + 4)) continue;
+            ++all;
+            counted += (guest::rd<uint32_t>(a + L::kActorOffEdgeFlags) >> L::kCreatureCountsBit) & 1;
+        }
+        const int area = trip::stage(g_base);
+        unsigned homes = 0;
+        for (uint32_t i = 0; i < L::kHomeCount; ++i) {
+            const uint64_t rec = r + L::kSaveHome + uint64_t{i} * L::kHomeSize;
+            homes += guest::rd<uint8_t>(rec + L::kHomeKind) != 0 && guest::rd<uint8_t>(rec + L::kHomeStage) == area;
+        }
+        NXLOG_I(kTag, "domains: town size, area %d, %.0f s after it came up: the game chose the %s limit, the save alone %s; %u creatures here, "
+                      "%u of them count for the limit; %u have their home in this area",
+                area, after, guest::rd<uint8_t>(town + L::kArrivalLargeTown) ? "larger (50)" : "smaller (25)",
+                (guest::rd<uint8_t>(r + L::kStoryFlagsEnd) & 1) ? "would give the larger" : "would not", all, counted, homes);
+    }
+}
+
+void watch_town(double now_s) {
+    if (g_town_load != trip::area_loads()) {
+        g_town_load = trip::area_loads();
+        g_town_look = 0;
+        g_town_since = now_s;
+    }
+    if (g_town_look >= std::size(kTownLooks) || now_s - g_town_since < kTownLooks[g_town_look]) return;
+    ++g_town_look;
+    log_town(now_s - g_town_since);
+}
+
 }  // namespace
 
 void install(HookSet& hooks, uint64_t base) {
     g_base = base;
     g_ticker.reset();
+    g_town_load = UINT32_MAX;
     g_recompute = g_batch = g_homes = g_detects = g_found = g_scenes = g_dex = g_dex_scenes = g_recipes = 0;
     hooks.add_entry(base + L::kHabitatRecompute, &on_recompute);
     hooks.add_entry(base + L::kPopulationBatch, &on_batch);
@@ -137,8 +182,10 @@ void stop() {
 }
 
 void game_frame(bool stage_up, double now_s) {
+    if (!stage_up) g_town_since = now_s;
     if (!g_base || !stage_up) return;
     g_ticker.tick(root(), now_s);
+    watch_town(now_s);
 }
 
 }  // namespace nxrt::games::pkp::world::server::domain_writers

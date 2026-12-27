@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the players as the world's story sees them (pkp_world_story_players.h).
+#include "world/server/pkp_world_why.h"
 #include "world/server/pkp_world_story_players.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <map>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -51,10 +54,19 @@ struct Whole {
     const char* what;
 };
 constexpr std::array kWholes{
+    Whole{L::kStoryCamera, "looks at the story target"},
     Whole{L::kStoryInYard, "stands in someone's area"},
     Whole{L::kStoryThingNear, "stands near a placed thing"},
     Whole{L::kStoryCreatureNear, "has a creature nearby"},
 };
+
+// The creature requests' questions about where the player is, in the order server_request_near_300.py numbers them: the answer is w0 bit 0.
+constexpr std::array kRequestNears{
+    Whole{L::kRequestNearCreature, "stands near the creature of a request"},
+    Whole{L::kRequestNearBoth, "stands near a creature that stands near the one of a request"},
+    Whole{L::kRequestNearScene, "is near enough for the scene of a fulfilled request"},
+};
+constexpr size_t kNearScene = 2;
 
 // Conditions about what a player does, not where they stand: x0 the condition (u32 +8 what it asks for), x8 the answer's u32.
 struct Doing {
@@ -73,7 +85,8 @@ uint64_t g_base = 0;
 bool g_asking = false;                    // one of the game's functions is being asked again here
 std::map<Box, int> g_area;                // who was in it at the last look, -1 nobody
 std::map<std::pair<uint32_t, int>, int> g_near;   // creature data id and distance -> who was that near at the last look
-std::array<int, kWholes.size()> g_whole{-1, -1, -1};
+std::array<int, kWholes.size()> g_whole{-1, -1, -1, -1};
+std::array<int, kRequestNears.size()> g_request_near{-1, -1, -1};
 std::map<std::pair<uint32_t, uint32_t>, int> g_doing;       // condition and what it asks for -> who did it at the last look
 std::map<std::string, uint64_t> g_told;    // a question -> when its answer was last told in the log
 std::array<uint64_t, 5> g_count{};        // how often it was asked: the story's areas, the quests' areas, near a creature, the others, what they do
@@ -170,7 +183,9 @@ int first_who(F&& fits) {
         if (!body) continue;
         guest::wr<uint64_t>(at, body);
         const AtOwnPlace place(slot, body);
-        if (fits(slot)) who = static_cast<int>(slot);
+        const bool yes = fits(slot);
+        why::asked(slot, yes);
+        if (yes) who = static_cast<int>(slot);
     }
     guest::wr<uint64_t>(at, own);
     g_asking = false;
@@ -278,6 +293,22 @@ int on_near(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+struct Ray {
+    float eye[3]{}, dir[3]{};
+    bool valid = false;
+};
+std::mutex g_ray_mu;
+std::array<Ray, players::kSlots> g_rays{};
+const Ray* g_question_ray = nullptr;   // game thread, only during this native question
+
+// After the game subtracts eye from look-at, before it normalizes either vector.
+void on_camera_vectors(::Ctx* c) {
+    if (g_question_ray) {
+        std::copy_n(g_question_ray->eye, 3, c->v[3].f);
+        std::copy_n(g_question_ray->dir, 3, c->v[0].f);
+    }
+}
+
 int on_whole(::Ctx* c, uint64_t, void* user) {
     if (!g_base || g_asking) return 0;
     const auto i = static_cast<size_t>(static_cast<const Whole*>(user) - kWholes.data());
@@ -285,13 +316,59 @@ int on_whole(::Ctx* c, uint64_t, void* user) {
     const uint64_t out = c->x[8];
     std::array<uint64_t, 9> args;
     std::copy_n(c->x, args.size(), args.begin());
-    const int who = first_who([&](unsigned) {
+    const bool camera = kWholes[i].at == L::kStoryCamera;
+    const int actor = acting::current_slot();
+    const int who = first_who([&](unsigned slot) {
+        Ray ray;
+        if (camera) {
+            if (actor >= 0 && slot != static_cast<unsigned>(actor)) return false;
+            {
+                std::lock_guard<std::mutex> lk(g_ray_mu);
+                ray = g_rays[slot];
+            }
+            if (!ray.valid) return false;
+            g_question_ray = &ray;
+        }
         guest::call_n<9>(c, g_base + kWholes[i].at, args);
+        g_question_ray = nullptr;
         return guest::rd<uint32_t>(out) != 0;
     });
+    if (camera && tell(kWholes[i].what))
+        NXLOG_I(kTag, "story: camera question matched slot %d (-1 none), acting slot %d", who, actor);
     note(g_whole[i], who, kWholes[i].what);
     guest::wr<uint32_t>(out, who >= 0);
     return 1;
+}
+
+// The game's own function again for each player. True: answered here.
+bool on_request_near(::Ctx* c, unsigned which) {
+    if (!g_base || g_asking || which >= kRequestNears.size() || !kRequestNears[which].at) return false;
+    if (std::none_of(g_arrived.begin(), g_arrived.end(), [](const auto& arrived) { return arrived.load(); })) return false;
+    ++g_count[3];
+    const Whole& q = kRequestNears[which];
+    std::array<uint64_t, 4> args;
+    std::copy_n(c->x, args.size(), args.begin());
+    const bool telling = tell(q.what);
+    std::string seen;
+    int who = -1;
+    unsigned asked = 0, fit = 0;
+    first_who([&](unsigned slot) {
+        const bool yes = (guest::call_n<4>(c, g_base + q.at, args) & 1) != 0;
+        ++asked;
+        if (yes && ++fit == 1) who = static_cast<int>(slot);
+        if (telling) seen += " one at " + at_text(guest::rd<uint64_t>(players::manager(g_base) + L::kManagerPlayer)) + (yes ? " yes" : " no");
+        return yes && which != kNearScene;   // the scene's question is put to everyone, see below
+    });
+    if (telling) tell_answer(q.what, who, seen);
+    // A scene that asks for nobody's place is answered yes for everyone: that says nothing about whose it is.
+    if (which == kNearScene && who >= 0 && (fit < asked || asked == 1)) {
+        if (g_request_near[which] != who || g_owner != who)
+            NXLOG_I(kTag, "story: %s %s", actions::who_in(static_cast<unsigned>(who)).c_str(), q.what);
+        set_owner(who, q.what);
+    }
+    g_request_near[which] = who;
+    c->x[0] = who >= 0;
+    return true;
 }
 
 // The players' followers are on the game's lists of the members. Its own list holds what the story sent along: asked last, as it is.
@@ -359,6 +436,9 @@ int on_holding(::Ctx* c, uint64_t, void*) {
 // An action that is about a player: a scene, an item given to them, a hint they are to see. Its name for the log, nullptr for the others.
 const char* needs_player(uint32_t action) {
     switch (action) {
+        case L::kActCellWarp:
+        case L::kActPointWarp: return "warp";
+        case L::kActPush: return "push";
         case L::kActPlayScene: return "scene";
         case L::kActGiveItem: return "gift of item";
         case L::kActGiveLot: return "gift of reward lot";
@@ -463,8 +543,8 @@ void install(HookSet& hooks, uint64_t base) {
         return;
     }
     for (const AreaSite& s : kAreaSites) hooks.add_mid(base + s.at, &on_area, const_cast<AreaSite*>(&s));
-    for (const Whole& w : kWholes)
-        if (w.at) hooks.add_entry(base + w.at, &on_whole, const_cast<Whole*>(&w));
+    for (const Whole& w : kWholes)   // the camera's question comes from the lift edit, not from a hook point
+        if (w.at && w.at != L::kStoryCamera) hooks.add_entry(base + w.at, &on_whole, const_cast<Whole*>(&w));
     for (const Doing& d : kDoings)
         if (d.at && !hooks.add_entry(base + d.at, &on_doing, const_cast<Doing*>(&d)))
             NXLOG_E(kTag, "story: a hook point is missing: the story never notices when a player '%s'", d.what);
@@ -481,6 +561,11 @@ void stop() {
     g_area.clear();
     g_near.clear();
     g_whole.fill(-1);
+    g_request_near.fill(-1);
+    {
+        std::lock_guard<std::mutex> lk(g_ray_mu);
+        g_rays = {};
+    }
     g_doing.clear();
     g_told.clear();
     g_count.fill(0);
@@ -502,7 +587,24 @@ void seat(unsigned slot, bool seated, bool in_world, bool choosing, double now_s
     if (!here) g_since[slot] = 0;
     else if (g_since[slot] == 0) g_since[slot] = now_s;
     g_here[slot] = here && now_s - g_since[slot] >= kSettleSeconds;
-    if (!here) g_hand[slot] = 0;
+    if (!here) {
+        g_hand[slot] = 0;
+        std::lock_guard<std::mutex> lk(g_ray_mu);
+        g_rays[slot] = {};
+    }
+}
+
+void camera(unsigned slot, const float eye[3], const float dir[3], bool present) {
+    if (slot >= players::kSlots) return;
+    Ray ray;
+    ray.valid = present;
+    for (unsigned i = 0; i < 3 && ray.valid; ++i) {
+        ray.eye[i] = eye[i];
+        ray.dir[i] = dir[i];
+        ray.valid = std::isfinite(eye[i]) && std::isfinite(dir[i]);
+    }
+    std::lock_guard<std::mutex> lk(g_ray_mu);
+    g_rays[slot] = ray;
 }
 
 void holds(unsigned slot, uint16_t item) {
@@ -539,3 +641,18 @@ int owner(std::string* how) {
 }
 
 }  // namespace nxrt::games::pkp::world::server::story_players
+
+// The game's test whether its player looks at a target (server_story_camera_300.py): the question itself, true when it was answered here, and
+// the two places it takes the camera from.
+namespace story_players = nxrt::games::pkp::world::server::story_players;
+extern "C" bool pkp_story_camera(::Ctx* c) {
+    static_assert(story_players::kWholes[0].at == nxrt::games::pkp::layout::kStoryCamera);
+    return story_players::on_whole(c, 0, const_cast<story_players::Whole*>(&story_players::kWholes[0])) != 0;
+}
+// The three questions of the creature requests about the player's place (server_request_near_300.py); true when it was answered here.
+extern "C" bool pkp_request_near(::Ctx* c, unsigned which) {
+    return story_players::on_request_near(c, which);
+}
+extern "C" void pkp_story_camera_vectors(::Ctx* c) {
+    story_players::on_camera_vectors(c);
+}

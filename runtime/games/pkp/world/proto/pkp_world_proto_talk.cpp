@@ -120,7 +120,7 @@ std::vector<uint8_t> encode(const Present& p) {
             break;
         }
         case PresentType::Close: w.u8(p.mode); break;
-        case PresentType::End: w.str(p.why).u32(p.value); break;
+        case PresentType::End: w.str(p.why).u32(p.value).u16(p.search); break;
         case PresentType::Command:
             w.u32(p.seq).u32(p.command).u32(p.track).u32(p.argc);
             put_blob(w, p.args);
@@ -192,6 +192,7 @@ bool decode(const uint8_t* body, size_t n, Present* p, std::string* why) {
         case PresentType::End:
             p->why = r.str();
             p->value = r.u32();
+            p->search = r.u16();
             break;
         case PresentType::Command:
             p->seq = r.u32();

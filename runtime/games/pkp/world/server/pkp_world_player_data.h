@@ -38,6 +38,8 @@ void resend(unsigned slot);
 void sync_pp(::Ctx* c, uint64_t base, bool up);
 // Main thread: stores the balance the player's game reports. One that does not fit the stored u16 is refused and the stored one sent back.
 bool update_pp(unsigned slot, int32_t pp, std::string* why);
+// Main thread: the meal block the player's game reports (proto::kMealBytes), stored with its points and given back at a join or travel.
+void update_meal(unsigned slot, std::vector<uint8_t> meal);
 // Game thread: ability points the server's game gave this player, added to the stored balance and sent to the player.
 void grant_pp(unsigned slot, uint32_t more);
 // Game thread: the game took its copy for a world save, the points as they are now are that save's. Main thread: the save is on disk, they

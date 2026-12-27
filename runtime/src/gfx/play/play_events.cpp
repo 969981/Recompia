@@ -121,6 +121,7 @@ void handle_event(const input::Event& e, uint64_t now) {
         if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) st.overlay->open_quit_prompt();
         return;
     }
+    if (report_key_event(e)) return;   // before the overlay: its toggle key is the same one by default
     if (st.overlay && st.overlay->handle_event(e)) {
         note_finger_dropped(e, "the overlay took the event");
         return;

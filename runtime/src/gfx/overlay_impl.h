@@ -181,6 +181,7 @@ struct Overlay::Impl {
     services::swkbdui::Request kb_req;
     std::u32string kb_text;               // code points
     size_t kb_caret = 0;
+    bool kb_check = false;                // the question's box is ticked (Request::check)
     int kb_shift = 0;                     // 0 off, 1 the next character only, 2 locked
     int kb_row = 1, kb_unit = 0;          // the pad's key: row, column unit
     double kb_rep[5] = {};                // the next repeat of up, down, left, right, B (seconds; DBL_MAX: not held since a press)

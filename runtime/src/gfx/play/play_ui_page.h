@@ -39,7 +39,7 @@ struct Page {
     std::string out_err[kActCount];        // parse error of each field; empty when its text is valid
     bool aspect_custom = false;            // Display tab: the Custom aspect entry is picked (local, not saved)
     bool fps_capture = false;              // Display tab: the frame rate counter's hotkey waits for a key (local, not saved)
-    bool quit_capture = false;             // Keyboard tab: the quit key waits for a key (local, not saved)
+    InputId* key_capture = nullptr;        // Keyboard tab: the quit or report key in `edit` that waits for a key (local, not saved)
     std::string notice;                    // a line under the buttons: a refused or conflicting binding (cleared by the next rebind)
     bool notice_warn = false;              // the notice is a warning (drawn in orange), not information
     std::vector<std::string> monitors;     // Display page: "1: name (w x h @ hz)", refreshed every couple of seconds while the page is open

@@ -4,11 +4,13 @@
 
 #include <compare>
 #include <map>
+#include <vector>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_bubbles.h"
 #include "world/shared/pkp_world_residents.h"
 
 namespace nxrt::games::pkp::world::terminal::bubble_log {
@@ -39,6 +41,23 @@ uint32_t g_frame = 0, g_lines = 0, g_left_out = 0;
 size_t g_pictures = 0;   // creatures with a picture bubble open at the last look
 std::map<uint16_t, Seen> g_seen;
 
+// The bubble a creature had on the screen when it went away or was made again. Its handle is in the creature, so nobody can close it then
+// (#1625: texts piling up at a building site). A moment later the log says whether the game took it down itself.
+struct Left {
+    uint32_t chara = 0, handle = 0, kind = 0, at = 0;   // at: g_frame
+    uint16_t id = 0, line = 0;
+    const char* how = "";
+};
+struct Up {
+    uint64_t actor = 0;
+    uint32_t chara = 0, handle = UINT32_MAX;
+};
+constexpr uint32_t kLeftFrames = 60;
+constexpr size_t kLeftMost = 32;
+std::map<uint16_t, Up> g_up;
+std::vector<Left> g_left;
+uint32_t g_left_logged = 0;
+
 bool read(::Ctx* c, uint16_t actor_id, Seen* out) {
     const uint64_t a = residents::actor_by_id(g_base, actor_id);
     if (!a) return false;
@@ -62,6 +81,36 @@ bool read(::Ctx* c, uint16_t actor_id, Seen* out) {
     return true;
 }
 
+uint32_t handle_of(::Ctx* c, uint64_t actor) {
+    const uint64_t view = bubbles::view_of(c, actor);
+    return view ? guest::rd<uint32_t>(view + L::kBubbleHandle) : UINT32_MAX;
+}
+
+void watch_left(::Ctx* c, const std::map<uint32_t, uint16_t>& here) {
+    if (!L::kBubbleUp) return;
+    std::map<uint16_t, Up> up;
+    for (const auto& [chara, id] : here)
+        if (const uint64_t a = residents::actor_by_id(g_base, id)) up[id] = {a, chara, handle_of(c, a)};
+    for (const auto& [id, was] : g_up) {
+        const auto now = up.find(id);
+        const bool gone = now == up.end();
+        if (was.handle == UINT32_MAX || (!gone && now->second.actor == was.actor) || g_left.size() >= kLeftMost) continue;
+        const auto seen = g_seen.find(id);
+        const bool known = seen != g_seen.end();
+        g_left.push_back({was.chara, was.handle, known && seen->second.important ? L::kBubbleOrange : L::kBubbleOrdinary, g_frame, id,
+                          known ? seen->second.line : uint16_t{0}, gone ? "went away" : "was made again"});
+    }
+    g_up = std::move(up);
+    std::erase_if(g_left, [&](const Left& l) {
+        if (g_frame - l.at < kLeftFrames) return false;
+        const bool stays = guest::call(c, g_base + L::kBubbleUp, l.handle, l.kind) & 1;
+        if (++g_left_logged <= 60 || (stays && g_left_logged % 20 == 0))
+            NXLOG_I(kTag, "bubbles: creature %u (0x%x) %s with a bubble on the screen (line %u, handle 0x%x, kind %u): a second later it is %s",
+                    l.chara, l.id, l.how, l.line, l.handle, l.kind, stays ? "STILL UP" : "gone");
+        return true;
+    });
+}
+
 }  // namespace
 
 void start(uint64_t base) {
@@ -74,12 +123,17 @@ void stop() {
     g_frame = g_lines = g_left_out = 0;
     g_pictures = 0;
     g_seen.clear();
+    g_up.clear();
+    g_left.clear();
+    g_left_logged = 0;
 }
 
 void game_frame(::Ctx* c, bool stage_up) {
     if (!g_base || !L::kBubbleView) return;
     if (!stage_up) {
         g_seen.clear();
+        g_up.clear();
+        g_left.clear();
         g_pictures = 0;
         return;
     }
@@ -90,6 +144,7 @@ void game_frame(::Ctx* c, bool stage_up) {
     }
     std::map<uint32_t, uint16_t> here;
     residents::present(g_base, &here);
+    watch_left(c, here);
     std::map<uint16_t, Seen> now;
     size_t pictures = 0;
     for (const auto& [chara, id] : here) {

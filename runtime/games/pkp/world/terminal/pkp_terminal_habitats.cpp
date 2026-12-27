@@ -3,6 +3,7 @@
 #include "world/terminal/pkp_terminal_habitats.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <deque>
@@ -23,6 +24,7 @@
 #include "world/shared/pkp_world_habitats.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_shelves.h"
+#include "world/shared/pkp_world_state_events.h"
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_tunnel_session.h"
 #include "world/terminal/pkp_terminal_wall.h"
@@ -52,6 +54,7 @@ uint64_t g_live = 0, g_quiet = 0, g_failed = 0, g_summary_at = 0;
 hb::Summary g_summary;
 covers::Summary g_covers;
 shelves::Summary g_shelves;
+std::map<uint32_t, std::vector<uint8_t>> g_states;   // game thread: the last bytes of each small state, for the log
 
 // The room of a building goes in after the building's part: the part makes the game let go of the building site's room. A part the game did
 // not take at once is tried again by apply, so the rooms wait for that. Only the newest event of a building waits.
@@ -178,6 +181,17 @@ void rooms_frame(::Ctx* c) {
     }
 }
 
+// A state goes out again with every snapshot. Only one that differs is a line.
+void log_state(const proto::GameEvent& m) {
+    std::vector<uint8_t>& last = g_states[state_events::index(m.event, m.row)];
+    if (last == m.data) return;
+    static std::array<unsigned, 256> lines{};   // game thread
+    if (const unsigned n = ++lines[m.event]; n <= 20 || n % 50 == 0)
+        NXLOG_I(kTag, "state: change %u of %s row %u: %s -> %s", n, hb::name(m.event), unsigned(m.row),
+                last.empty() ? "none" : state_events::text(m.event, last).c_str(), state_events::text(m.event, m.data).c_str());
+    last = m.data;
+}
+
 // Creation and discovery are separate. A trace can reveal a habitat before anyone creates it.
 int on_history(::Ctx* c, uint64_t addr, void*) {
     const bool created = addr == g_base + L::kHabitatSeen;
@@ -266,6 +280,7 @@ void stop() {
     g_summary = {};
     g_covers = {};
     g_shelves = {};
+    g_states.clear();
     g_rooms.clear();
     g_last_room.clear();
     g_papers = {};
@@ -315,10 +330,12 @@ uint64_t peek_wire_seq() {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_in.empty()) return 0;
     // The game puts a rug at the event's row only while it is a visitor. Before that it would choose a row itself, so these wait for the role.
+    // The look of the Center waits too: until the role is there this game chooses its own.
+    // The small states go to a visitor's own places, or over the host's when there is no role yet.
     // The same goes for a thing in a shelf. The contest would go into the host's record instead of the visitor's.
     const uint8_t event = g_in.front().second.event;
     if ((event == L::kGameEventCover || event == L::kGameEventShelf || event == L::kGameEventContest || event == L::kGameEventTram ||
-         event == L::kGameEventPhotoSlot) &&
+         event == L::kGameEventPhotoSlot || event == L::kGameEventCenterLook || state_events::rows(event)) &&
         !tunnel_session::active())
         return 0;
     return g_in.front().first;
@@ -344,20 +361,24 @@ void step_one(::Ctx* c) {
     const unsigned cover_before = cover ? covers::object(g_base, m.row) : 0;
     const bool arrival = m.event == L::kGameEventArrival;
     const hb::Arrival arrival_before = arrival ? hb::arrival(g_base, m.row) : hb::Arrival{};
+    const uint32_t look_before = hb::center_look(g_base);
     bool ok = false;
     {
         wall::OwnerScope owner;   // the server's rows, and what the game derives from them
         // The game applies events with its receive mark up. For the end of a ride it looks at the mark: without it, it takes the end for its
         // own player's wish and asks the server, and nobody gets off here.
         std::optional<cells::ReceiveGate> received;
-        if (m.event == L::kGameEventTram) received.emplace(g_base);
+        if (m.event == L::kGameEventTram || m.event == L::kGameEventCenterLook || state_events::rows(m.event)) received.emplace(g_base);
         ok = hb::read_event(c, g_base, m.event, m.row, m.parts, m.data);
     }
     if (!ok) {
         if (++g_failed <= 20) NXLOG_W(kTag, "habitats: event 0x%x row %u not applied: the game's list is not there", m.event, m.row);
         return;
     }
+    if (state_events::rows(m.event)) return log_state(m);
     if (arrival) log_arrival(m.row, m.parts, arrival_before);
+    if (const uint32_t look = hb::center_look(g_base); look != look_before)
+        NXLOG_I(kTag, "events: the Pokemon Center's look: event %u -> %u (0 = plain)", look_before, look);
     if (const hb::Buried now = buried ? hb::buried_item(g_base, m.row) : hb::Buried{}; now != before)
         NXLOG_I(kTag, "habitats: buried item row %u: %s%s at cell %u %u %u -> %s%s at cell %u %u %u", unsigned(m.row), before.there ? "there" : "none",
                 before.glows ? ", glows" : "", unsigned(before.cell[0]), unsigned(before.cell[1]), unsigned(before.cell[2]), now.there ? "there" : "none",

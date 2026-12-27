@@ -1,9 +1,62 @@
 # Changelog
 
-## Unreleased
+## 0.28.4 (build F: Faun Hotfix a4)
+
+**Update:** if the launcher asks you to finish the update or set up again, do so once. For co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+**For testers:** this update changes many quests, talks and abilities in co-op at once. If something still goes wrong, reopen the issue or file a new one and attach the logs of the player and the server.
+
+### Co-op
+
+**Quests and story**
+- A meal that teaches a stronger move now teaches it, so quests that wait for the move go on. If you were stuck, eat the meal again (#1605, #1613).
+- The Pokémon Center's PC in Rocky Ridges, and every other object a quest lets you move, can be grabbed with Strength (#1632).
+- Requests to put food on a plate are fulfilled for the world. Requests that need a player close by now notice every player.
+- Trading at a Pokémon's stall and cooking count for quests and daily challenges. This unblocks the accessory shop quest (#1612).
+- Digging out a find counts for the story. If a world waits for a find that is already gone, its dig spot comes back once.
+- When the story moves you or asks you to look at something, it now means your own character and camera.
+- Searching for a Pokémon reaches its talk, and a search that leads to another area takes everybody there (#1628).
+- You can call Drifloon with a doll when it is not in the area yet. Saying "No" no longer blocks later calls (#1614).
+- Naming Palette Town shows your name in the question (#1616).
+
+**Talks and Pokémon**
+- Fixed a crash when something of your own, such as a tutorial, started during a talk, for example after starting a building kit (#1629).
+- Text bubbles that never went away should now end (#1625). Added logs for the bubbles at a building site.
+- A Pokémon holds the food you give it, and the friendship heart shows (#1627).
+- Accessories appear when the Pokémon puts them on (#1626).
+- The houses to choose from are marked when you ask a Pokémon to move in (#1623).
+- If another player is already talking, the message says so (#1621).
+- A Pokémon that was already a friend no longer waits in the shaking grass after every restart. Meet it once more (#1620).
+- Every area can hold as many Pokémon as in the game's own online play, not only the first one after a server start (#1630).
+
+**Abilities and blocks**
+- Water Gun breaks a relic block that Rock Smash has cracked open (#1606) and washes mud away (#1618).
+- Ground sprayed as Cramorant (Play as Pokémon mod) stays wet for everyone (#1610).
+- A hit that lands as your ability changes or your swing ends still breaks its block.
+- Leafage costs its points and counts for quests.
+
+**Your character**
+- A meal's extra strength is kept when you leave and rejoin.
+- The strafe camera is your own choice. Another player's switch no longer changes your camera (#1608).
+- Player pictures match players who never chose a skin or hair colour (#1611).
+- Players with a Ditto flag are listed with their home (#1624).
+
+**World**
+- Palette Town has its map again. Ground any player walks over is uncovered for everybody and stays uncovered. Ground from before this update has to be walked once more (#1619).
+- The Pokémon Center is decorated for events on every player's screen, and players' games now hear of running events such as Delibird's (#1609).
+- Event music, light, mood and similar settings of the story reach every player.
+- Four recipes can be crafted before their unlock, as in single-player.
+- On Dream Islands, every player can open building kits and place buildings.
+- Buying in the PC shop answers sooner (#1622).
+- Fixed a crash when travelling while a Pokémon's card was open (#1617).
+- The server stops the Pokémon's path searches before it removes a player who leaves. This closes a possible crash (#1631).
+
+**Help with reports**
+- The server console has a new `why` command that shows what a quest is waiting for.
+- Added logs for blocks that will not break, stall goods and some talks (#1607, #1612, #1613).
 
 ### Graphics
-- Fixed Tinkaton's hammer, its shadow and windows flashing on Macs (#1370). Glass doors, vending machines and Smeargle's eyes, also named in the report, have not been specifically checked yet.
+- Fixed Tinkaton's hammer, its shadow and windows flashing on Macs (#1370).
 - If a third-party overlay or Vulkan layer causes Vulkan startup to fail (`vkCreateInstance` error such as `-3`), the game now logs the active layers and retries with Vulkan layers disabled instead of refusing to start.
 
 ## 0.28.3 (build F: Faun Hotfix a3)

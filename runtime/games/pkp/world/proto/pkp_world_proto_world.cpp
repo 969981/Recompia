@@ -107,7 +107,7 @@ std::vector<uint8_t> encode(const Intent& i) {
             w.u16(i.block);
             break;
         case IntentType::Talk:
-            w.u16(i.chara).u16(i.actor).u8(i.bar).u8(i.count).u32(i.item).u8(i.swap);
+            w.u16(i.chara).u16(i.actor).u8(i.bar).u8(i.count).u32(i.item).u16(i.search).u8(i.swap);
             if (i.swap)
                 for (const uint32_t v : i.swap_items) w.u32(v);
             break;
@@ -217,6 +217,7 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
             i->bar = r.u8();
             i->count = r.u8();
             i->item = r.u32();
+            i->search = r.u16();
             i->swap = r.u8();
             if (i->swap)
                 for (uint32_t& v : i->swap_items) v = r.u32();

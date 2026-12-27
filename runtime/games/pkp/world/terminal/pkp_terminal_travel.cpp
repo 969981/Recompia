@@ -26,6 +26,7 @@
 #include "world/terminal/pkp_terminal_marks.h"
 #include "world/terminal/pkp_terminal_notice.h"
 #include "world/terminal/pkp_terminal_pp.h"
+#include "world/terminal/pkp_terminal_trip_screens.h"
 #include "world/terminal/pkp_terminal_tunnel.h"
 #include "world/terminal/pkp_terminal_tunnel_session.h"
 #include "world/terminal/pkp_terminal_wall.h"
@@ -154,6 +155,7 @@ int on_depart_follower2(::Ctx* c, uint64_t, void*) { return depart(c->x[2]); }
 
 // Return Home list & selectability: a visitor normally seeds only the current stage and uses the current-stage-only live check.
 // In co-op every player shares the world's m_stageHistoryVer2 (in kSharedRegions), so use the host path to list all areas with homes.
+// The home in this area itself is no bridge any more: the game's own event tells it (pkp_world_state_events).
 int on_home_list_visitor(::Ctx* c, uint64_t, void*) {
     if (!tunnel_session::active()) return 0;
     c->x[0] = 0;
@@ -395,9 +397,12 @@ void game_frame(::Ctx* c, bool ready) {
         return;
     }
     std::string wait;
+    // A screen with a figure does not come along: closed while the old area is up, also one opened after the move was filed.
+    const bool closing = ready && (!g_filed || trip::area_loads() == g_loads) && trip_screens::closing(c, g_base, t);
     if (!g_filed) {
         if (!ready) wait = "this game's own area is still loading";
         else if (tunnel::active()) wait = "the visitor session is closing";
+        else if (closing) wait = "a screen with a figure is closing";
         else if (trip::idle(g_base, &wait)) {
             if (g_move.stage) trip::set_visited(g_base, g_move.stage);   // an area read from its file, not built new
             g_loads = trip::area_loads();

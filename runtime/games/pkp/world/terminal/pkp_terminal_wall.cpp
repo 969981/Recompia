@@ -22,6 +22,7 @@
 #include "world/terminal/pkp_terminal_activity.h"
 #include "world/terminal/pkp_terminal_album.h"
 #include "world/terminal/pkp_terminal_box.h"
+#include "world/terminal/pkp_terminal_cell_log.h"
 #include "world/terminal/pkp_terminal_challenge_flags.h"
 #include "world/terminal/pkp_terminal_character.h"
 #include "world/terminal/pkp_terminal_daily_finds.h"
@@ -34,7 +35,6 @@
 #include "world/client/pkp_world_apply.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_anim.h"
-#include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_placing.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
@@ -45,6 +45,7 @@
 #include "world/terminal/pkp_terminal_moves.h"
 #include "world/terminal/pkp_terminal_pp.h"
 #include "world/terminal/pkp_terminal_puppets.h"
+#include "world/terminal/pkp_terminal_queued_parts.h"
 #include "world/terminal/pkp_terminal_story_notices.h"
 #include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_tunnel.h"
@@ -128,6 +129,8 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         // The player answers "Always Display Handy Bag": the game writes back the whole word, but only this function changes nothing else in it.
         if (L::kHandyBagSet && r_off == L::kHandyBagWord && nxrt::guest_function_of(host_rip) == s.base + L::kHandyBagSet)
             return ww::FaultAction::Release;
+        // The player's camera goes into the strafe style or out of it: the same word, and this function too changes one bit of it only.
+        if (L::kStrafeSet && r_off == L::kStrafeWord && nxrt::guest_function_of(host_rip) == s.base + L::kStrafeSet) return ww::FaultAction::Release;
         // This player's game notes that its special area music is over. The note belongs to this game; the story flags in the word stay as they are.
         if (L::kMusicStep && r_off == L::kMusicOverWord && nxrt::guest_function_of(host_rip) == s.base + L::kMusicStep) return ww::FaultAction::Release;
         // Resting at the Pokemon Center machine sets a bit of the stage flags word; tell_center_machine() sees it.
@@ -148,6 +151,7 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         const uint64_t fn_rel = (guest_fn && s.base && guest_fn >= s.base) ? (guest_fn - s.base) : 0;
         if (item_requests::edits_building(s.root, r_off, fn_rel)) return ww::FaultAction::Release;   // a kit this player opens or closes
         if (r_off >= L::kHouseInside && r_off < L::kHouseInside + 4) return ww::FaultAction::Release;   // which house its player is in
+        if (r_off >= L::kMapData && r_off < L::kMapDataEnd) return ww::FaultAction::Release;   // the map's picture, drawn from the blocks here
         if (r_off >= L::kPhotoAlbum && r_off < L::kSaveRootSize) return ww::FaultAction::Release;   // the player's own photo album
         // The player's own options and button assignments, saved in a file of this PC only. The name and user id before them stay guarded.
         if (r_off >= L::kSystemOptions && r_off < L::kSaveCommon) return ww::FaultAction::Release;
@@ -298,6 +302,7 @@ int on_contents_notice(::Ctx* c, uint64_t, void*) {
 
 int on_cell_hit(::Ctx* c, uint64_t, void*) {
     story_notices::cell_hit(c);
+    cell_log::hit(c);
     return 0;
 }
 
@@ -456,16 +461,12 @@ int on_swap_start(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
-// Inspect on a Drifloon doll (trip to Dream Island) queues event 0xf78 here. On a visitor that runs locally,
-// asks for creature ownership (which the tunnel refuses) and clears a byte in the visitor's host-copy of m_CraftRefine. When a creature is
-// named, send the press to the server so it runs the same event as a talk.
+// Inspect on a Drifloon doll (trip to Dream Island) queues event 0xf78 here. On a visitor that would run locally: it makes a Drifloon only
+// this game has, asks for creature ownership (which the tunnel refuses) and leaves the call reserved on the server. So the press goes to the
+// server, which runs the same event as a talk, whether Drifloon is here already or comes with it.
 int on_craft_inspect_start(::Ctx* c, uint64_t, void*) {
     const uint16_t param = static_cast<uint16_t>(c->x[1] & 0xffffu);
     const uint16_t actor = guest::ok(c->x[2], 2) ? guest::rd<uint16_t>(c->x[2]) : 0x0800u;
-    if (!residents::actor_by_id(st().base, actor)) {
-        NXLOG_I(kTag, "talk: craft-station inspect (param 0x%x, actor 0x%x): no creature named here, left to local game", param, actor);
-        return 0;
-    }
     talk::ask_craft_inspect(st().base, actor, param);
     return 1;
 }
@@ -484,7 +485,7 @@ struct BreakImpact {
     ::Ctx* ctx;
     uint64_t record, actor;
     uint32_t cast;
-    uint64_t writer_fp = 0, descriptor = 0;
+    uint64_t writer_fp = 0, writer_lr = 0, descriptor = 0;
     bool leaf = false, scratch = false, online = false, visitor = false, part = false, sent = false, shown = false, under_water = false;
     uint16_t desired = 0;   // the block that takes the broken one's place
     uint8_t move = 0;
@@ -500,9 +501,12 @@ struct MaterialEdit {
     uint64_t actor;
     uint32_t cast;
     unsigned writers = 0, captures = 0;
-    uint64_t writer_fp = 0, descriptor = 0;
+    uint64_t writer_fp = 0, writer_lr = 0, descriptor = 0;
     uint16_t desired = 0;
     bool online = false, visitor = false, till = false;
+    bool spray = false;   // opened by the water step itself (pkp_begin_spray)
+    bool relic = false;          // the request at hand breaks a loosened relic
+    unsigned relic_sent = 0, relic_refused = 0;   // the counts below when it began
     uint32_t asked = 0, sent = 0, refused = 0;   // the edits the game asked for here, for the line a Water Gun cast ends with
     const char* why = nullptr;                   // the last refusal
 };
@@ -535,8 +539,21 @@ extern "C" void pkp_client_selected(uint64_t address, uint8_t ability) {
     if (own && address == own + L::kPlayerAbility) input::notify_ability(ability);
 }
 
+// The step of a meal that teaches a move (client_move_learn_300.py). This player's own takes the host's arm, any other body's stays a visitor's.
+extern "C" bool pkp_client_own_meal(uint64_t player) {
+    return player && !g_owner_depth && st().base && tunnel::active() && players::in_slot(st().base, 0) == player;
+}
+
+// The host's arm would write the world's learned moves here. True: the server is asked to learn the move instead.
+extern "C" bool pkp_client_move_learned(uint64_t player, uint32_t move) {
+    if (!pkp_client_own_meal(player)) return false;
+    story_notices::learned(move);
+    return true;
+}
+
 // Scope one Leafage command: its first cell and, for a charged stronger Leafage, the four around it. The game picks the cells and builds the
-// part record and visitor message of each. Stop before the helper can also apply local terrain.
+// part record and visitor message of each. A cell whose message went out counts as planted, as after the game's own send, and the first one
+// decides about the ability's use. The helper's change of the ground around a planted cell is left out.
 struct LeafProbe {
     const ::Ctx* ctx = nullptr;
     uint64_t actor = 0, helper_fp = 0;
@@ -587,18 +604,22 @@ extern "C" bool pkp_leaf_writer(const ::Ctx* c) {
     return valid;
 }
 
-extern "C" void pkp_leaf_result(const ::Ctx* c, uint64_t msg, const char* result) {
-    if (leaf.ctx != c) return;
+// Whether the cell's request is on its way to the server. Without a message there is nothing to send: the game refused the cell itself.
+extern "C" bool pkp_leaf_result(const ::Ctx* c, uint64_t msg, const char* result) {
+    if (leaf.ctx != c) return false;
     trace::activity(trace::client, "Leafage cast=%u %s", leaf.cast, result);
     if (leaf.blocked || g_owner_depth || !msg || msg != leaf.helper_fp - 528 - 32 - L::kPartWriterFrame - L::kAddPartsMessage ||
         !guest::ok(msg, L::kAddPartsDescriptor + L::kAddPartsDescriptorBytes) ||
-        input::leaf_cast(leaf.actor) != leaf.cast) return;
+        input::leaf_cast(leaf.actor) != leaf.cast) return false;
     const auto rec = msg + L::kAddPartsRecord, desc = msg + L::kAddPartsDescriptor;
     trace::activity(trace::client, "Leafage AddParts cast=%u part=%u cell=(%d,%d,%d) flags=%x local=%x",
         leaf.cast, unsigned(guest::rd<uint16_t>(rec)), guest::rd<int16_t>(rec + 2), guest::rd<int16_t>(rec + 4),
         guest::rd<int16_t>(rec + 6), unsigned(guest::rd<uint16_t>(desc + L::kPartDescFlags)),
         unsigned(guest::rd<uint16_t>(desc + L::kPartDescLocal)));
-    input::route_terrain(c, msg, leaf.cast, L::kLeafageAbility);
+    const bool sent = input::route_terrain(c, msg, leaf.cast, L::kLeafageAbility);
+    if (leaf.cells <= 1)
+        NXLOG_I(kTag, "leafage: cast %u, first cell %s", leaf.cast, sent ? "sent, the use counts" : "NOT sent, no use is counted");
+    return sent;
 }
 
 extern "C" bool pkp_begin_water(const ::Ctx* c) {
@@ -611,6 +632,20 @@ extern "C" bool pkp_begin_water(const ::Ctx* c) {
         return false;
     }
     edit = {c, actor, cast};
+    return true;
+}
+
+// The water step runs without the Water Gun's action around it. Only water that carries the own player's number is asked of the server; the
+// game's creatures, objects and tools give none.
+extern "C" bool pkp_begin_spray(const ::Ctx* c) {
+    if (g_owner_depth || edit.ctx || impact.ctx || !st().base) return false;
+    const uint64_t own = players::in_slot(st().base, 0);
+    const uint16_t thrower = uint16_t(c->x[4]);
+    if (!thrower || !own || !guest::ok(own + L::kPlayerActorId, 2) || guest::rd<uint16_t>(own + L::kPlayerActorId) != thrower) return false;
+    const uint32_t cast = input::begin_spray(own);
+    if (!cast) return false;
+    edit = {c, own, cast};
+    edit.spray = true;
     return true;
 }
 
@@ -636,6 +671,9 @@ static bool edit_current() {
 static const char* edit_name() { return edit.till ? "Rototiller" : "Water Gun"; }
 
 static void edit_refused(const char* why) {
+    static thread_local unsigned total = 0;
+    if (const auto n = ++total; n <= 3 || !(n & (n - 1)))
+        NXLOG_W(kTag, "story edit drop %s cast=%u reason=%s count=%u", edit_name(), edit.cast, why, n);
     ++edit.refused;
     edit.why = why;
 }
@@ -643,6 +681,24 @@ static void edit_refused(const char* why) {
 static void edit_routed(bool sent) {
     if (sent) ++edit.sent;
     else edit_refused("no route (tunnel or cast)");
+}
+
+// The water met a relic that a first hit has loosened, and the game goes on to break its block.
+extern "C" void pkp_water_relic(const ::Ctx* c) {
+    if (!pkp_in_water(c)) return;
+    edit.relic = true;
+    edit.relic_sent = edit.sent;
+    edit.relic_refused = edit.refused;
+}
+
+// Whether that break went to the server. If not, nothing will break, so the player gets no sign of one either.
+extern "C" bool pkp_water_broke(const ::Ctx* c) {
+    if (!pkp_in_water(c)) return false;
+    const bool sent = edit.relic && edit.sent > edit.relic_sent;
+    NXLOG_I(kTag, "water gun: cast %u met a loosened relic: %s%s", edit.cast, sent ? "its break is asked for" : "its break was NOT asked for: ",
+            sent ? "" : edit.refused > edit.relic_refused ? edit.why : "the game's break did not reach the cell writer");
+    edit.relic = false;
+    return sent;
 }
 
 extern "C" bool pkp_probe_water(const ::Ctx* c) {
@@ -691,17 +747,8 @@ extern "C" void pkp_end_edit(const ::Ctx* c) {
         NXLOG_I(kTag, "water gun: cast %u ended: %u edits, %u sent, %u refused here (last: %s), %u the game did not send", edit.cast, edit.asked,
                 edit.sent, edit.refused, edit.why ? edit.why : "none",
                 edit.asked > edit.sent + edit.refused ? edit.asked - edit.sent - edit.refused : 0u);
+    if (edit.spray) input::end_spray();
     edit = {};
-}
-
-// The game's break asks the same: a cell that holds an object goes the way of objects, whatever hits it.
-static bool hits_object(uint64_t record) {
-    uint16_t cell = 0;
-    uint8_t flags = 0;
-    const uint64_t at = record + L::kDamageCell;
-    return guest::ok(at, 12) &&
-           cells::read(cells::world(st().base), guest::rd<int32_t>(at), guest::rd<int32_t>(at + 4), guest::rd<int32_t>(at + 8), &cell, &flags) &&
-           (cell & L::kBlockIdMax) >= L::kObjectBlockFirst;
 }
 
 extern "C" bool pkp_begin_impact(::Ctx* c) {
@@ -719,8 +766,13 @@ extern "C" bool pkp_begin_impact(::Ctx* c) {
     impact = {c, c->x[1], players::in_slot(st().base, 0), cast};
     const bool cut = moves::cuts(guest::rd<uint8_t>(impact.record + 0x28));
     impact.move = cut ? L::kCutAbility : L::kBrickBreakAbility;
-    impact.part = cut || hits_object(impact.record);
     return true;
+}
+
+// The game's break has looked at the cell and goes the way of objects. Until then, and for every other hit, it is a block. A Cut that goes
+// the way of blocks has no request there (current_impact).
+extern "C" void pkp_part_hit(const ::Ctx* c) {
+    if (impact.ctx == c) impact.part = true;
 }
 
 extern "C" void pkp_break_stop(const ::Ctx* c, const char* reason, unsigned line) {
@@ -758,15 +810,7 @@ extern "C" bool pkp_break_shown(const ::Ctx* c) { return impact.shown = impact.c
 extern "C" bool pkp_break_leaf(const ::Ctx* c) {
     if (impact.ctx != c) return false;
     if (!current_impact(c)) return refuse_break(c, "leaf-stale-cast");
-    if (c->x[30] != st().base + L::kImpactBlockReturn) return refuse_break(c, "leaf-lr");
-    if (c->x[25] != impact.record) return refuse_break(c, "leaf-record");
     impact.leaf = true;
-    return true;
-}
-
-static bool leaf_frame(const ::Ctx* c, uint64_t fp) {
-    if (guest::deref(fp + 8) != st().base + L::kImpactBlockReturn) return refuse_break(c, "saved-leaf-lr");
-    if (guest::deref(fp + 40) != impact.record) return refuse_break(c, "saved-leaf-record");
     return true;
 }
 
@@ -780,17 +824,17 @@ static bool current_part(const ::Ctx* c) {
     return (impact.move == L::kCutAbility ? input::registered_cut(owner) : input::registered_break(owner)) == impact.cast;
 }
 
-static bool part_frame(const ::Ctx* c, uint64_t fp) {
-    if (!impact.scratch || !current_part(c)) return false;
-    for (auto lr : {L::kBreakCorePartRemoveReturn, L::kCutScratchReturn, L::kCutLeafReturn, L::kCutImpactReturn}) {
-        if (!guest::ok(fp, 16) || guest::deref(fp + 8) != st().base + lr) return false;
-        fp = guest::deref(fp);
-    }
-    return true;
+// The game's removal runs here only when its own break calls it (visitor_break_201.py), so who called the break is not asked again.
+static bool part_removal(const ::Ctx* c) { return impact.scratch && current_part(c); }
+
+// An object the water met has put its own removal or change into the game's list.
+extern "C" void pkp_part_queued(const ::Ctx* c, uint64_t object) {
+    if (pkp_in_water(c)) queued_parts::note(object, edit.actor, edit.cast, edit.spray);
 }
 
 extern "C" void pkp_part_send(const ::Ctx* c, uint64_t msg, uint64_t fp) {
-    if (!impact.online || fp != impact.writer_fp || !part_frame(c, fp) ||
+    if (queued_parts::send_remove(c, msg, fp)) return;
+    if (!impact.online || fp != impact.writer_fp || !part_removal(c) ||
         msg != fp - L::kRemovePartsMessage || !guest::ok(msg, L::kRemovePartsSize)) {
         pkp_break_stop(c, "part-sender-frame", 0);
         return;
@@ -823,6 +867,7 @@ static void water_part(const ::Ctx* c, uint64_t msg) {
 
 // The part turns into another one (a tree into its stump) or gives something and stays. The game's own visitor asks its host for both.
 extern "C" void pkp_part_replace(const ::Ctx* c, uint64_t msg) {
+    if (queued_parts::send_replace(c, msg)) return;
     if (pkp_in_water(c)) return water_part(c, msg);
     if (!current_part(c) || impact.writer_fp || !guest::ok(msg, L::kReplacePartsSize)) {
         pkp_break_stop(c, "part-replace", 0);
@@ -838,18 +883,16 @@ extern "C" void pkp_part_replace(const ::Ctx* c, uint64_t msg) {
 }
 
 extern "C" bool pkp_break_scratch(const ::Ctx* c) {
+    if (edit.ctx == c) return !g_owner_depth && edit_current();
     if (impact.ctx != c) {
         return false;
     }
     if (impact.part) {
-        if (!current_part(c) || c->x[30] != st().base + L::kCutScratchReturn)
-            return refuse_break(c, "part-scratch");
+        if (!current_part(c)) return refuse_break(c, "part-scratch");
         impact.scratch = true;
         return true;
     }
     if (!current_impact(c)) return refuse_break(c, "scratch-stale-cast");
-    if (c->x[30] != st().base + L::kBreakScratchReturn) return refuse_break(c, "scratch-lr");
-    if (!leaf_frame(c, c->x[29])) return false;
     impact.scratch = true;
     return true;
 }
@@ -859,55 +902,39 @@ static bool current_impact(const ::Ctx* c) {
            guest::ok(impact.record, 2) && input::registered_break(guest::rd<uint16_t>(impact.record)) == impact.cast;
 }
 
+// One rule for every cell edit the game makes inside the own player's running action: it goes to the server as the game built it, and the
+// game's own receiver there decides. Which function asked, with which flags, is only logged. Outside such an action nothing is let in,
+// because the many other callers of the writer have effects here that belong to the server.
 static bool edit_writer(const ::Ctx* c) {
-    const auto fp = c->x[29], worker = guest::deref(fp), descriptor = c->x[6];
-    const auto lr = guest::deref(fp + 8);
-    bool source = false;
     ++edit.asked;
-    if (edit.till) {
-        source = !edit.writers && lr == st().base + L::kPendingEditReturn &&
-                 guest::deref(worker + 8) == st().base + L::kPendingWorkerReturn &&
-                 guest::deref(fp + L::kTerrainEditActorSave) == edit.actor;
-    } else {
-        for (auto site : L::kWaterEditReturns) source |= lr == st().base + site;
-        source = source && guest::deref(worker + 8) == st().base + L::kWaterWorkerReturn &&
-                 guest::deref(worker + L::kWaterWorkerActorSave) == edit.actor;
-    }
-    if (g_owner_depth || !source || c->x[30] != st().base + L::kTerrainEditWriterReturn || !edit_current() ||
-        descriptor != fp - L::kTerrainEditDescriptor || !guest::ok(descriptor, L::kEditDescriptorSize) ||
-        (!edit.till && (!guest::ok(edit.actor + L::kPlayerActorId, 2) ||
-                        guest::rd<uint16_t>(descriptor + L::kEditDescriptorActor) != guest::rd<uint16_t>(edit.actor + L::kPlayerActorId))) ||
-        !c->x[4] || c->x[4] >= 2047 || uint32_t(c->x[5]) || uint32_t(c->x[7])) {
-        trace::activity(trace::client, "%s writer refused cast=%u caller=%d desired=%u",
-                        edit_name(), edit.cast, source, unsigned(c->x[4]));
-        edit_refused(!source ? "writer caller" : !edit_current() ? "cast no longer current" : "writer check");
+    const char* why = g_owner_depth                                           ? "the server's state is being applied"
+                      : !edit_current()                                       ? "cast no longer current"
+                      : !guest::ok(c->x[6], L::kEditDescriptorSize)           ? "descriptor unreadable"
+                                                                              : nullptr;
+    if (why) {
+        trace::activity(trace::client, "%s writer refused cast=%u: %s", edit_name(), edit.cast, why);
+        edit_refused(why);
         return false;
     }
     ++edit.writers;
     edit.online = edit.visitor = false;
     edit.writer_fp = c->x[31] - L::kChangeBlockWriterFrame;
-    edit.descriptor = descriptor;
+    edit.writer_lr = c->x[30];
+    edit.descriptor = c->x[6];
     edit.desired = uint16_t(c->x[4]);
     return true;
 }
 
 static bool writer_in_scope(const ::Ctx* c) {
     if (edit.ctx == c) return edit_writer(c);
-    const auto fp = c->x[29], descriptor = c->x[6];
     if (impact.ctx != c) return false;
     if (!current_impact(c)) return refuse_break(c, "stale-cast");
-    if (impact.writer_fp) return refuse_break(c, "nested-writer");
-    if (c->x[30] != st().base + L::kBreakCoreWriterReturn) return refuse_break(c, "writer-lr");
-    if (guest::deref(fp + 8) != st().base + L::kBreakScratchReturn) return refuse_break(c, "saved-scratch-lr");
-    if (!leaf_frame(c, guest::deref(fp))) return false;
-    if (descriptor != fp - L::kBreakCoreDescriptor || !guest::ok(descriptor, L::kEditDescriptorSize)) return refuse_break(c, "descriptor-frame");
-    const auto flags = guest::rd<uint16_t>(descriptor + L::kEditDescriptorFlags);
-    if ((flags & L::kBreakCoreFlagMask) != L::kBreakCoreFlags) return refuse_break(c, "descriptor-flags");
-    const bool under_water = flags & L::kBreakUnderWaterFlag;
-    if (uint32_t(c->x[7]) || (!under_water && (uint32_t(c->x[4]) || uint32_t(c->x[5])))) return refuse_break(c, "writer-args");
+    if (!guest::ok(c->x[6], L::kEditDescriptorSize)) return refuse_break(c, "descriptor-unreadable");
+    impact.online = impact.visitor = false;
     impact.writer_fp = c->x[31] - L::kChangeBlockWriterFrame;
-    impact.descriptor = descriptor;
-    impact.under_water = under_water;
+    impact.writer_lr = c->x[30];
+    impact.descriptor = c->x[6];
+    impact.under_water = guest::rd<uint16_t>(c->x[6] + L::kEditDescriptorFlags) & L::kBreakUnderWaterFlag;
     impact.desired = uint16_t(c->x[4]);
     return true;
 }
@@ -922,7 +949,7 @@ extern "C" bool pkp_break_writer(const ::Ctx* c) {
 namespace {
 
 bool writer_frame(const ::Ctx* c, uint64_t fp) {
-    return impact.writer_fp && fp == impact.writer_fp && guest::deref(fp + 8) == st().base + L::kBreakCoreWriterReturn &&
+    return impact.writer_fp && fp == impact.writer_fp && guest::deref(fp + 8) == impact.writer_lr &&
            c->x[L::kWriterDescriptorReg] == impact.descriptor && uint32_t(c->x[L::kWriterDesiredReg]) == impact.desired && current_impact(c);
 }
 
@@ -939,7 +966,7 @@ void note_writer_frame(const ::Ctx* c, uint64_t fp) {
 
 bool edit_frame(const ::Ctx* c, uint64_t fp) {
     return edit.ctx == c && edit.writer_fp && fp == edit.writer_fp &&
-           guest::deref(fp + 8) == st().base + L::kTerrainEditWriterReturn &&
+           guest::deref(fp + 8) == edit.writer_lr &&
            c->x[L::kWriterDescriptorReg] == edit.descriptor && uint32_t(c->x[L::kWriterDesiredReg]) == edit.desired &&
            !g_owner_depth && edit_current();
 }
@@ -956,14 +983,18 @@ int break_online(::Ctx* c, uint64_t, void*) {
         c->x[0] = 1;
         return 0;
     }
+    if (queued_parts::online(c, guest::deref(helper + 8))) {
+        c->x[0] = 1;
+        return 0;
+    }
     if (pkp_part_contact(c) && guest::deref(helper + 8) == st().base + L::kRemovePartsOnlineReturn) {
         impact.writer_fp = guest::deref(helper);
-        if (part_frame(c, impact.writer_fp)) {
+        if (part_removal(c)) {
             impact.online = true;
             writer_log::forced(writer_log::Forced::PartRemove, writer_log::asks_host());
             c->x[0] = 1;
         } else {
-            pkp_break_stop(c, "part-online-frame", 0);
+            pkp_break_stop(c, "part-online", 0);
         }
         return 0;
     }
@@ -1256,6 +1287,8 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     s.mode = mode;
     liquid::install(base);
     writer_log::install(base);
+    queued_parts::install(base);
+    cell_log::install(base);
     s.violations.store(0, std::memory_order_relaxed);
     s.logic_violations.store(0, std::memory_order_relaxed);
     s.habitat_tick_skips.store(0, std::memory_order_relaxed);
@@ -1325,8 +1358,6 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kCraftExecute, &guard_native_request);
     hooks.add_entry(base + L::kMoneySet, &on_native_money_set);
     hooks.add_entry(base + L::kStampStore, &cut_outside_owner);
-    hooks.add_entry(base + L::kMinimapJob, &cut_server_writer);
-    hooks.add_entry(base + L::kMinimapWriter, &cut_server_writer);
     hooks.add_entry(base + L::kArrivalFlagsA, &cut_server_writer);
     hooks.add_entry(base + L::kArrivalFlagsB, &cut_server_writer);
     hooks.add_entry(base + L::kPartyRestore, &cut_server_writer);

@@ -34,7 +34,8 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 88;   // 88: member zero can be a fourth visitor on opted-in servers.
+inline constexpr uint16_t kProtocolVersion = 90;   // 90: each creature's whole list of talks it offers, not one of them.
+                                                   // 89: a meal can ask the server to learn its move (story notice 101).
                                                    // 87: talk messages and choices can be written in each player's own language.
                                                    // 84: Hello includes shared mod versions and settings.
                                                    // 83: more scene commands and player poses are shown, handcar rides end, creature trace hints
@@ -278,6 +279,24 @@ struct Activity {
     uint8_t kind = 0, mode = 0;
     bool operator==(const Activity&) const = default;
 };
+// The talks a creature offers with a bubble over it, as the server's creature has them, in the game's order.
+struct TalkOffer {
+    uint16_t talk = 0;
+    int8_t kind = 0;
+    bool operator==(const TalkOffer&) const = default;
+};
+struct TalkOffers {
+    static constexpr uint8_t kMax = 5;
+    uint8_t n = 0;
+    TalkOffer at[kMax];
+    void add(TalkOffer o) { if (n < kMax) at[n++] = o; }
+    bool has(uint16_t talk) const {
+        for (uint8_t i = 0; i < n; ++i)
+            if (at[i].talk == talk) return true;
+        return false;
+    }
+    bool operator==(const TalkOffers&) const = default;
+};
 struct EntityRow {
     EntityKind kind = EntityKind::Resident;
     uint16_t key = 0;
@@ -289,17 +308,18 @@ struct EntityRow {
     Activity activity;    // creatures
     uint8_t photo_pose = 0;   // creatures: the photo subject its pose makes, 0 none
     uint16_t photo_partner = 0;   // with a pose: the actor id of whom it does it with, as the server's game has it
-    uint16_t thought = 0;         // creatures: the talk its thought bubble offers ("Wait... Could it be?!"), 0 none
+    TalkOffers offers;            // creatures
 };
-// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 34 bytes (u8 kind, u16 key, 3 x f32 pos,
-// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 activity, u8 photo pose, u16 photo partner, u16 thought, and 12 bytes Carried with kEntityCarries).
+// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 33 bytes or more (u8 kind, u16 key, 3 x f32 pos,
+// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 activity, u8 photo pose, u16 photo partner, u8 how many
+// talks it offers and {u16 talk, u8 kind} of each, and 12 bytes Carried with kEntityCarries).
 // One state is cut into parts that each fit one datagram; a client takes each part as it comes.
 struct EntityState {
     uint32_t seq = 0, tick = 0;
     uint8_t part = 0, parts = 1;
     std::vector<EntityRow> rows;
 };
-inline constexpr size_t kRowsPerPart = 23;   // 11 + 23 * (34 + 12) + 2 = 1071 B even if every actor carries something (1100 B cap)
+inline constexpr size_t kRowsPerPart = 18;   // 11 + 18 * (33 + 15 + 12) + 2 = 1093 B even if every actor offers 5 talks and carries something (1100 B cap)
 // EntitySpawn (reliable): u8 kind, u16 key, u16 the server's actor id (logs), u8 look length + look bytes (players: the kLookBytes of
 // the look record: sex, hair, hat, bag, upper, lower, shoes, then hair, skin, hat, bag, shoes colours; residents: the 0x32-byte record of
 // world/shared/pkp_world_residents.h, which a client with no actor for it spawns from). At most 64 look bytes.
@@ -407,6 +427,7 @@ enum class StoryNoticeKind : uint32_t {
     Scene = 100,       // none of the game's notices: this player's game queued a scene (one of layout::kPlayerScenes) and the item its text
                        // names (0: none), the server plays it;
                        // or layout::kTownFirstStart, the first press of the town's computer
+    Learned = 101,     // none of the game's notices: this player's meal teaches a move the world does not know yet: the move. The server learns it
 };
 inline constexpr uint32_t kHitObject = 2, kHitBlock = 3;
 // Stamp's menu[0]. Only Press gets an answer the screen waits for; its value is the game's own reason when it was refused.
@@ -467,9 +488,11 @@ struct Intent {
     uint16_t chara = 0;                  // Talk, Follow: the resident's CharacterStatus index (the same on server and client)
     uint16_t actor = 0;                  // Talk, Follow: the client's own actor id of it (logs)
     uint8_t swap = 0;                    // Talk: 0 ordinary talk, 1..14 item swap at stand, kTalkWornTake take back worn items, kTalkCraftInspect Drifloon doll inspect
+    uint16_t search = 0;                 // Talk: the creature this player searches for (Pokédex), 0: none
     uint32_t swap_items[4] = {};         // Talk with swap (1..14): wanted/count/given/count; with kTalkCraftInspect: [0] = doll/item param
     static constexpr uint8_t kTalkWornTake = 0xfe;
     static constexpr uint8_t kTalkCraftInspect = 0xff;
+    static constexpr uint8_t kTalkPlateFood = 0xfd;   // swap: the talk about food on a plate, swap_items[0] = the food
     uint32_t menu[4] = {};               // Buy, Claim, Container: the call's value arguments (see IntentType)
     std::vector<BagSlot> slots;          // Container: the container's slots after the move (at most kMaxContainerSlots)
 };
@@ -557,16 +580,22 @@ enum class PresentType : uint8_t {
 };
 inline constexpr uint8_t kCommandNoWait = 1;       // Present::flags: run the command and answer nothing
 inline constexpr uint8_t kCommandAtOnce = 2;       // Present::flags, with kCommandNoWait: one call as it comes, not after the ones before it
+// An End with talk 0 refuses a player's ask for a talk. Its value says why, as far as the player is told.
+inline constexpr uint32_t kEndCreatureBusy = 0, kEndPlayerTalks = 1;   // kEndPlayerTalks: another player is talking
 inline constexpr size_t kMessageBytes = 0x370;     // the message object 0x44f820 builds (0xad640 layout, MESSAGE-CHOICE-RE 3)
 inline constexpr size_t kMessageArgsPtr = 0x10, kMessageArgs = 0x28, kMessageArgSize = 0x88, kMessageArgCount = 6;
 inline constexpr size_t kTextRefBytes = kMessageArgs + kMessageArgCount * kMessageArgSize;   // 0x358: kind, id, args ptr/count/cap, 6 args
 inline constexpr size_t kChoiceEntry = 0x358, kChoiceKind = 8, kChoiceId = 0x10, kChoiceMax = 6;
 inline constexpr size_t kRunnerRegsImage = 2 + (0x2000 - 0x1438);   // u16 kRunnerEvent + runner[kRunnerRegsFrom..kRunnerSlot]
 inline constexpr size_t kChoiceTailAt = 0x1430, kChoiceTail = 0x14, kChoiceListBytes = 0x1450;
+// A choice list that marks the place of the lit answer. The list is the window's (Message, Choices); the command also goes to the player's
+// game (kCommandNoWait), which marks the places with the game's own code while its list is open.
+inline constexpr uint32_t kMarksChoice = 0xa4, kCameraTo = 0x0a;
 // Commands for the player's eyes and ears: the server runs them for the script's timing, the player's game runs them too (kCommandAtOnce).
 inline constexpr uint32_t kStartsMusic = 0x1f, kStopsMusic = 0x20, kPlaysSound = 0x2c, kStopsSound = 0x2e, kMixesSound = 0x36, kFadesOne = 0x7f;
 inline constexpr uint32_t kSetsFace = 0x0f, kLooksAt = 0x14, kLookFlag = 0x16, kShowsEmote = 0x17, kClearsEmote = 0x18, kClearsFace = 0x3e;
 inline constexpr uint32_t kPartEffect = 0x23, kShowsEffect = 0x54, kWorldEffect = 0xa2, kActorEffect = 0xc0;
+inline constexpr uint32_t kHoldsItem = 0x12, kDropsHeld = 0x13;   // a thing in somebody's hand, and the hand empty again
 inline constexpr uint32_t kSceneLightPreset = 0x84, kSceneLightPresetOff = 0x85, kSceneLight = 0xa1;
 // Fades everybody whom the script does not use. Only the server's game knows who that is: behind its two own arguments the command carries the
 // numbers of the creatures that are hidden now.
@@ -590,6 +619,7 @@ inline constexpr uint32_t kPointsAt = 0x88, kPlaceArgs = 3;
 // The command that asks how many times a creature swaps items (3.0.0 only). Every player's bag counts for it and only the server knows them
 // all, so how many all players hold comes the same way: one number in the argument list, which the game leaves empty.
 inline constexpr uint32_t kAsksSwaps = 0xdd, kSwapArgs = 1;
+inline constexpr uint16_t kSearchKept = 0xffff;   // Present::search: the talk left the player's search as it was
 // The command that makes a creature, a newcomer in shaking grass for one. The server runs it, but its step kMakesCreatureLooks only moves the
 // camera to the new creature: that step alone also goes to the player's game (kCommandNoWait), which runs it once with the game's own code.
 inline constexpr uint32_t kMakesCreature = 0x24, kMakesCreatureLooks = 2;
@@ -622,6 +652,7 @@ struct Present {
     std::vector<std::vector<std::string>> choice_arg_strs;  // Choices: per entry UTF-8 copies of kTextArgTypePtr args
     uint8_t choice_tail[kChoiceTail] = {};
     uint32_t value = 0;
+    uint16_t search = kSearchKept;       // End: the creature the player searches for from now on, 0: none
     std::string why;
     std::vector<TextPair> texts;         // Message: its text; Choices: one per entry (fallback + same-language check)
     uint32_t command = 0;                // Command: its id
@@ -679,6 +710,7 @@ struct FieldDelta {
 // PlayerData (server -> client, reliable): what belongs to the character and not to the world. Body: u16 ability points (0 is a balance).
 struct PlayerData {
     uint16_t pp = 0;
+    std::vector<uint8_t> meal;   // at a join or travel only: the stored meal block, else empty
 };
 std::vector<uint8_t> encode(const FieldDelta& d);
 bool decode(const uint8_t* body, size_t n, FieldDelta* d, std::string* why);
@@ -763,12 +795,14 @@ struct Photo {
 std::vector<uint8_t> encode(const Photo& p);
 bool decode(const uint8_t* body, size_t n, Photo* p, std::string* why);
 // ---- presentation moments (H16, pkp_world_proto_moment.cpp) ----
-// Kind::Moment (31, server -> acting client, reliable): u8 type, u32 seq, 5 x u32 args.
+// Kind::Moment (31, server -> acting client, or every client where it says so; reliable): u8 type, u32 seq, 5 x u32 args.
 enum class MomentType : uint8_t {
     DexRegistered = 1,   // a = chara, b = the server's actor id, c = its slot arg -> client plays 0x3b9060(0, &its own actor id of chara a)
     RecipeLearned = 2,   // a = recipe_id, b..e = notice flags -> client plays 0x2f5480(0, a, b, c, d, e, 0)
     // 3 was the habitat scene. A visitor's own game shows it from the habitat's event.
     ItemScene = 4,       // a = event -> client queues the scene of the item it bought (layout::kItemScene) on its own lane
+    Heart = 5,           // to everybody: creature a (actor id) shows the heart of a friendship that grew
+    Looks = 6,           // to everybody: creature a (chara) now has on what the world's record says it wears
 };
 const char* moment_type_name(MomentType t);
 struct Moment {
@@ -831,10 +865,19 @@ struct RawInput {
     uint16_t arg = 0;
 };
 
+// The player's own meal strength as the game keeps it (layout::kSkillMeal): carried whole, never read by the server.
+inline constexpr size_t kMealBytes = 0x3d0, kMealOn = 0x2dc, kMealOnBytes = 0x7a;   // kMealOn: the "enhanced" flags of both sets
+inline unsigned meal_moves_on(const std::vector<uint8_t>& meal) {   // for the log lines
+    unsigned on = 0;
+    for (size_t i = kMealOn; meal.size() == kMealBytes && i < kMealOn + kMealOnBytes; ++i) on += meal[i] != 0;
+    return on;
+}
+
 // Client -> server, reliable: sequenced absolute primary PP balance. Signed on the wire so negative values are explicitly refused.
 struct AbilityPP {
     uint32_t seq = 0;
     int32_t pp = 0;
+    std::vector<uint8_t> meal;   // the meal block if it changed (kMealBytes), else empty
 };
 
 // Client -> server, reliable: sequenced ability-use credit reported by the client's ability-use writer.

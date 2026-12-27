@@ -138,6 +138,26 @@ void fail(const std::string& why) {
     finish(std::move(r));
 }
 
+// How much of the area's map this save carries: shows whether ground that players walk over is recorded as seen here.
+void log_map(::Ctx* c) {
+    const uint64_t root = guest::deref(g_base + L::kSaveRoot);
+    if (!L::kMapTable || !root) return;
+    const uint32_t area = guest::rd<uint8_t>(guest::rd<uint64_t>(g_base + L::kGameState) + L::kStateStage);
+    uint64_t last = 0;
+    for (uint32_t layer = 1; layer <= 2; ++layer) {
+        const uint64_t table = guest::call(c, g_base + L::kMapTable, root + L::kMapData, area, layer, 0, 0, guest::scratch(c));
+        if (table == last || !guest::ok(table + 8, L::kMapCells * L::kMapCellSize)) return;   // most areas have one layer
+        last = table;
+        uint32_t seen = 0, drawn = 0;
+        for (uint32_t i = 0; i < L::kMapCells; ++i) {
+            const uint16_t cell = guest::rd<uint16_t>(table + 8 + i * L::kMapCellSize);
+            seen += (cell & L::kMapUncovered) != 0;
+            drawn += (cell & (L::kMapUncovered - 1)) != 0;
+        }
+        NXLOG_I(kTag, "map: area %u layer %u in this save: %u of %u cells uncovered, %u drawn", area, layer, seen, L::kMapCells, drawn);
+    }
+}
+
 // What the autosave's start gate (layout::kAutosaveGate) reads, for the "did not start" line: its answer now, the own player's
 // save-block byte, the scene object's state and hold pointer, GM + kStateSaveReady and the world-dirty byte.
 std::string gate_state(::Ctx* c, uint64_t gm) {
@@ -447,6 +467,7 @@ void game_frame(::Ctx* c, uint64_t tick) {
         g_cap_writes = 0;
         g_capturing = true;
     }
+    log_map(c);
     regions::baseline(++g_gen);   // P6a: what a joiner of this save catches up from (plus copy baseline at kStepCopied)
     g_baselined = false;
     guest::wr<uint8_t>(g_base + L::kWorldDirty, 1);   // the autosave's step 1 stops when the world did not change

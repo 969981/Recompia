@@ -274,6 +274,7 @@ struct PromptSettings {
 enum class Corner : uint8_t { TopLeft = 0, TopRight, BottomLeft, BottomRight };
 const char* corner_name(Corner c);                       // "top_left" "top_right" "bottom_left" "bottom_right"
 bool parse_corner(const std::string& s, Corner* out);    // case-insensitive, '-' and ' ' equal '_'
+constexpr int32_t kScancodeF1 = 58;                      // SDL_SCANCODE_F1
 constexpr int32_t kScancodeF2 = 59;                      // SDL_SCANCODE_F2
 struct FpsSettings {
     bool show = false;                                   // [fps] show
@@ -298,6 +299,11 @@ struct OverlaySettings {
     uint32_t pad = pad_src_bit(PadSrc::LeftStick) | pad_src_bit(PadSrc::RightStick);   // [overlay] pad: bits of PadSrc, 0 = off (L3 + R3: L + R is the game's Dive chord, #364); one equal to [quit] pad is ignored with a warning
 };
 
+// ---- report a bug ---------------------------------------------------------------------------------------------------------------------
+struct ReportSettings {
+    InputId key = {InKind::Key, kScancodeF1};            // [report] key: opens "Report a bug" (play_report.cpp), kind None = off
+};
+
 struct Settings {
     MouseSettings mouse;
     PadSettings pad;
@@ -309,6 +315,7 @@ struct Settings {
     FpsSettings fps;
     QuitSettings quit;
     OverlaySettings overlay;
+    ReportSettings report;
     std::string language;          // [tweaks] language: a language name (AmericanEnglish, French ...) or "" = auto (the Windows language). Read by the
                                    // settings service at start-up (services/common.cpp); kept here so a save writes it back. Applies at the next start.
     std::string clock_format = "auto";   // [tweaks] clock_format: "auto" (the game's language decides), "12h" or "24h". The game's clock text hook reads it.

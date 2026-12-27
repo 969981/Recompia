@@ -25,13 +25,18 @@ using proto::StoryNoticeKind;
 constexpr uint64_t kSamePageNs = 2'000'000'000;
 constexpr uint64_t kSameHitNs = 500'000'000;   // a jet hits the same creature with every frame
 
+void dropped(unsigned kind, const char* reason) {
+    static thread_local unsigned count[256]{};
+    const unsigned n = ++count[kind & 255];
+    if (n <= 3 || !(n & (n - 1)))
+        NXLOG_W(proto::kTag, "story capture drop kind=%u reason=%s count=%u", kind, reason, n);
+}
+
 void send(proto::Intent in, StoryNoticeKind kind, const char* what) {
     in.type = proto::IntentType::StoryNotice;
     in.menu[0] = static_cast<uint32_t>(kind);
-    input::queue_intent(in);
-    static uint32_t count = 0;
-    if (const uint32_t n = ++count; n <= 100 || n % 50 == 0)
-        NXLOG_I(proto::kTag, "story notice: %s (%u, %u, %u) sent to the server, number %u", what, in.menu[1], in.menu[2], in.menu[3], n);
+    const uint32_t seq = input::queue_intent(in);
+    NXLOG_I(proto::kTag, "story trace seq=%u capture %s kind=%u args=%u,%u,%u", seq, what, in.menu[0], in.menu[1], in.menu[2], in.menu[3]);
 }
 
 uint32_t word(int16_t x, int16_t y, int16_t z) {
@@ -73,7 +78,8 @@ uint64_t cell_hitter(::Ctx* c, uint64_t base) {
 
 // An ability touched an object or a block. On a creature the notice is cut before it comes here (hit).
 void touched(::Ctx* c, uint64_t base, uint64_t story) {
-    if (!guest::ok(story + L::kAbilityHitBlock, L::kAbilityHitMove + 1 - L::kAbilityHitBlock) || guest::rd<uint16_t>(story + L::kAbilityHitCreature)) return;
+    if (!guest::ok(story + L::kAbilityHitBlock, L::kAbilityHitMove + 1 - L::kAbilityHitBlock) || guest::rd<uint16_t>(story + L::kAbilityHitCreature))
+        return dropped(unsigned(StoryNoticeKind::AbilityHit), "unreadable hit or handled by creature hook");
     const uint16_t object = guest::rd<uint16_t>(story + L::kAbilityHitObject);
     proto::Intent in;
     in.menu[1] = guest::rd<uint8_t>(story + L::kAbilityHitMove);
@@ -102,7 +108,7 @@ void touched(::Ctx* c, uint64_t base, uint64_t story) {
             NXLOG_I(proto::kTag, "story notice: hit %s %u with the used move %u, selected is %u, number %u", object ? "object" : "block", in.menu[3],
                     unsigned(used), in.menu[1], n);
     }
-    if (told_just_now(in.menu[1], in.menu[2], in.menu[3])) return;
+    if (told_just_now(in.menu[1], in.menu[2], in.menu[3])) return dropped(static_cast<unsigned>(StoryNoticeKind::AbilityHit), "repeat");
     send(in, StoryNoticeKind::AbilityHit, object ? "hit an object with an ability" : "hit a block with an ability");
 }
 
@@ -115,7 +121,8 @@ Use last_use() { return g_use; }
 void forward(::Ctx* c, uint64_t base) {
     const uint64_t story = c->x[0], list = c->x[1] - story;
     uint32_t kind = 0;
-    if (!tunnel::active() || !guest::read(story + L::kContentsNoticeKind, kind)) return;
+    if (!tunnel::active()) return dropped(0, "inactive tunnel");
+    if (!guest::read(story + L::kContentsNoticeKind, kind)) return dropped(0, "unreadable kind");
     if (kind == static_cast<uint32_t>(StoryNoticeKind::Used) && guest::ok(story + L::kUsedNoticeObject, 8)) {
         // One use posts to two lists, one of them with the way it was used. Each has its own function, so each is sent.
         proto::Intent in;
@@ -134,21 +141,21 @@ void forward(::Ctx* c, uint64_t base) {
         // The page asks with every frame until the server takes the lesson off.
         static uint64_t last_ns = 0;
         const uint64_t now = qpc::now_ns();
-        if (last_ns && now - last_ns < kSamePageNs) return;
+        if (last_ns && now - last_ns < kSamePageNs) return dropped(static_cast<unsigned>(StoryNoticeKind::PcPage), "repeat");
         last_ns = now;
         proto::Intent in;
         in.menu[1] = guest::rd<uint8_t>(story + L::kPcPageNoticePage);
         send(in, StoryNoticeKind::PcPage, "opened the page of a lesson at the computer");
     } else if (kind == static_cast<uint32_t>(StoryNoticeKind::AbilityHit)) {
         touched(c, base, story);
-    }
+    } else dropped(kind, "unlisted notice or unreadable arguments");
 }
 
 Grant::Grant(uint32_t cell) { g_grant = cell; }
 Grant::~Grant() { g_grant.reset(); }
 
 void in_grant(::Ctx* c, uint64_t base) {
-    if (!g_grant) return;
+    if (!g_grant) return dropped(0, "grant without local request");
     const uint64_t story = c->x[0];
     uint32_t kind = 0;
     const bool used = guest::read(story + L::kContentsNoticeKind, kind) && kind == static_cast<uint32_t>(StoryNoticeKind::Used) &&
@@ -160,11 +167,12 @@ void in_grant(::Ctx* c, uint64_t base) {
 }
 
 void in_grant(const char* what, uint32_t id) {
-    if (g_grant) NXLOG_I(proto::kTag, "story notice: %s %u within the answer that gave the object at %08x: not sent", what, id, *g_grant);
+    if (!g_grant) return dropped(id, what);
+    NXLOG_I(proto::kTag, "story notice: %s %u within the answer that gave the object at %08x: not sent", what, id, *g_grant);
 }
 
 void placed(const ::Ctx* c) {
-    if (!tunnel::active()) return;
+    if (!tunnel::active()) return dropped(unsigned(StoryNoticeKind::Placed), "inactive tunnel");
     proto::Intent in;
     in.menu[1] = static_cast<uint16_t>(c->x[1]);
     in.menu[2] = 1 + static_cast<uint8_t>(c->x[5]);
@@ -173,9 +181,10 @@ void placed(const ::Ctx* c) {
 }
 
 void scene(::Ctx* c, uint64_t base) {
-    if (!tunnel::active()) return;
+    if (!tunnel::active()) return dropped(unsigned(StoryNoticeKind::Scene), "inactive tunnel");
     const uint32_t scene = static_cast<uint32_t>(c->x[1]) & 0xffff, item = guest::ok(c->x[31] + 8, 2) ? guest::rd<uint16_t>(c->x[31] + 8) : 0;
     if (!L::player_scene(scene)) {
+        dropped(scene, "unlisted scene");
         static uint32_t count = 0;
         if (const uint32_t n = ++count; n <= 40 || n % 50 == 0)
             NXLOG_I(proto::kTag, "story notice: this player's game queued scene %u (from +0x%llx; player %u, about %u, creature %u, item %u, callback %d): "
@@ -204,10 +213,18 @@ bool machine_pressed() {
     return true;
 }
 
+void learned(uint32_t move) {
+    proto::Intent in;
+    in.menu[1] = move;
+    send(in, StoryNoticeKind::Learned, "a meal taught a move");
+}
+
 void hit(::Ctx* c, uint64_t base, uint32_t chara) {
     const auto move = static_cast<uint8_t>(c->x[4]), kind = static_cast<uint8_t>(c->x[6]);
     const uint64_t attacker = c->x[1], own = players::in_slot(base, 0);
-    if (!tunnel::active() || !move || move > L::kLastMove || kind == L::kNoStoryHit || !attacker || !own) return;
+    if (!tunnel::active() || !move || move > L::kLastMove || kind == L::kNoStoryHit || !attacker || !own)
+        return dropped(unsigned(StoryNoticeKind::AbilityHit), !tunnel::active() ? "inactive tunnel" :
+                       !attacker || !own ? "no actor" : "excluded move or hit");
     const uint64_t actor = actor_of(c, attacker);
     if (actor != own) {   // another player's hit shown here is for their game to tell
         static uint32_t count = 0;
@@ -220,7 +237,7 @@ void hit(::Ctx* c, uint64_t base, uint32_t chara) {
     static uint32_t last_move = 0, last_chara = 0;
     static uint64_t last_ns = 0;
     const uint64_t now = qpc::now_ns();
-    if (move == last_move && chara == last_chara && now - last_ns < kSameHitNs) return;
+    if (move == last_move && chara == last_chara && now - last_ns < kSameHitNs) return dropped(static_cast<unsigned>(StoryNoticeKind::AbilityHit), "repeat");
     last_move = move, last_chara = chara, last_ns = now;
     proto::Intent in;
     in.menu[1] = move;

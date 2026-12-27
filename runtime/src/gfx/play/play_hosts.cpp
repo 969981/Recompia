@@ -202,6 +202,8 @@ public:
     void cancel_capture() override { capture_cancel(); }
     bool reserved_key(const InputId& id) const override { return key_reserved(id); }
     void request_quit_prompt() override { quit_prompt_request(); }
+    bool can_report() const override { return report_ready(); }
+    void request_report() override { report_request(); }
 };
 Host g_host;
 

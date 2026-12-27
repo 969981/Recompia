@@ -5,10 +5,13 @@
 #pragma once
 #include <cstdint>
 
+#include "core/pkp_hook_set.h"
+
 namespace nxrt::games::pkp::world::server::tick {
 
 inline constexpr int kTickHz = 30;
 
+void install(HookSet& hooks, uint64_t base);   // the game's own 60 Hz wait, off while uncapped
 void start(uint64_t base);   // uncapped until the stage is up
 void stop();                 // the limiter back to what it was
 void game_frame(bool stage_up);   // stage_up: players::world_up this frame

@@ -4,6 +4,7 @@
 // readers put the row in: the grass shakes, the habitat is there and, when it is new, the game shows the discovery to a player who stands at it
 // and leaves its mark for one who does not. A find glows until it is taken, the block with a buried item until it is dug up.
 // Game 3.0.0 adds things inside shelves (pkp_world_shelves) and the photo contest, whose rows here are the parts of its one record.
+// So does the event the Pokemon Center is decorated for.
 // Rooms of buildings go the same way, the wallpaper inside them is in the house's record and comes with the shared state: a visitor's game makes the room of a finished building only when the host's event about it comes.
 // Game thread only.
 #pragma once
@@ -29,6 +30,8 @@ bool read_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, uint8_t pa
 uint64_t find(uint64_t base, uint32_t row);
 uint64_t find_save(uint64_t base, uint32_t row);
 bool find_there(uint64_t base, uint32_t row);   // the row has a find, as the game's own event writer asks
+
+uint32_t center_look(uint64_t base);            // the event the Pokemon Center is decorated for, 0 none
 
 // The room this game's player is in, 0 none, and the papers its record has. show_papers: the room takes them over if it shows others.
 struct Papers {

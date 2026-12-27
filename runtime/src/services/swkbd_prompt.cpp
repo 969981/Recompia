@@ -16,7 +16,7 @@ struct Question {
     uint64_t id = 0;          // the open question, 0 = none
     uint64_t next = 1;
     Request req;
-    bool ok = false;
+    bool ok = false, checked = false;
     std::string text;
 };
 Question& q() {
@@ -25,7 +25,7 @@ Question& q() {
 }
 }  // namespace
 
-bool ask(const Request& r, std::string* text) {
+bool ask(const Request& r, std::string* text, bool* checked) {
     Question& s = q();
     std::unique_lock<std::mutex> lk(s.mu);
     s.cv.wait(lk, [&] { return s.id == 0; });   // one question at a time
@@ -34,6 +34,7 @@ bool ask(const Request& r, std::string* text) {
     s.req = r;
     s.cv.wait(lk, [&] { return s.id != id; });
     if (s.ok) *text = s.text;
+    if (s.ok && checked) *checked = s.checked;
     return s.ok;
 }
 
@@ -44,13 +45,14 @@ uint64_t pending(Request* r) {
     return s.id;
 }
 
-void answer(uint64_t id, bool ok, const std::string& text) {
+void answer(uint64_t id, bool ok, const std::string& text, bool checked) {
     Question& s = q();
     {
         std::lock_guard<std::mutex> lk(s.mu);
         if (s.id != id || id == 0) return;
         s.ok = ok;
         s.text = text;
+        s.checked = checked;
         s.id = 0;
     }
     s.cv.notify_all();

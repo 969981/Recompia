@@ -8,6 +8,7 @@
 //              (new or known), the "new habitat" scene the server queues (only the server sees it: the clients play no scene yet)
 //   dex        each dex bit set (creature, bit, its caller) and the "registered" scene
 //   recipes    each learn (id, new or known, quiet, its caller)
+//   town size  after each area load: which limit the game chose, why it could, and how many creatures live there
 //   digests    one line of the domains' digests (pkp_world_domains.h) when they change, at most every 30 s, and at stop: a server
 //              restart's first line equals the last one before it when the world kept them
 // Hooks and game_frame on the game thread. Log lines rate-limited per hook (kLogFirst, then every kLogEvery-th).

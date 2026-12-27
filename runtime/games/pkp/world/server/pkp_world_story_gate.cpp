@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: when the world's story stands still (pkp_world_story_gate.h).
+#include "world/server/pkp_world_why.h"
 #include "world/server/pkp_world_story_gate.h"
 
 #include <algorithm>
@@ -102,15 +103,18 @@ bool busy(::Ctx* c, uint64_t actor) {
 // What a quest waits for: its condition's type, "told" when only a notice can meet it, "met" when it only waits to move on.
 std::string condition(::Ctx* c, uint32_t quest, bool to_start) {
     const uint64_t story = guest::deref(g_base + L::kSaveRoot), sp = guest::scratch(c, 0x100), out = sp + 0x40;
-    if (!story || !quest || quest > 1000) return "";
+    if (!story || !quest || quest > L::kQuestWordCount) return "";
     std::array<uint8_t, 16> none{};
     guest::wr(out, none);
     guest::call_n<4>(c, g_base + L::kQuestCondition, {quest, 0, to_start ? 1u : 0u, out}, sp);
     const uint32_t type = guest::rd<uint8_t>(out);
     std::string s = ":" + std::to_string(type);
     const uint64_t row = type ? tables::row(c, g_base, L::kQuestTypes, type) : 0, data = row ? guest::deref(row + 8) : 0;
-    if (data && (guest::rd<uint8_t>(data) & 1)) s += " told";
-    if (guest::call(c, g_base + L::kQuestMet, story + L::kSaveStory, quest) & 1) s += " MET";
+    const bool told = data && (guest::rd<uint8_t>(data) & 1);
+    if (told) s += " told";
+    const bool met = guest::call(c, g_base + L::kQuestMet, story + L::kSaveStory, quest) & 1;
+    if (met) s += " MET";
+    why::gate(quest, to_start, told, met, out);
     return s;
 }
 
@@ -124,6 +128,7 @@ std::string quests(::Ctx* c, uint64_t at, Until until) {
         const uint32_t id = guest::rd<uint16_t>(at + 4 + i * stride);
         s += (i ? ", " : "") + std::to_string(id);
         if (until != Until::Time) s += condition(c, id, until == Until::Start);
+        else why::timed(id);
     }
     return s + ")";
 }
@@ -168,12 +173,14 @@ void install(HookSet& hooks, uint64_t base) {
     stop();
     if (!L::kStoryBusyTick) return;   // not mapped for this version of the game
     g_base = base;
+    why::install(base);
     for (Site& s : g_sites) hooks.add_mid(base + s.at, &on_busy, &s);
     hooks.add_mid(base + L::kQuestsWaitAction, &on_action);
     for (Tick& t : g_ticks) hooks.add_entry(base + t.at, &on_tick, &t);
 }
 
 void stop() {
+    why::reset();
     g_base = 0;
     g_next_ns = g_said_ns = 0;
     g_said.clear();
@@ -184,11 +191,17 @@ void stop() {
 
 void game_frame(::Ctx* c, bool world_up) {
     const uint64_t now = qpc::now_ns();
-    if (!g_base || !world_up || now < g_next_ns) return;
+    if (!world_up) {
+        why::unload();
+        return;
+    }
+    if (!g_base || now < g_next_ns) return;
     g_next_ns = now + kLookNs;
     const uint64_t gm = guest::deref(g_base + L::kGameState);
     if (!gm || !guest::ok(gm, L::kContentsScheduler + 8)) return;
+    why::begin_sample();
     std::string s = state(c, gm);
+    why::sample(c, gm);
     if (s == g_said && now - g_said_ns < kAgainNs) return;
     std::string asked;
     for (const Site& site : g_sites)

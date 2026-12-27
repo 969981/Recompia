@@ -68,6 +68,7 @@
 #include "world/server/pkp_world_story_items.h"
 #include "world/server/pkp_world_story_players.h"
 #include "world/server/pkp_world_snapshot.h"
+#include "world/server/pkp_world_spot_return.h"
 #include "world/server/pkp_world_state_check.h"
 #include "world/server/pkp_world_strength.h"
 #include "world/server/pkp_world_tick.h"
@@ -83,6 +84,7 @@
 #include "world/shared/pkp_world_befriended.h"
 #include "world/shared/pkp_world_creature_store.h"
 #include "world/shared/pkp_world_ledger.h"
+#include "world/shared/pkp_world_map_walk.h"
 #include "world/shared/pkp_world_msg_policy.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
@@ -169,6 +171,7 @@ void install(const FeatureInstall& in) {
     world::server::world_import::start(in.base, settings::get_str(settings::Key::WorldImportUuid));
     world::server::bodies::start(in.base);
     world::server::entities::start(in.base);
+    world::server::tick::install(in.hooks, in.base);
     world::server::tick::start(in.base);
     world::server::pause::install(in.hooks, in.base, settings::get_bool(settings::Key::WorldPauseWhenEmpty));
     world::server::actions::start(in.base);
@@ -192,6 +195,7 @@ void install(const FeatureInstall& in) {
     world::server::regions::start(in.base);
     world::server::state_check::start(in.base);
     if (ported(Part::Quests)) world::server::requests::start(in.base);
+    if (ported(Part::Quests)) world::server::spot_return::start(in.base);
     if (ported(Part::Items)) world::server::shared_bags::install(in.hooks, in.base);
     if (ported(Part::Items)) world::server::item_search::install(in.hooks, in.base);   // needs the bags above
     if (ported(Part::Items)) world::server::item_records::install(in.hooks, in.base);
@@ -328,6 +332,7 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Talks)) world::server::story_notices::game_frame(c, up);
     if (ported(Part::Items)) world::server::items_sync::game_frame(c, up);
     if (ported(Part::Habitats)) world::server::habitat_sync::game_frame(c, up);
+    if (ported(Part::Quests)) world::server::spot_return::game_frame(c, up);
     world::server::dirty::game_frame(c, up, world::server::travel::building_island());
     world::server::regions::game_frame(up);
     if (ported(Part::Items)) world::server::menu_ops::game_frame(up);
@@ -347,6 +352,7 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Travel)) world::server::travel::game_frame(c, up);
     if (ported(Part::Quests)) world::server::request_watch::game_frame(up, now_s());
     world::server::mode_stack::game_frame(s.base);
+    world::map_walk::game_frame(c, s.base, up);   // before the save
     world::server::snapshot::game_frame(c, tick);
 }
 
@@ -395,6 +401,7 @@ void remove() {
         world::server::story_moves::stop();
         world::server::pc_lesson::stop();
         world::server::request_watch::stop();
+        world::server::spot_return::stop();
         world::server::travel::stop();
         world::server::domain_writers::stop();
         world::server::weather::stop();

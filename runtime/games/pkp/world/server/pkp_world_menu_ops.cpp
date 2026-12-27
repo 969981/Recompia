@@ -37,6 +37,7 @@ void answer(unsigned slot, const proto::Intent& in, bool ok, uint32_t value, con
     NXLOG_I(kTag, "menu ops: %s %u of %s: %s (%s)", proto::intent_name(in.type), in.seq, player_data::who(slot).c_str(), ok ? "done" : "refused",
             why.c_str());
     g_waiting.push_back({{slot, {in.seq, in.type, ok, value, why}}, regions::scans()});
+    regions::scan_soon();   // the player's screen waits for this answer, and the answer waits for the scan
 }
 
 // The records an operation can change, to put them back when it fails half way.

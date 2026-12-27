@@ -273,14 +273,22 @@ uint64_t run(::Ctx* c, uint64_t track, uint64_t command) {
 }
 
 void also_show(uint64_t track, uint64_t command) {
-    if (guest::rd<uint32_t>(command) != proto::kMakesCreature || guest::rd<uint32_t>(track + L::kTrackHandlerStep) != proto::kMakesCreatureLooks) return;
+    const uint32_t id = guest::rd<uint32_t>(command), at = guest::rd<uint32_t>(track + L::kTrackHandlerStep);
+    const bool marks = id == proto::kMarksChoice && at == 0;   // before its first step
+    if (!marks && (id != proto::kMakesCreature || at != proto::kMakesCreatureLooks)) return;
     proto::Present p;
     std::string args;
     if (!fill(track, command, &p, &args)) {
-        NXLOG_W(kTag, "talk screen: talk %u: the camera's move to the new creature cannot be sent (its track or arguments cannot be read)", g_talk);
+        NXLOG_W(kTag, "talk screen: talk %u: %s cannot be sent (its track or arguments cannot be read)", g_talk,
+                marks ? "the marker of the lit answer" : "the camera's move to the new creature");
         return;
     }
     p.flags = proto::kCommandNoWait;
+    if (marks) {
+        NXLOG_I(kTag, "talk screen: talk %u command 0x%x: the player's game marks the place of the lit answer", g_talk, p.command);
+        g_out.push_back(std::move(p));
+        return;
+    }
     NXLOG_I(kTag, "talk screen: talk %u command 0x%x: the camera's move to the new creature 0x%x runs in the player's game too", g_talk, p.command,
             guest::rd<uint32_t>(guest::rd<uint64_t>(track + L::kTrackRunner) + L::kRunnerNewActor));
     g_out.push_back(std::move(p));

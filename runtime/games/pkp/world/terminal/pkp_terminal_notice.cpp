@@ -91,6 +91,7 @@ void stop() {
 
 void refused(const char* why) { add({L::kLineNotNow, 0, kShowSeconds, why}); }
 void too_busy(const char* why) { add({L::kLineTooBusy, 0, kPressSeconds, why}); }
+void others_busy(const char* why) { add({L::kLineOthersBusy, 0, kPressSeconds, why}); }
 void travelling(uint8_t stage, uint8_t requester) {
     const bool server = requester == proto::kTravelByServer;
     Line l{0, stage, kShowSeconds, server ? "server trip" : "another player's trip"};

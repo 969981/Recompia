@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the terminal console (pkp_world_console.h).
+#include "world/server/pkp_world_why.h"
 #include "world/server/pkp_world_console.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_followers.h"
@@ -148,6 +149,8 @@ bool Console::frame(Server& s) {
             } else {
                 say(s.place_player(slot, pos, heading));
             }
+        } else if (cmd == "why") {
+            for (const auto& l : why::lines(arg)) say(l);
         } else if (cmd == "requests") {
             for (const std::string& l : requests::lines()) say(l);
         } else if (cmd == "give") {
@@ -226,7 +229,7 @@ bool Console::frame(Server& s) {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
-            say("commands: list | status | kick <name or UUID start> | save | backup | gather-logs | import [uuid] | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
+            say("commands: list | status | kick <name or UUID start> | save | backup | gather-logs | import [uuid] | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | why [quest id] | "
                 "give <slot> <item> <count> | putaside <list> <item> <count> | weather <id> [lock] | abilities all|show|set <id>|clear <id> | "
                 "endtalk | followers | travel <area> | travelgate <destination> | say <text> | stop");
         } else {

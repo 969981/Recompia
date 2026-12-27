@@ -41,7 +41,7 @@ struct Seen {
     proto::Carried carried;
     uint8_t photo_pose = 0;
     uint16_t photo_partner = 0;
-    uint16_t thought = 0;
+    proto::TalkOffers offers;
     bool talks = false, motion_hidden = false;   // the last logged state of a creature in a talk
     uint16_t talk_motion = 0;
     std::vector<uint8_t> look;   // H12: detect look changes on reused slot 0
@@ -121,7 +121,7 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
             e.photo_pose = guest::rd<uint8_t>(at);
             if (const uint64_t with = e.photo_pose ? residents::photo_partner(at) : 0) e.photo_partner = guest::rd<uint16_t>(with);
         }
-        if (const uint64_t part = residents::talk_part(c, actor)) e.thought = residents::thought(part);
+        if (const uint64_t part = residents::talk_part(c, actor)) e.offers = residents::offers(part);
         (anim::is_base(e.anim.action) ? g_res_base_rows : e.anim.action ? g_res_other_rows : g_res_none_rows) += 1;
         g_res_motion_rows += e.anim.motion != 0;
     }
@@ -210,12 +210,12 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
         it->second.photo_pose = e.photo_pose;
         it->second.photo_partner = e.photo_partner;
     }
-    if (e.thought != it->second.thought) {
+    if (!(e.offers == it->second.offers)) {
         static uint32_t changes = 0;   // game thread
         if (++changes <= 300 || changes % 50 == 0)
-            NXLOG_I(kTag, "entities: creature %u (0x%04x) thought bubble: talk %u -> %u (change #%u)", key, it->second.actor_id, it->second.thought,
-                    e.thought, changes);
-        it->second.thought = e.thought;
+            NXLOG_I(kTag, "entities: creature %u (0x%04x) offers the talks [%s] -> [%s] (change #%u)", key, it->second.actor_id,
+                    residents::offers_text(it->second.offers).c_str(), residents::offers_text(e.offers).c_str(), changes);
+        it->second.offers = e.offers;
     }
     e.motion = it->second.walking ? proto::Motion::Walk : proto::Motion::Idle;
     (*now)[k] = true;

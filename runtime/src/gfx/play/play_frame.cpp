@@ -216,6 +216,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
     quit_if_requested();
     // Settings was chosen in the same prompt: the F1 page opens here, on the main thread, as the F1 key does
     if (st.overlay && st.overlay->take_settings_wanted()) st.overlay->set_visible(true);
+    report_frame();
     const GamePlay* gp = game_play();
     if (gp && gp->frame_begin) gp->frame_begin();
     if (st.engine) st.engine->frame_tick();

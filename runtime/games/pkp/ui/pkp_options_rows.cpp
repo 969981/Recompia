@@ -433,7 +433,7 @@ public:
         S s = play::current_settings();
         if (keyboard_only_) {
             play::InputId persisted;
-            if (in.kind != play::InKind::Key || in == s.fps.key || in == s.quit.key ||
+            if (in.kind != play::InKind::Key || in == s.fps.key || in == s.quit.key || in == s.report.key ||
                 !play::parse_input(play::input_name(in), &persisted) || persisted != in) return false;
         }
         std::erase_if(s.bindings, [&](const play::Binding& b) { return b.act == action_ || (b.in == in && b.ctx == play::Ctx::Play); });

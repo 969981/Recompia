@@ -116,9 +116,10 @@ bool read_quit_pad(const std::string&, const std::string& v, Settings* s, std::s
 }
 std::string write_quit_pad(const Settings& s) { return pad_combo_text(s.quit.pad); }
 
-bool read_quit_key(const std::string&, const std::string& v, Settings* s, std::string* msg) {
+// A keyboard key that may be off.
+bool read_optional_key(const std::string& v, InputId* key, std::string* msg) {
     if (lower(v) == "none" || v.empty()) {
-        s->quit.key = {};
+        *key = {};
         return true;
     }
     InputId id;
@@ -126,10 +127,16 @@ bool read_quit_key(const std::string&, const std::string& v, Settings* s, std::s
         *msg = "key must be none or a keyboard key name (F4, End, Pause ...), got '" + v + "'";
         return false;
     }
-    s->quit.key = id;
+    *key = id;
     return true;
 }
-std::string write_quit_key(const Settings& s) { return s.quit.key.kind == InKind::Key ? input_name(s.quit.key) : std::string("none"); }
+std::string optional_key_text(const InputId& key) { return key.kind == InKind::Key ? input_name(key) : std::string("none"); }
+
+bool read_quit_key(const std::string&, const std::string& v, Settings* s, std::string* msg) { return read_optional_key(v, &s->quit.key, msg); }
+std::string write_quit_key(const Settings& s) { return optional_key_text(s.quit.key); }
+
+bool read_report_key(const std::string&, const std::string& v, Settings* s, std::string* msg) { return read_optional_key(v, &s->report.key, msg); }
+std::string write_report_key(const Settings& s) { return optional_key_text(s.report.key); }
 
 bool read_overlay_pad(const std::string&, const std::string& v, Settings* s, std::string* msg) {
     if (parse_pad_combo(v, &s->overlay.pad)) return true;
@@ -448,6 +455,9 @@ const SettingDef kTable[] = {
     {ROW("overlay", "pad", Custom), CUSTOM(read_overlay_pad, write_overlay_pad), .syntax = "pad_combo",
      .doc = "Pad buttons held together (left_stick+right_stick) that open and close the F1 menu; none = off. One equal to [quit] pad is ignored."},
 
+    {ROW("report", "key", Custom), CUSTOM(read_report_key, write_report_key), .syntax = "key",
+     .doc = "The keyboard key that opens Report a bug; none = off. When it also opens the settings, a second press goes on to them. Without a launcher that can send reports it does nothing."},
+
     // Keys older builds wrote that nothing reads any more.
     {ROW("tweaks", "glow_color", Retired)}, {ROW("tweaks", "suit_glow", Retired)}, {ROW("tweaks", "ball_glow", Retired)},
     {ROW("tweaks", "gun_glow", Retired)}, {ROW("tweaks", "suit_color", Retired)}, {ROW("tweaks", "gun_color", Retired)},
@@ -471,7 +481,7 @@ const SettingDef kTable[] = {
 #undef CUSTOM
 
 // The file's sections in the order they are written, and whose each is. The player's: how the person plays (the owner's split,
-// PROFILES-PLAN 3.2), and the [quit] and [overlay] key and pad combos, which are bindings too. The PC's: what the screen, the GPU and
+// PROFILES-PLAN 3.2), and the [quit], [overlay] and [report] keys and pad combos, which are bindings too. The PC's: what the screen, the GPU and
 // the speakers can do, the volume of this PC's sound ([audio] volume goes with its device) and the frame counter (a diagnostics display).
 constexpr SettingSection kSections[] = {
     {"meta", SectionKind::Rows, SettingScope::File},       {"mouse", SectionKind::Rows, SettingScope::Player},
@@ -482,7 +492,7 @@ constexpr SettingSection kSections[] = {
     {"latency", SectionKind::Rows, SettingScope::Pc},      {"picture", SectionKind::Rows, SettingScope::Pc},
     {"prompts", SectionKind::Rows, SettingScope::Player},  {"fps", SectionKind::Rows, SettingScope::Pc},
     {"quit", SectionKind::Rows, SettingScope::Player},     {"overlay", SectionKind::Rows, SettingScope::Player},
-    {"switch", SectionKind::Switch, SettingScope::Player},
+    {"report", SectionKind::Rows, SettingScope::Player},   {"switch", SectionKind::Switch, SettingScope::Player},
 };
 constexpr const char* kRetiredSections[] = {"aim", "camera"};   // [aim] lock_mode free_lock_margin, [camera] gun_drives_view
 

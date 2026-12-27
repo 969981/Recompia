@@ -36,11 +36,17 @@ public:
     void opened(::Ctx* c, uint64_t base, unsigned slot, uint64_t body);
     // An accepted workbench order.
     void crafted(unsigned slot, uint16_t recipe, uint16_t count);
+    // An accepted cooking request. `doubled`: the request's bonus.
+    void cooked(unsigned slot, uint8_t recipe, uint16_t times, bool doubled);
+    // An accepted trade at a creature's stand.
+    void traded(unsigned slot, uint16_t creature);
     // Runs the game's bookkeeping in each player's scope. Call it after the frame's bags are committed.
     void settle(::Ctx* c, uint64_t base);
 
 private:
     void settle_crafts(::Ctx* c, uint64_t base);
+    void settle_cooks(::Ctx* c, uint64_t base);
+    void settle_trades(::Ctx* c, uint64_t base);
     void settle_pieces(::Ctx* c, uint64_t base);
     void settle_lessons(::Ctx* c, uint64_t base);
 
@@ -53,6 +59,15 @@ private:
         unsigned slot;
         uint16_t recipe, count;
     };
+    struct Cook {
+        unsigned slot;
+        uint8_t recipe;
+        uint32_t times;
+    };
+    struct Trade {
+        unsigned slot;
+        uint16_t creature;
+    };
     struct Piece {
         unsigned slot;
         uint16_t item;
@@ -64,6 +79,8 @@ private:
     };
     std::vector<Gain> gains_;
     std::vector<Craft> crafts_;
+    std::vector<Cook> cooks_;
+    std::vector<Trade> trades_;
     std::vector<Piece> pieces_;
     std::vector<Lesson> lessons_;
 };

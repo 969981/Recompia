@@ -222,6 +222,12 @@ GameHost& game_host();
 UiHost& ui_host();
 void toggle_fps_counter();
 
+// play_report.cpp ("Report a bug")
+bool report_ready();               // the launcher named a folder for reports and there is an overlay to type into
+void report_request();             // opens it at the next frame; any thread
+void report_frame();               // main thread, once a frame
+bool report_key_event(const input::Event& e);   // the report key; true: the event is taken
+
 // play_startup.cpp
 [[noreturn]] void quit_now(const char* why, int code = 0);
 void quit_if_requested();          // ends the process when play::request_quit was called (the main thread, once a frame)

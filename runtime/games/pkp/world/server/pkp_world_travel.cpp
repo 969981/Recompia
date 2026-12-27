@@ -91,6 +91,29 @@ void on_own_move(const trip::Move& m, bool) {
     g_requests.push_back(m);
 }
 
+// Online, a departure out of a talk (a search that goes on in another area) starts the event in which the game's session votes. This session has
+// no members to vote, so that event never ends in a trip. The move behind it is asked for everybody instead, as the client's map does it.
+// The game's leaving scene, which follows a vote, is not played: it ends in a black picture, and this trip can still be refused.
+// The game's other departures file their move themselves and come to on_own_move.
+int on_depart_event(::Ctx* c, uint64_t, void*) {
+    if (!g_base || (static_cast<uint32_t>(c->x[1]) & 0xffff) != L::kDepartOnline) return 0;
+    const auto slot = static_cast<uint32_t>(c->x[0]);
+    const auto to = static_cast<uint8_t>(c->x[3]);
+    const int here = trip::stage(g_base);
+    // The free-build town and the Dream Island share one number: from the island the town is another area.
+    if (!to || to > trip::kMaxStage || (to == here && !(to == L::kStageDreamOffline && dream::active(g_base)))) {
+        NXLOG_W(kTag, "server travel: a talk of slot %u wants to leave area %d for area %u: left to the game", slot, here, to);
+        return 0;
+    }
+    trip::Move m;
+    m.stage = to;
+    m.w[0] = trip::map_flag(c, g_base, to);
+    m.w[1] = 1;   // as the departure's own filing
+    NXLOG_I(kTag, "server travel: a talk of slot %u leaves area %d for area %u: asked for everybody, without the game's vote", slot, here, to);
+    on_own_move(m, false);
+    return 1;
+}
+
 void dream_request(DreamRequest r) {
     for (unsigned i = 0; i < players::kSlots; ++i)
         if (talks::running(i)) r.slot = static_cast<uint8_t>(i);
@@ -295,6 +318,7 @@ void install(HookSet& hooks, uint64_t base) {
     g_base = base;
     trip::install(hooks, base, "server");
     trip::set_on_move(&on_own_move);
+    hooks.add_entry(base + L::kDepartEvent, &on_depart_event);
     trip::set_on_dream(&on_dream_enter, &on_dream_leave);
     dream_vote::install(hooks, base, &talks::busy, dream_vote::Role::Server);
     hooks.add_entry(base + L::kSaveRequest, &on_save_request);

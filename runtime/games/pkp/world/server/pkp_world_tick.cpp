@@ -2,8 +2,10 @@
 // World server: the sim tick (pkp_world_tick.h).
 #include "world/server/pkp_world_tick.h"
 
+#include <atomic>
 #include <chrono>
 
+#include "core/pkp_layout.h"
 #include "nxrt/frame_limiter.h"
 #include "nxrt/log.h"
 #include "nxrt/play.h"
@@ -15,7 +17,7 @@ namespace {
 using proto::kTag;
 uint64_t g_base = 0;
 double g_before = -1;   // the limiter's target before start (restored at stop)
-int g_paced = -1;       // -1 not set yet, 0 uncapped, 1 at kTickHz
+std::atomic<int> g_paced{-1};   // -1 not set yet, 0 uncapped, 1 at kTickHz
 double g_since = 0;
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -31,7 +33,15 @@ void pace(bool up) {
     g_since = t;
 }
 
+// Without this the limiter's "uncapped" still ends in the game's own wait for 1/60 s, and a boot takes that much longer.
+int hook_sync_period(::Ctx* c, uint64_t, void*) {
+    if (g_paced.load(std::memory_order_relaxed) == 0) c->x[22] = 0;
+    return 0;
+}
+
 }  // namespace
+
+void install(HookSet& hooks, uint64_t base) { hooks.add_mid(base + layout::kSyncPeriod, &hook_sync_period); }
 
 void start(uint64_t base) {
     g_base = base;

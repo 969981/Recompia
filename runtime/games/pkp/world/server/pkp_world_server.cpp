@@ -558,6 +558,7 @@ void Server::on_message(const wl::Event& e) {
             NXLOG_W(kTag, "server: AbilityPP from %s seq=%u pp=%d refused: %s (correction queued)",
                     who.c_str(), msg.seq, msg.pp, why.c_str());
         }
+        if (!msg.meal.empty()) player_data::update_meal(slot, std::move(msg.meal));
         return;
     }
     if (k->kind == proto::Kind::AbilityCredit && s) {
@@ -728,6 +729,12 @@ void Server::frame(double now_s, uint64_t ticks) {
     save_alarm_frame();
     stream();
     for (const moments::Outgoing& o : moments::take_out()) {   // H16: send server-queued moments to the acting client
+        if (o.slot == moments::kEveryone) {
+            const std::vector<uint8_t> body = proto::encode(o.moment);
+            for (Slot& s : slots_)
+                if (s.state == Slot::Connected && s.streaming) send_reliable(s, proto::Kind::Moment, body);
+            continue;
+        }
         if (o.slot >= slots_.size() || slots_[o.slot].state != Slot::Connected || slots_[o.slot].awaiting) continue;
         const std::vector<uint8_t> body = proto::encode(o.moment);
         const bool ok = link_->send(slots_[o.slot].conn, wl::Channel::Reliable,
@@ -937,7 +944,7 @@ bool row_changed(const proto::EntityRow& a, const proto::EntityRow& b) {
     return dx * dx + dy * dy + dz * dz > kMoveUnits * kMoveUnits || std::fabs(a.heading - b.heading) > kTurnRad || a.motion != b.motion ||
            a.flags != b.flags || !(a.anim == b.anim) ||   // a pose, form or action change goes at once, not with the 1 s refresh
            !(a.activity == b.activity) || a.photo_pose != b.photo_pose || a.photo_partner != b.photo_partner ||
-           a.thought != b.thought;
+           !(a.offers == b.offers);
 }
 }  // namespace
 
@@ -969,6 +976,8 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
         NXLOG_I(kTag, "server: intent from %s (slot %d) refused: %s", s.name.c_str(), slot, why.c_str());
         return;
     }
+    if (in.type == proto::IntentType::StoryNotice)
+        NXLOG_I(kTag, "story trace slot=%d seq=%u arrival kind=%u args=%u,%u,%u", slot, in.seq, in.menu[0], in.menu[1], in.menu[2], in.menu[3]);
     trace::command(slot, "received", in);
     if (!s.streaming) {
         NXLOG_I(kTag, "server: intent %u %s from %s (slot %d) refused: its stream has not started", in.seq, proto::intent_name(in.type), s.name.c_str(), slot);
@@ -1154,6 +1163,7 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
     s.heading = p.heading;
     const bool idle = (p.flags & proto::kPosIdle) != 0;
     entities::report(static_cast<unsigned>(slot), p.anim, (p.flags & proto::kPosAirborne) != 0);   // its rows carry its own client's pose
+    story_players::camera(static_cast<unsigned>(slot), p.cam_pos, p.cam_dir, (p.flags & proto::kPosHasRay) != 0);
     story_players::holds(static_cast<unsigned>(slot), p.hand_item);
     if (!(p.flags & proto::kPosPlaced)) {   // still the boot's spawn point: the record keeps the place the client is about to be put at
         if (++s.unplaced_rx == 1 || s.unplaced_rx % 100 == 0)

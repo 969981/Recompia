@@ -88,14 +88,16 @@ struct Request {
     uint32_t max_len = 0;     // characters, 0 = no limit
     uint32_t min_len = 0;
     bool password = false;
+    std::string check;        // the runtime's own questions (play_report.cpp): the label of a box to tick under the text, empty = none
 };
 void enable_prompt(bool on);
 bool prompt_enabled();
-// Posts the question and waits until the keyboard answers it. True with *text set on OK, false on cancel. Any thread but the one drawing.
-bool ask(const Request& r, std::string* text);
+// Posts the question and waits until the keyboard answers it. True with *text (and *checked: Request::check was ticked) set on OK, false on
+// cancel. Any thread but the one drawing.
+bool ask(const Request& r, std::string* text, bool* checked = nullptr);
 // For the keyboard: the open question's id (0 = none), with *r set when there is one; answer() closes it (a stale id is ignored).
 uint64_t pending(Request* r);
-void answer(uint64_t id, bool ok, const std::string& text);
+void answer(uint64_t id, bool ok, const std::string& text, bool checked = false);
 }  // namespace swkbdui
 
 // ---- time (time.cpp) ------------------------------------------------------------------------------------------------------------

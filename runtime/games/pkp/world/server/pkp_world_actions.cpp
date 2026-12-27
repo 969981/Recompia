@@ -454,6 +454,9 @@ void stop() {
     std::lock_guard<std::mutex> lk(g_mu);
     NXLOG_I(kTag, "actions: stop: %llu intents run, %llu refused", static_cast<unsigned long long>(g_intents),
             static_cast<unsigned long long>(g_refused));
+    for (const auto& q : g_in)
+        if (q.in.type == proto::IntentType::StoryNotice)
+            NXLOG_W(kTag, "story trace slot=%u seq=%u drop queue reset", q.slot, q.in.seq);
     g_in.clear();
     g_out = Out{};
     g_out_any = false;
@@ -476,7 +479,11 @@ void unseat(unsigned pm_slot) {
     if (pm_slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
     g_unseat_in[pm_slot] = true;
-    std::erase_if(g_in, [&](const Queued& q) { return q.slot == pm_slot; });   // never run for the next player in this slot
+    std::erase_if(g_in, [&](const Queued& q) {
+        if (q.slot == pm_slot && q.in.type == proto::IntentType::StoryNotice)
+            NXLOG_W(kTag, "story trace slot=%u seq=%u drop unseated", q.slot, q.in.seq);
+        return q.slot == pm_slot;
+    });   // never run for the next player in this slot
     g_seat_in[pm_slot].pending = false;
 }
 

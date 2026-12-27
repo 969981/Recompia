@@ -100,6 +100,19 @@ int event_offer(::Ctx* c, uint64_t, void*) {
             return 1;
         }
     }
+    // The player's own plate noticed them near its food. The talk's end marks the creature's request as fulfilled, in the server's save.
+    if constexpr (L::kPlateFoodStart != 0) {
+        const auto item = peek<uint32_t>(record + L::kQueueRecItem);
+        if (slot == 0 && item && item < L::kCarriedItems &&
+            std::find(std::begin(L::kPlateFoodEvents), std::end(L::kPlateFoodEvents), id) != std::end(L::kPlateFoodEvents)) {
+            const auto actor = peek<uint16_t>(record + L::kQueueRecActor);
+            trace::activity(trace::client, "event offer slot=%u id=%u actor=0x%x caller=+%llx -> server talk (food 0x%x on a plate)", slot, unsigned(id),
+                            unsigned(actor), static_cast<unsigned long long>(c->x[30] - g_base), item);
+            talk::ask_plate_food(actor, item);
+            c->x[0] = 0;
+            return 1;
+        }
+    }
     // Its end gives an item, which only the server can put into the saved bag, and switches a thing of the world off.
     if constexpr (L::kMachineTalk != 0) {
         if (slot == 0 && id == L::kMachineTalk && story_notices::machine_pressed()) {

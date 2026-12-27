@@ -33,11 +33,11 @@ const char* yes_no(bool b) { return b ? "yes" : "no"; }
 const char* cstr(const char* s) { return s ? s : ""; }
 const char* act_label(Act a) { return a == Act::None ? "none (input off)" : act_info(a).name; }
 
-// Stops our rebind (a binding row or the quit key). The host's capture is cancelled only when it is ours.
+// Stops our rebind (a binding row, the quit key or the report key). The host's capture is cancelled only when it is ours.
 void stop_rebind(UiHost& host, Page& p) {
-    if ((p.rebind >= 0 || p.quit_capture) && host.capturing()) host.cancel_capture();
+    if ((p.rebind >= 0 || p.key_capture) && host.capturing()) host.cancel_capture();
     p.rebind = -1;
-    p.quit_capture = false;
+    p.key_capture = nullptr;
 }
 
 // Ends the frame rate counter's hotkey capture. The host's capture is cancelled only when it is ours.
@@ -84,27 +84,36 @@ void poll_capture(UiHost& host, Page& p) {
                 cur.fps.key = id;
                 host.apply(cur);   // live: not part of the working copy
             }
-        } else if (p.quit_capture) {
-            // The quit key: keyboard keys only (a mouse button or a wheel notch is dropped and the capture ends), part of the working copy.
+        } else if (p.key_capture) {
+            // The quit or the report key: keyboard keys only (a mouse button or a wheel notch is dropped and the capture ends), part of the
+            // working copy. The report key alone may be the one that opens this menu (play_report.cpp).
             const Settings cur = host.settings();
-            if (reserved || (id.kind == InKind::Key && id == cur.fps.key)) {
-                set_notice(p, name + (reserved ? " opens this menu" : " is the frame rate counter hotkey") + " and cannot be the quit key. Press another key, Escape cancels.", true);
+            const bool report = p.key_capture == &p.edit.report.key;
+            const std::string what = report ? "the report key" : "the quit key";
+            // without a launcher that can send, the report key is nothing and holds no key back
+            const InputId other = report ? p.edit.quit.key : host.can_report() ? p.edit.report.key : InputId{};
+            const bool menu = reserved && !report;
+            if (menu || (id.kind == InKind::Key && (id == cur.fps.key || id == other))) {
+                set_notice(p, name + (menu ? " opens this menu" : id == cur.fps.key ? " is the frame rate counter hotkey" : report ? " is the quit key" : " is the report key") +
+                                  " and cannot be " + what + ". Press another key, Escape cancels.", true);
                 host.begin_capture();
                 return;
             }
-            p.quit_capture = false;
+            InputId& key = *p.key_capture;
+            p.key_capture = nullptr;
             if (id.kind == InKind::Key) {
-                p.edit.quit.key = id;
+                key = id;
                 mark(p);
                 bool used = false;
                 for (const Binding& b : p.edit.bindings) used = used || b.in == id;
-                if (used) set_notice(p, name + " is the quit key now; its bindings no longer reach the game.", true);
-                else set_notice(p, name + " is the quit key.", false);
+                if (used) set_notice(p, name + " is " + what + " now; its bindings no longer reach the game.", true);
+                else set_notice(p, name + " is " + what + ".", false);
             }
         } else if (p.rebind >= 0 && p.rebind < static_cast<int>(p.edit.bindings.size())) {
             const Settings cur = host.settings();
-            if (reserved || (id.kind == InKind::Key && (id == cur.fps.key || id == p.edit.quit.key))) {
-                set_notice(p, name + (reserved ? " opens this menu" : id == cur.fps.key ? " is the frame rate counter hotkey" : " is the quit key") +
+            const bool report_key = host.can_report() && id == p.edit.report.key;
+            if (reserved || (id.kind == InKind::Key && (id == cur.fps.key || id == p.edit.quit.key || report_key))) {
+                set_notice(p, name + (reserved ? " opens this menu" : id == cur.fps.key ? " is the frame rate counter hotkey" : id == p.edit.quit.key ? " is the quit key" : " is the report key") +
                                   " and cannot be bound. Press another input, Escape cancels.", true);
                 host.begin_capture();
                 return;
@@ -120,10 +129,10 @@ void poll_capture(UiHost& host, Page& p) {
             }
         }
         p.rebind = -1;
-    } else if ((p.rebind >= 0 || p.fps_capture || p.quit_capture) && !host.capturing()) {
+    } else if ((p.rebind >= 0 || p.fps_capture || p.key_capture) && !host.capturing()) {
         p.rebind = -1;   // Escape, or the host ended the capture without a result
         p.fps_capture = false;
-        p.quit_capture = false;
+        p.key_capture = nullptr;
         set_notice(p, "Rebinding cancelled.", false);
     }
 }

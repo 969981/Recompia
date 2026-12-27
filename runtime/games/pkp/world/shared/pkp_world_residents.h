@@ -46,6 +46,9 @@ uint32_t chara_of(uint64_t base, uint64_t actor);
 // What the creatures of rows [from, to) of the save's worn things wear was written: each one standing here gets the game's own mark, and its
 // next update draws it again. A stand-in is marked on every change, as it wears another creature's. How many were marked.
 size_t redraw_worn(uint64_t base, uint32_t from, uint32_t to);
+// For the log: what the save says `actor` wears ("slot:accessory/colour/flag"), on a client also what the game's copy of its host's rows
+// says, and the bytes of what its model has on. Empty when this version has no worn things or `actor` is not a resident.
+std::string worn_text(uint64_t base, uint64_t actor);
 // Slot-0 result of calling the game's own accessory refresh directly on standing creatures of rows [from, to).
 struct LooksRefresh {
     size_t count = 0;
@@ -63,10 +66,10 @@ uint64_t photo_pose(::Ctx* c, uint64_t actor);
 uint64_t photo_partner(uint64_t pose);
 // Creature `actor`'s talk part (layout::kTalkPart), or 0 when it has none (yet).
 uint64_t talk_part(::Ctx* c, uint64_t actor);
-// The talk the creature's thought bubble offers: the first entry of the part's list of talks that the game shares with visitors, 0 none.
-// A finished building's bubble is not one: the shared building records carry it.
-uint16_t thought(uint64_t part);
-// Whether the part's list of talks has this one, shared or not.
+// The part's list of talks: what the bubble over the creature is chosen from, in the game's order.
+proto::TalkOffers offers(uint64_t part);
+std::string offers_text(const proto::TalkOffers& o);   // for the log
+// Whether the part's list of talks has this one.
 bool offers_talk(uint64_t part, uint16_t talk);
 // `rec` (a record()) written into this process's stage data, then the game's spawn: the actor, or 0 with *why.
 // id: the number the creature must get (the server's). Its slot is moved to the front of the game's queue of free numbers, where the game's

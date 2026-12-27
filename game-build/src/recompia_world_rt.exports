@@ -3,6 +3,7 @@
 # here fails the link of recompia-world; one the library no longer has fails the library's own link.
 pkp_begin_impact
 pkp_begin_till
+pkp_begin_spray
 pkp_begin_water
 pkp_break_leaf
 pkp_break_scratch
@@ -10,12 +11,17 @@ pkp_break_shown
 pkp_break_stop
 pkp_break_writer
 pkp_capture_activation
+pkp_cell_asked
+pkp_cell_reason
+pkp_cell_verdict
 pkp_client_ability_credit
 pkp_client_cast_unavailable
 pkp_client_cursor_store
 pkp_client_dry_use
 pkp_client_find_taken
+pkp_client_move_learned
 pkp_client_newcomer_given
+pkp_client_own_meal
 pkp_client_selected
 pkp_client_talk_avail_log
 pkp_client_talk_line_busy
@@ -38,10 +44,15 @@ pkp_leaf_writer
 pkp_liquid_begin
 pkp_liquid_end
 pkp_part_contact
+pkp_part_hit
+pkp_part_queued
 pkp_part_replace
 pkp_part_send
 pkp_pending_edit
 pkp_probe_water
+pkp_queued_begin
+pkp_queued_end
+pkp_queued_part
 pkp_send_break
 pkp_strength_begin
 pkp_strength_ready
@@ -59,3 +70,5 @@ pkp_tip_read
 pkp_visitor_fruit_note
 pkp_visitor_tree_hit
 pkp_visitor_volume
+pkp_water_broke
+pkp_water_relic

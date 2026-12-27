@@ -67,14 +67,7 @@ void leave_tram(::Ctx* c, uint64_t base, unsigned slot, const char* why) {
 void release(::Ctx* c, uint64_t base, unsigned slot, const char* why) {
     give_back_all(c, base, slot, why);
     leave_tram(c, base, slot, why);
-    if (L::kFuwanteReservedOff) {
-        const uint64_t root = guest::deref(guest::deref(base + L::kCharaManagerRoot));
-        uint8_t member = 0xff;
-        if (root && guest::read(root + L::kFuwanteReservedOff, member) && member == slot) {
-            guest::wr<uint8_t>(root + L::kFuwanteReservedOff, 0xff);
-            NXLOG_I(kTag, "reservations: freed Drifloon call reservation for slot %u (%s)", slot, why);
-        }
-    }
+    if (doll_call(base) == static_cast<int>(slot)) end_doll_call(base, why);
     if (!L::kRoomMemberLeave || !L::kColliderMemberLeave) return;
     const uint64_t rooms = guest::deref(base + L::kRoomManager), root = guest::deref(base + L::kColliderRoot);
     const uint64_t sp = guest::scratch(c, 0x200);
@@ -88,6 +81,19 @@ void release(::Ctx* c, uint64_t base, unsigned slot, const char* why) {
 }
 
 }  // namespace
+
+int doll_call(uint64_t base) {
+    const uint64_t root = L::kFuwanteReservedOff ? guest::deref(guest::deref(base + L::kCharaManagerRoot)) : 0;
+    uint8_t member = 0xff;
+    return root && guest::read(root + L::kFuwanteReservedOff, member) && member != 0xff ? member : -1;
+}
+
+void end_doll_call(uint64_t base, const char* why) {
+    const int member = doll_call(base);
+    if (member < 0) return;
+    guest::wr<uint8_t>(guest::deref(guest::deref(base + L::kCharaManagerRoot)) + L::kFuwanteReservedOff, 0xff);
+    NXLOG_I(kTag, "reservations: ended the held Drifloon call of member %d (%s)", member, why);
+}
 
 void box_refused(::Ctx* c, uint64_t base, unsigned slot, uint32_t cell) {
     if (!cell || slot >= players::kSlots) return;

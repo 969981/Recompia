@@ -20,7 +20,7 @@ constexpr uint32_t kFilledLine = 0xd4;   // 0x04 with one more argument in front
 constexpr uint32_t kThePlayer = 0x400;   // the actor code of the talking player in a command's first argument
 
 // The rows from 0xd1 on are 3.0.0's; on 2.0.1a no script has them. Every number below 0xd1 is the same command in both.
-constexpr uint32_t kWindow[] = {0x03, 0x04, 0x1e, 0x68, 0xa4, 0xb3, kFilledLine, 0xd6};
+constexpr uint32_t kWindow[] = {0x03, 0x04, 0x1e, 0x68, proto::kMarksChoice, 0xb3, kFilledLine, 0xd6};
 constexpr uint32_t kPickers[] = {proto::kOpensStorage, 0x42, 0x43, 0x4a, 0x71, proto::kNamesTown, 0xcf, 0xd1, 0xdd};
 constexpr uint32_t kCards[] = {0x05, 0x25, 0x26, 0x2a, 0x39, 0x4b, 0x57, proto::kPointsAt, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x97, 0xca, 0xd2, 0xda, 0xe1};
 constexpr uint32_t kTownPc[] = {0x31, 0x32, 0x4d, 0xad};   // its pages, its menu, the wait for the menu
@@ -34,7 +34,8 @@ constexpr uint32_t kPoses[] = {0x0d, 0x5e, 0x63};
 // on with the player standing there: that game runs it, and the new place comes back with the player's position.
 constexpr uint32_t kPlaces[] = {0x1d, 0xe4};   // one function of the game's for both
 // Only to be seen and heard, but the script waits by the server's own run of it. The waits for music and sounds (0x2d, 0xd0) stay here.
-constexpr uint32_t kAlsoSeen[] = {proto::kSetsFace, proto::kLooksAt, proto::kLookFlag, proto::kShowsEmote, proto::kClearsEmote,
+constexpr uint32_t kAlsoSeen[] = {proto::kHoldsItem, proto::kDropsHeld,
+                                  proto::kSetsFace, proto::kLooksAt, proto::kLookFlag, proto::kShowsEmote, proto::kClearsEmote,
                                   proto::kStartsMusic, proto::kStopsMusic, proto::kPartEffect, proto::kPlaysSound, proto::kStopsSound,
                                   proto::kMixesSound, proto::kClearsFace, proto::kShowsEffect, proto::kFadesOne, proto::kSceneLightPreset,
                                   proto::kSceneLightPresetOff, proto::kSceneLight, proto::kWorldEffect, proto::kFadesOthers, proto::kActorEffect};

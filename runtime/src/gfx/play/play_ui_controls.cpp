@@ -283,32 +283,43 @@ std::string input_button_text(const Binding& b, bool waiting) {
     return name.empty() ? "?" : name;
 }
 
-// The quit key ([quit] key): opens the "Close the game?" prompt and never reaches the game. Part of the working copy.
-void quit_key_group(UiHost& host, Page& p) {
-    ImGui::SeparatorText("Quit shortcut");
-    const std::string key = p.edit.quit.key.kind == InKind::Key ? input_name(p.edit.quit.key) : std::string();
-    ImGui::Text("Quit key: %s", key.empty() ? "none" : key.c_str());
+// A key of play mode's own ([quit] key, [report] key), which never reaches the game: its name, Change and Clear. Part of the working copy.
+void own_key_row(UiHost& host, Page& p, const char* label, InputId& key, const char* about) {
+    ImGui::PushID(label);
+    const std::string name = key.kind == InKind::Key ? input_name(key) : std::string();
+    ImGui::Text("%s: %s", label, name.empty() ? "none" : name.c_str());
     ImGui::SameLine();
-    if (ImGui::Button("Change##quit_key")) {
+    if (ImGui::Button("Change")) {
         stop_rebind(host, p);
         stop_fps_capture(host, p);
         set_notice(p, "", false);
-        p.quit_capture = true;
+        p.key_capture = &key;
         host.begin_capture();
     }
     ImGui::SameLine();
-    ImGui::BeginDisabled(p.edit.quit.key.kind == InKind::None);
-    if (ImGui::Button("Clear##quit_key")) {
-        if (p.quit_capture) stop_rebind(host, p);
-        p.edit.quit.key = {};
+    ImGui::BeginDisabled(key.kind == InKind::None);
+    if (ImGui::Button("Clear")) {
+        if (p.key_capture == &key) stop_rebind(host, p);
+        key = {};
         mark(p);
     }
     ImGui::EndDisabled();
-    if (p.quit_capture) {
+    if (p.key_capture == &key) {
         ImGui::SameLine();
         ImGui::TextDisabled("press a keyboard key...");
     }
-    tip("A keyboard key that asks \"Close the game?\". The key never reaches the game. The gamepad's combination is on the Gamepad tab.");
+    tip(about);
+    ImGui::PopID();
+}
+
+void own_keys_group(UiHost& host, Page& p) {
+    ImGui::SeparatorText("Quit shortcut");
+    own_key_row(host, p, "Quit key", p.edit.quit.key,
+                "A keyboard key that asks \"Close the game?\". The key never reaches the game. The gamepad's combination is on the Gamepad tab.");
+    if (!host.can_report()) return;
+    ImGui::SeparatorText("Report a bug");
+    own_key_row(host, p, "Report key", p.edit.report.key,
+                "A keyboard key that opens Report a bug. The key never reaches the game. When it also opens this menu, a second press comes here.");
 }
 
 void bindings_tab(UiHost& host, Page& p) {
@@ -356,7 +367,7 @@ void bindings_tab(UiHost& host, Page& p) {
             }
             if (clicked) {
                 stop_fps_capture(host, p);
-                p.quit_capture = false;
+                p.key_capture = nullptr;
                 set_notice(p, "", false);
                 p.rebind = row;
                 host.begin_capture();
@@ -417,7 +428,7 @@ void bindings_tab(UiHost& host, Page& p) {
         b.ms = 0;
         p.edit.bindings.push_back(b);
         stop_fps_capture(host, p);
-        p.quit_capture = false;
+        p.key_capture = nullptr;
         set_notice(p, "", false);
         p.rebind = static_cast<int>(p.edit.bindings.size()) - 1;
         host.begin_capture();
@@ -437,7 +448,7 @@ void bindings_tab(UiHost& host, Page& p) {
     }
     ImGui::TextWrapped("Click an input and press the key or mouse button (or turn the wheel) to bind it, Escape cancels. "
                        "Bindings of a context win over the 'all' layer for the same input. Action 'none' switches an input off in that context.");
-    quit_key_group(host, p);
+    own_keys_group(host, p);
 }
 
 // ---- Switch layout ------------------------------------------------------------------------------------------------------------------

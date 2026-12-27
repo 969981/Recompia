@@ -12,6 +12,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/client/pkp_world_own_player.h"
+#include "world/client/pkp_world_worn.h"
 #include "world/shared/pkp_world_domains.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
@@ -29,6 +30,7 @@ std::mutex g_mu;
 std::deque<std::pair<uint64_t, proto::FieldDelta>> g_fields_in;   // with their place among the server's messages
 std::optional<uint16_t> g_rejected_pp;   // do not replay a failed value on later PlayerData updates
 std::optional<uint16_t> g_pending_pp;   // wait for the terminal's own body to be remade and placed
+std::vector<uint8_t> g_pending_meal;    // the stored meal block of a join or travel: written with the points
 // game thread
 bool g_was_up = false;
 uint32_t g_last_field_seq = 0;
@@ -76,17 +78,6 @@ void fill_host_copies(uint64_t root) {
     }
 }
 
-// The run [at, at + n) was written: creatures whose worn things lie in it are drawn again.
-void draw_worn(uint32_t at, size_t n) {
-    if constexpr (L::kWornSize != 0) {
-        const uint32_t from = std::max(at, L::kWorn), to = std::min(at + static_cast<uint32_t>(n), L::kWorn + L::kCharaCount * L::kWornSize);
-        if (from >= to) return;
-        const uint32_t first = (from - L::kWorn) / L::kWornSize, end = (to - L::kWorn + L::kWornSize - 1) / L::kWornSize;
-        const size_t marked = residents::redraw_worn(g_base, first, end);
-        NXLOG_I(kTag, "shared: what creatures %u..%u wear changed: %zu standing here are drawn again", first, end - 1, marked);
-    }
-}
-
 // Refresh the creature whose accessory hangs on kStoryHatBit only when that bit changes.
 void draw_story_hat(::Ctx* c, uint64_t root, uint32_t at, size_t n, uint8_t was) {
     if constexpr (L::kStoryFlags != 0) {
@@ -103,6 +94,15 @@ void draw_story_hat(::Ctx* c, uint64_t root, uint32_t at, size_t n, uint8_t was)
         else
             NXLOG_I(kTag, "shared: story flags 0x%x -> 0x%x: 0 creatures standing here", was, now);
     }
+}
+
+// The object the story lets players move with Strength (L::kEffectMovable), for the log: its part, then the rules for turning it and putting it down.
+uint32_t story_movable(uint64_t root) { return guest::rd<uint32_t>(root + L::kSaveEffectRecord + L::kEffectMovable); }
+
+std::string movable_text(uint32_t v) {
+    char t[64];
+    std::snprintf(t, sizeof t, "part %u (0 = none), rules %u %u", v & 0xffff, v >> 16 & 0xff, v >> 24);
+    return t;
 }
 
 // The counts of today's challenges a run moves, for the log; before the run is written.
@@ -128,6 +128,7 @@ void apply_fields(::Ctx* c, uint64_t root, const proto::FieldDelta& d) {
     size_t bytes = 0, bad = 0;
     std::string chal, daily;
     char t[48];
+    const uint32_t movable_was = story_movable(root);
     for (const proto::FieldRun& r : d.runs) {
         if (!in_shared(r.at, r.bytes.size())) {
             ++bad;
@@ -163,12 +164,14 @@ void apply_fields(::Ctx* c, uint64_t root, const proto::FieldDelta& d) {
         }
         write_host_copy(root, r.at, r.bytes.data(), r.bytes.size());
         if (g_write_observer) g_write_observer(r.at, r.bytes.size());
-        draw_worn(r.at, r.bytes.size());
+        worn::written(r.at, r.bytes.size(), (d.flags & proto::kFieldCatchUp) != 0);
         draw_story_hat(c, root, r.at, r.bytes.size(), story_was);
         bytes += r.bytes.size();
     }
     ++g_deltas;
     g_last_field_seq = d.seq;
+    if (const uint32_t now = story_movable(root); L::kStoryFlags != 0 && now != movable_was)
+        NXLOG_I(kTag, "shared: the story lets players move %s, before %s", movable_text(now).c_str(), movable_text(movable_was).c_str());
     g_runs += d.runs.size();
     g_bytes += bytes;
     // A live delta comes every scan with changes: logged when it is a catch-up, changes a challenge or a daily count or refuses a run, else the first 20 and every 100th.
@@ -182,6 +185,7 @@ void apply_fields(::Ctx* c, uint64_t root, const proto::FieldDelta& d) {
 
 void start(uint64_t base) {
     g_base = base;
+    worn::start(base);
     g_was_up = false;
     NXLOG_I(kTag, "shared: on (%zu shared regions, %zu of them also where a visitor's game reads its host's)", std::size(L::kSharedRegions), std::size(L::kHostCopies));
     domains::log_tables("shared");
@@ -191,6 +195,7 @@ void set_write_observer(WriteObserver fn) { g_write_observer = fn; }
 void set_save_writer(SaveWriter fn) { g_save_writer = fn; }
 
 void stop() {
+    worn::stop();
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_base)
         NXLOG_I(kTag, "shared: off: %llu field deltas (%llu runs, %llu bytes) written, %llu runs refused", static_cast<unsigned long long>(g_deltas),
@@ -198,6 +203,7 @@ void stop() {
     g_fields_in.clear();
     g_pending_pp.reset();
     g_rejected_pp.reset();
+    g_pending_meal.clear();
     g_base = 0;
 }
 
@@ -228,10 +234,12 @@ void on_player_data(proto::PlayerData p) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (p.pp != g_rejected_pp) g_rejected_pp.reset();
     g_pending_pp = g_rejected_pp ? std::nullopt : std::optional(p.pp);
+    if (!p.meal.empty()) g_pending_meal = std::move(p.meal);
 }
 
 void on_travel() {
     std::lock_guard<std::mutex> lk(g_mu);
+    g_pending_meal.clear();
     g_pending_pp.reset();
     g_rejected_pp.reset();
 }
@@ -251,16 +259,25 @@ void game_frame(::Ctx* c, bool stage_up, int member, ApplyPP& apply_pp) {
     }
     if (!g_was_up) {
         fill_host_copies(root);
-        draw_worn(L::kWorn, L::kCharaCount * L::kWornSize);   // creatures made before their host's copy stood
+        worn::world_up();   // also for creatures made before their host's copy stood
         if (L::kStoryFlags != 0) NXLOG_I(kTag, "shared: the world is up: story flags are 0x%x", guest::rd<uint8_t>(root + L::kStoryFlags));
+        if (L::kStoryFlags != 0) NXLOG_I(kTag, "shared: the world is up: the story lets players move %s", movable_text(story_movable(root)).c_str());
     }
     g_was_up = true;
+    worn::game_frame();
     if (pp && member >= 0 && static_cast<unsigned>(member) < players::kSlots && own_player::placed()) {
         const auto own = players::in_slot(g_base, 0);
         if (!own || players::member_index(own) != static_cast<unsigned>(member)) return;
+        std::vector<uint8_t> meal;
         {
             std::lock_guard<std::mutex> lk(g_mu);
             if (g_pending_pp != pp) return;   // superseded or retired by travel meanwhile
+            meal.swap(g_pending_meal);
+        }
+        // Before the points: the report of changes starts once they are applied, and takes this block as its baseline.
+        if (meal.size() == L::kSkillMealBytes) {
+            write_save(root, static_cast<uint32_t>(L::kSaveSkills + L::kSkillMeal), meal.data(), meal.size());
+            NXLOG_I(kTag, "shared: own meal strength restored (%u on)", proto::meal_moves_on(meal));
         }
         const auto live = apply_pp(c, own, *pp);
         if (!live) return;   // no setter ran

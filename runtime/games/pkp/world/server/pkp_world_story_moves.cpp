@@ -2,10 +2,7 @@
 // World server: the story moves a player (pkp_world_story_moves.h).
 #include "world/server/pkp_world_story_moves.h"
 
-#include <algorithm>
-#include <cmath>
 #include <mutex>
-#include <numbers>
 #include <string>
 #include <utility>
 
@@ -18,7 +15,6 @@
 #include "world/server/pkp_world_executor.h"
 #include "world/server/pkp_world_story_players.h"
 #include "world/server/pkp_world_tunnel.h"
-#include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::story_moves {
 namespace {
@@ -27,48 +23,40 @@ using proto::kTag;
 namespace L = layout;
 
 uint64_t g_base = 0;
-bool g_moving = false;   // the game's own step runs from here
 std::mutex g_mu;
 std::vector<Move> g_moves;
 
-bool ours() { return g_base && !g_moving && tunnel::active() && acting::current_slot() < 0; }
+int recipient(std::string* how) {
+    if (const int slot = acting::current_slot(); slot >= 0) {
+        *how = "is acting";
+        return slot;
+    }
+    return story_players::owner(how);
+}
 
-// The game's own step finds the place and puts the server's body there. The player gets the same place.
-int on_to_point(::Ctx* c, uint64_t addr, void*) {
-    if (!ours()) return 0;
-    const uint64_t point = c->x[0], second = c->x[1], degrees = c->x[2];
+// Both story warps have resolved their destination and facing here. Observe the actual
+// call so failed lookups never move a visitor. Leave the native call and its result alone.
+void on_warp(const ::Ctx* c) {
+    if (!g_base || !tunnel::active()) return;
     std::string how;
-    const int who = story_players::owner(&how);
-    if (who < 0) {
-        NXLOG_I(kTag, "story: moves the player to its place %u: nobody is here, only the server's body goes", static_cast<unsigned>(point & 0xffff));
-        return 0;
-    }
-    g_moving = true;
-    const bool found = (guest::call(c, addr, point, second, degrees) & 1) != 0;
-    g_moving = false;
-    c->x[0] = found;
-    const uint64_t body = players::in_slot(g_base, 0);
-    float at[4] = {};
-    if (!found || !body || !players::position(body, at)) {
-        NXLOG_W(kTag, "story: was to move %s to its place %u, but the game does not find that place: the player stays",
-                actions::who_in(static_cast<unsigned>(who)).c_str(), static_cast<unsigned>(point & 0xffff));
-        return 1;
-    }
+    const int who = recipient(&how);
     Move m;
+    if (who < 0 || !guest::read(c->x[1], m.pos, sizeof m.pos)) {
+        NXLOG_I(kTag, "story: warp stays on server (%s)", who < 0 ? "no player here" : "unreadable destination");
+        return;
+    }
     m.slot = static_cast<unsigned>(who);
-    std::copy_n(at, 3, m.pos);
-    m.heading = std::remainder(static_cast<float>(static_cast<int32_t>(degrees)), 360.f) * std::numbers::pi_v<float> / 180.f;
-    NXLOG_I(kTag, "story: moves %s, who %s, to its place %u at %.0f %.0f %.0f, heading %.2f", actions::who_in(m.slot).c_str(), how.c_str(),
-            static_cast<unsigned>(point & 0xffff), m.pos[0], m.pos[1], m.pos[2], m.heading);
+    m.heading = c->v[0].f[0];
+    NXLOG_I(kTag, "story: warp for %s, who %s, to %.0f %.0f %.0f, heading %.2f",
+            actions::who_in(m.slot).c_str(), how.c_str(), m.pos[0], m.pos[1], m.pos[2], m.heading);
     std::lock_guard<std::mutex> lk(g_mu);
     g_moves.push_back(m);
-    return 1;
 }
 
 int on_push(::Ctx* c, uint64_t, void*) {
-    if (!ours()) return 0;
+    if (!g_base || !tunnel::active()) return 0;
     std::string how;
-    const int who = story_players::owner(&how);
+    const int who = recipient(&how);
     if (who < 0) return 0;
     proto::Cue cue;
     cue.kind = proto::CueKind::StoryPush;
@@ -82,15 +70,14 @@ int on_push(::Ctx* c, uint64_t, void*) {
 
 void install(HookSet& hooks, uint64_t base) {
     stop();
-    if (!L::kStoryToPoint) return;
+    if (!L::kStoryCellWarp) return;
     g_base = base;
-    if (!hooks.add_entry(base + L::kStoryToPoint, &on_to_point) || !hooks.add_entry(base + L::kStoryPush, &on_push))
+    if (!hooks.add_entry(base + L::kStoryPush, &on_push))
         NXLOG_E(kTag, "story: a hook of its moves is missing: a player it moves or pushes back stays where they are");
 }
 
 void stop() {
     g_base = 0;
-    g_moving = false;
     std::lock_guard<std::mutex> lk(g_mu);
     g_moves.clear();
 }
@@ -101,3 +88,8 @@ std::vector<Move> take() {
 }
 
 }  // namespace nxrt::games::pkp::world::server::story_moves
+
+// The call in which a story warp puts its own player somewhere (server_story_warp_300.py).
+extern "C" void pkp_story_warp(const ::Ctx* c) {
+    nxrt::games::pkp::world::server::story_moves::on_warp(c);
+}

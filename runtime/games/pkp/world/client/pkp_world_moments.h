@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World client: plays server-forwarded presentation moments (H16, kind 31).
-// Plays dex-registered scenes and learned-recipe notices on the acting client's own screen (slot 0) on the game thread.
+// Plays dex-registered scenes and learned-recipe notices on the acting client's own screen (slot 0), and what a creature shows once
+// (a heart) on every client, on the game thread.
 #pragma once
 #include <cstdint>
 

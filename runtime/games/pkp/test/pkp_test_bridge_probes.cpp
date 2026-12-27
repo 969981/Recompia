@@ -13,7 +13,9 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
+#include "nxrt/frame_limiter.h"
 #include "nxrt/log.h"
+#include "nxrt/play.h"
 #include "ui/pkp_screens.h"
 #include "world/proto/pkp_world_proto.h"
 
@@ -498,6 +500,8 @@ void probes_game_frame(::Ctx* c, uint64_t base) {
 
 bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string& method, const std::string& line, bool* ok_out,
                     std::string* reply_out) {
+    if (dispatch_quests(c, base, role, method, line, ok_out, reply_out)) return true;
+    if (dispatch_staging(c, base, role, method, line, ok_out, reply_out)) return true;
     if (method == "pos") {
         int64_t slot = 0;
         field_int(line, "slot", &slot);
@@ -522,6 +526,13 @@ bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string
                   role.cell(base, static_cast<int>(x), static_cast<int>(y), static_cast<int>(z), &cell, &b2);
         *reply_out = *ok_out ? "{\"block\":" + std::to_string(cell & 0x7ff) + ",\"upper\":" + std::to_string(cell >> 11) + ",\"b2\":" + std::to_string(b2) + "}"
                              : "no loaded cell at x, y, z";
+        return true;
+    }
+    if (method == "quests.open" || method == "quest.why") {
+        int64_t id = 0;
+        const bool valid = method == "quests.open" || (field_int(line, "quest", &id) && id > 0 && id <= layout::kQuestWordCount);
+        *ok_out = valid && role.quests && role.quests(static_cast<unsigned>(id), reply_out);
+        if (!*ok_out) *reply_out = "server only: invalid quest or no current story snapshot";
         return true;
     }
     if (method == "player") {
@@ -681,6 +692,20 @@ bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string
                              {0.f, -1.f}, nullptr, guest::scratch(c));
         NXLOG_I(kTag, "Test bridge weather: id=%lld lock=%d", static_cast<long long>(id), lock ? 1 : 0);
         *reply_out = "{\"id\":" + std::to_string(id) + ",\"lock\":" + b2s(lock) + "}";
+        *ok_out = true;
+        return true;
+    }
+    if (method == "fps") {   // a client without a picture loads faster uncapped and needs few frames after that
+        int64_t limit = 0;
+        field_int(line, "limit", &limit);
+        FrameLimiter* lim = play::limiter();
+        if (!lim || limit < 0) {
+            *reply_out = "fps requires limit >= 0 (0 = uncapped) and play mode";
+            *ok_out = false;
+            return true;
+        }
+        lim->set_target_fps(static_cast<double>(limit));
+        *reply_out = "{\"limit\":" + std::to_string(limit) + "}";
         *ok_out = true;
         return true;
     }

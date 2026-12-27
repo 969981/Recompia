@@ -28,10 +28,13 @@ struct Role {
     // The block and the byte beside it of one cell, in this program's world. False outside the map or in a part that is not loaded.
     bool (*cell)(uint64_t base, int x, int y, int z, uint16_t* cell, uint8_t* b2) = nullptr;
     // Server only: the bag and money of the player in this slot as the server has them, as {"money":n,"slots":[...]}.
+    bool (*quests)(unsigned id, std::string* out_json) = nullptr;
     bool (*server_player)(unsigned slot, std::string* out_json) = nullptr;
     bool (*server_tp)(unsigned slot, const float pos[3], float yaw, std::string* out_msg) = nullptr;
     bool (*server_weather)(unsigned id, bool lock, std::string* out_msg) = nullptr;
     bool (*server_give)(unsigned slot, uint32_t item, uint8_t count, std::string* out_msg) = nullptr;
+    // Server only: the part of pkp_test_bridge_staging.cpp that needs the server's own modules (pkp_test_bridge_server.cpp).
+    bool (*server_stage)(::Ctx* c, uint64_t base, const std::string& method, const std::string& line, std::string* out) = nullptr;
     void (*on_logic_violation)(const char* detail, uint64_t fn_rel) = nullptr;
 };
 

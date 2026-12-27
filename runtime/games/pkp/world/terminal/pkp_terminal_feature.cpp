@@ -30,13 +30,14 @@
 #include "world/shared/pkp_world_creature_store.h"
 #include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_ledger.h"
+#include "world/shared/pkp_world_map_walk.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
 #include "world/shared/pkp_world_trip.h"
 #include "world/terminal/pkp_terminal_album.h"
 #include "world/terminal/pkp_terminal_box.h"
 #include "world/terminal/pkp_terminal_bubble_log.h"
-#include "world/terminal/pkp_terminal_build_bubble.h"
+#include "world/terminal/pkp_terminal_camera.h"
 #include "world/terminal/pkp_terminal_carry.h"
 #include "world/terminal/pkp_terminal_character.h"
 #include "world/terminal/pkp_terminal_client.h"
@@ -207,7 +208,6 @@ void install(const FeatureInstall& in) {
     world::terminal::town_name::start(in.base);
     wc::state_check::set_unsent_edit(&world::terminal::box::unsent_edit);
     wc::shared::set_save_writer(&world::terminal::wall::write_save);
-    if (ported(Part::Buildings)) world::terminal::build_bubble::start(in.base);
     if (ported(Part::Talks)) world::terminal::bubbles::start(in.base);
     if (ported(Part::Talks)) world::terminal::bubble_log::start(in.base);
     world::terminal::input::start(in.base);
@@ -219,6 +219,7 @@ void install(const FeatureInstall& in) {
     if (ported(Part::Items)) world::terminal::item_search::install(in.hooks, in.base);
     world::terminal::album::start(in.base);
     world::terminal::handy_bag::start(in.base);
+    world::terminal::camera::start(in.base);
     if (ported(Part::Travel)) world::terminal::leave::install(in.hooks, in.base);
     if (ported(Part::Follow)) world::terminal::follow::install(in.hooks, in.base);
     world::terminal::hud::clear();
@@ -306,6 +307,7 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Quests)) world::terminal::request_bubbles::game_frame(c, up);   // after this frame's records
     if (ported(Part::Items)) world::terminal::menu::game_frame(c, up);
     if (ported(Part::Talks) || ported(Part::Shop)) world::terminal::pc::game_frame(c, up);
+    world::map_walk::game_frame(c, s.base, up);   // the map is the world's: the others' ground shows here at once
     world::terminal::town_name::game_frame();
     wc::state_check::game_frame(up, world::terminal::tunnel::active());   // reads only, after all of the above was applied
     // Input (including native 0x8d Bag open), and block outline / ability presentation
@@ -316,11 +318,11 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Abilities)) world::terminal::pp::game_frame(up);
     world::terminal::character::game_frame(c, s.base, up);
     if (ported(Part::Talks)) world::terminal::notice::game_frame(c, up);
-    if (ported(Part::Buildings)) world::terminal::build_bubble::game_frame(c, up);
     if (ported(Part::Talks)) world::terminal::bubbles::game_frame(c, up);
     if (ported(Part::Talks)) world::terminal::bubble_log::game_frame(c, up);
     world::terminal::album::game_frame(c, up);
     world::terminal::handy_bag::game_frame(up);
+    world::terminal::camera::game_frame(c, up);
     world::terminal::hud::game_frame(c, s.base, up);
 }
 
@@ -347,13 +349,13 @@ void remove() {
         world::terminal::habitats::stop();
         world::terminal::daily_finds::stop();
         world::terminal::input::stop();
-        world::terminal::build_bubble::stop();
         world::terminal::bubbles::stop();
         world::terminal::bubble_log::stop();
         world::terminal::talk_screen::stop();
         world::terminal::pp::stop();
         world::terminal::album::stop();
         world::terminal::handy_bag::stop();
+        world::terminal::camera::stop();
         world::terminal::carry::stop();
         world::terminal::character::stop();
         world::terminal::tunnel::stop();

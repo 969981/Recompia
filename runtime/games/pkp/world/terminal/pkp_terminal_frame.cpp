@@ -23,6 +23,7 @@
 #include "world/shared/pkp_world_trip.h"
 #include "world/terminal/pkp_terminal_puppets.h"
 #include "world/terminal/pkp_terminal_return_home.h"
+#include "world/terminal/pkp_terminal_talk_screen.h"
 #include "world/terminal/pkp_terminal_wall.h"
 
 namespace nxrt::games::pkp::world::terminal::frame {
@@ -497,8 +498,13 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
             const uint32_t rnow = guest::rd<uint32_t>(r0 + L::kRunnerNow);
             const uint32_t rnext = guest::rd<uint32_t>(r0 + L::kRunnerNext);
             const bool playing = pending != 0 || rnow < L::kRunnerIdleFrom || rnext < L::kRunnerIdleFrom;
-            if constexpr (L::kQueueStep != 0) guest::call(c, g_base + L::kQueueStep, evq);
-            if (playing) guest::call(c, g_base + L::kRunnerTick, r0);
+            // A command of a talk may have the runner: it is no event of this game's then, and none may start in it.
+            const bool lent = talk_screen::holds_runner();
+            if constexpr (L::kQueueStep != 0) {
+                if (lent) talk_screen::queue_step(c, evq);
+                else guest::call(c, g_base + L::kQueueStep, evq);
+            }
+            if (playing && !lent) guest::call(c, g_base + L::kRunnerTick, r0);
             // Inspect the runner after the queue step. A cancelled choice or a refused offer never reaches this event.
             const auto now = guest::rd<uint32_t>(r0 + L::kRunnerNow), next = guest::rd<uint32_t>(r0 + L::kRunnerNext);
             const auto event = guest::rd<uint16_t>(r0 + L::kRunnerEvent);

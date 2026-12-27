@@ -100,6 +100,14 @@ std::string command(const std::string& arg) {
     return "abilities: give 'all', 'set <id>', 'clear <id>' (id 1..249), 'learn <move>' (1..60) or 'show'";
 }
 
+Learn learn(::Ctx* c, unsigned move, bool event) {
+    const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
+    if (!root || !move || move > L::kMoveMaxId) return Learn::Failed;
+    if (knows(root, move)) return Learn::Known;
+    guest::call(c, g_base + L::kMoveLearn, root + L::kMoveLearnSelf, move, event ? 1 : 0, 0, 0, guest::scratch(c));
+    return knows(root, move) ? Learn::Learned : Learn::Failed;
+}
+
 void game_frame(::Ctx* c, bool stage_up) {
     if (!g_base || !stage_up) return;
     std::vector<uint16_t> want;
@@ -118,17 +126,13 @@ void game_frame(::Ctx* c, bool stage_up) {
     for (uint16_t v : want) {
         const unsigned id = v & 0xff, mode = v >> 8;
         if (mode == 3) {
-            if (knows(root, id)) {
-                ++already;
-                continue;
-            }
-            // The game's move learn, quiet (no "learned a move" scene on the server): it sets the learned bit and fills the wheel.
-            guest::call(c, g_base + L::kMoveLearn, root + L::kMoveLearnSelf, id, 0, 0, 0, guest::scratch(c));
-            if (knows(root, id)) {
-                ++changed;
-                NXLOG_I(kTag, "abilities: move %u learned by the console", id);
-            } else {
-                NXLOG_W(kTag, "abilities: move %u: the game's move learn left it unlearned", id);
+            switch (learn(c, id, false)) {   // quiet: no "learned a move" event for anyone
+                case Learn::Known: ++already; break;
+                case Learn::Learned:
+                    ++changed;
+                    NXLOG_I(kTag, "abilities: move %u learned by the console", id);
+                    break;
+                case Learn::Failed: NXLOG_W(kTag, "abilities: move %u: the game's move learn left it unlearned", id); break;
             }
             continue;
         }

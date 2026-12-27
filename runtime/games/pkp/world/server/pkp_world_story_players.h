@@ -30,6 +30,8 @@ bool here(unsigned slot);
 // Its body is there from the join on. The story's questions find it from its first moment in the world that counts until it leaves the seat,
 // also on the way to another place.
 void seat(unsigned slot, bool seated, bool in_world, bool choosing, double now_s);
+// Main thread: the same position report carries the camera ray, when available.
+void camera(unsigned slot, const float eye[3], const float dir[3], bool present);
 // Main thread: the liquid this seat's player holds, by their own game, 0 none.
 void holds(unsigned slot, uint16_t item);
 inline constexpr double kSettleSeconds = 3.0;

@@ -38,6 +38,8 @@ void placed(const ::Ctx* c);
 void scene(::Ctx* c, uint64_t base);
 // The hit of an ability on the creature `chara` the wall is about to cut: x1 who hit, w4 the move, w6 the kind of hit, w7 a flag.
 void hit(::Ctx* c, uint64_t base, uint32_t chara);
+// This player's meal teaches a move the world does not know yet: the server learns it and shows this player the event. Any thread.
+void learned(uint32_t move);
 // The player pressed a computer. In a free-build town without its introduction the server is asked to play it.
 void computer_pressed(uint64_t base);
 // The player pressed the machine behind the card reader's door, and this game is about to queue its talk. True: the server plays it instead.

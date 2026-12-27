@@ -59,7 +59,8 @@ proto::GameEvent forget() { return event_of(0, {}); }
 void log(::Ctx* c, uint16_t id, const stands::Record& r) {
     uint16_t owner = 0;
     const int n = stands::laid_out(c, g_base, r, &owner);
-    NXLOG_I(kTag, "stand: creature 0x%x, %s; here %d goods laid out for creature 0x%x", id, stands::text(r).c_str(), n, owner);
+    NXLOG_I(kTag, "stand: creature 0x%x, %s; here %d goods laid out for creature 0x%x; %s", id, stands::text(r).c_str(), n, owner,
+            residents::worn_text(g_base, residents::actor_by_id(g_base, id)).c_str());
 }
 
 // The event's answer that keeps traders from looking for the Pokemon Center: 0 also when the game has no event manager yet.

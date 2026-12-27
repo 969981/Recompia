@@ -12,11 +12,13 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
+#include "world/server/pkp_world_arrival.h"
 #include "world/server/pkp_world_tunnel.h"
 #include "world/shared/pkp_world_covers.h"
 #include "world/shared/pkp_world_habitats.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_shelves.h"
+#include "world/shared/pkp_world_state_events.h"
 
 namespace nxrt::games::pkp::world::server::habitat_sync {
 namespace {
@@ -29,7 +31,9 @@ using proto::kTag;
 constexpr uint32_t kFirstFind = L::kHabitatRows + L::kArrivalRows, kFirstBuried = kFirstFind + L::kFindRows,
                    kFirstCover = kFirstBuried + L::kRelicCount, kFirstShelf = kFirstCover + L::kCoverRows,
                    kFirstContest = kFirstShelf + L::kShelfRows, kFirstTram = kFirstContest + L::kContestParts,
-                   kFirstPhotoSlot = kFirstTram + L::kTramRows, kAll = kFirstPhotoSlot + L::kPhotoSlotRows;
+                   kFirstPhotoSlot = kFirstTram + L::kTramRows, kFirstCenterLook = kFirstPhotoSlot + L::kPhotoSlotRows,
+                   kFirstState = kFirstCenterLook + L::kCenterLookRows,
+                   kAll = kFirstState + state_events::kRows;
 // After those the rooms of buildings: changes only, a player who joins makes them from the save.
 constexpr uint32_t kRows = kAll + L::kBuildingSaveCount;
 constexpr uint32_t kSnapshotRowsPerFrame = 64;
@@ -67,23 +71,33 @@ std::pair<uint8_t, uint16_t> row_of(uint32_t i) {
          : i < kFirstContest    ? std::pair{L::kGameEventShelf, static_cast<uint16_t>(i - kFirstShelf)}
          : i < kFirstTram       ? std::pair{L::kGameEventContest, static_cast<uint16_t>(i - kFirstContest)}
          : i < kFirstPhotoSlot  ? std::pair{L::kGameEventTram, static_cast<uint16_t>(i - kFirstTram)}
-         : i < kAll             ? std::pair{L::kGameEventPhotoSlot, static_cast<uint16_t>(i - kFirstPhotoSlot)}
+         : i < kFirstCenterLook ? std::pair{L::kGameEventPhotoSlot, static_cast<uint16_t>(i - kFirstPhotoSlot)}
+         : i < kFirstState      ? std::pair{L::kGameEventCenterLook, static_cast<uint16_t>(i - kFirstCenterLook)}
+         : i < kAll             ? state_events::at(i - kFirstState)
                                 : std::pair{L::kGameEventRoom, static_cast<uint16_t>(i - kAll)};
 }
 
 uint32_t index_of(uint8_t event, uint32_t row) {
+    if (state_events::rows(event)) return kFirstState + state_events::index(event, row);
     return row + (event == L::kGameEventHabitat ? 0 : event == L::kGameEventArrival ? L::kHabitatRows : event == L::kGameEventFind ? kFirstFind
                   : event == L::kGameEventBuried ? kFirstBuried : event == L::kGameEventCover ? kFirstCover
                   : event == L::kGameEventShelf ? kFirstShelf : event == L::kGameEventContest ? kFirstContest
                   : event == L::kGameEventTram ? kFirstTram
-                  : event == L::kGameEventPhotoSlot ? kFirstPhotoSlot : kAll);
+                  : event == L::kGameEventPhotoSlot ? kFirstPhotoSlot
+                  : event == L::kGameEventCenterLook ? kFirstCenterLook : kAll);
 }
 
 // x1 = event, x2 = row, x3 = part number. Only noted: the game may change the row after this.
 int on_raise(::Ctx* c, uint64_t, void*) {
     const uint32_t event = static_cast<uint32_t>(c->x[1]);
     const uint32_t row = static_cast<uint32_t>(event == L::kGameEventContest && L::kContestParts ? c->x[3] : c->x[2]);   // the contest's rows are its parts
-    if (event > 0xff || row >= hb::rows(static_cast<uint8_t>(event)) || !tunnel::active()) return 0;
+    if (event > 0xff || row >= hb::rows(static_cast<uint8_t>(event)) || !tunnel::active()) {
+        static thread_local unsigned counts[256]{};
+        if (const auto n = ++counts[event & 255]; n <= 3 || !(n & (n - 1)))
+            NXLOG_W(kTag, "story habitat drop event=%u row=%u reason=%s count=%u", event, row,
+                    !tunnel::active() ? "inactive" : event > 255 || !hb::rows(static_cast<uint8_t>(event)) ? "unlisted" : "bad row", n);
+        return 0;
+    }
     if (event == L::kGameEventRoom && static_cast<uint32_t>(c->x[3]) != 0) return 0;   // the house's own record comes with the shared state
     std::lock_guard<std::mutex> lk(g_mu);
     g_raised.insert(index_of(static_cast<uint8_t>(event), row));
@@ -113,6 +127,13 @@ void add_changes(::Ctx* c, const std::set<uint32_t>& raised, std::vector<items_s
             NXLOG_I(kTag, "covers: row %u: object %u (0 = gone), to %u players", unsigned(m.row), unsigned(covers::object_in(m.data)), to);
             continue;
         }
+        if (state_events::rows(m.event)) {   // brightness and humidity change all day
+            static std::array<unsigned, 256> lines{};   // game thread
+            if (const unsigned n = ++lines[m.event]; n <= 20 || n % 50 == 0)
+                NXLOG_I(kTag, "state: change %u of %s row %u: %s, to %u players", n, hb::name(m.event), unsigned(m.row),
+                        state_events::text(m.event, m.data).c_str(), to);
+            continue;
+        }
         if (++g_changes <= 60 || g_changes % 20 == 0 || m.event == L::kGameEventTram)
             NXLOG_I(kTag, "habitats: change %llu: %s row %u, %zu bytes, to %u players", static_cast<unsigned long long>(g_changes),
                     hb::name(m.event), unsigned(m.row), m.data.size(), to);
@@ -137,8 +158,9 @@ void add_changes(::Ctx* c, const std::set<uint32_t>& raised, std::vector<items_s
         }
         if (m.event != L::kGameEventArrival) continue;
         if (const hb::Arrival a = hb::arrival(g_base, m.row); a.creature)
-            NXLOG_I(kTag, "habitats: creature %u waits in shaking grass row %u, habitat %u at cell %u %u %u", unsigned(a.creature), unsigned(m.row),
-                    a.habitat, unsigned(a.cell[0]), unsigned(a.cell[1]), unsigned(a.cell[2]));
+            NXLOG_I(kTag, "habitats: creature %u waits in shaking grass row %u, habitat %u at cell %u %u %u; befriended %d, %s", unsigned(a.creature), unsigned(m.row),
+                    a.habitat, unsigned(a.cell[0]), unsigned(a.cell[1]), unsigned(a.cell[2]), int(arrival::friend_of_any(c, g_base, a.creature)),
+                    arrival::home_text(g_base, a.creature).c_str());
     }
 }
 

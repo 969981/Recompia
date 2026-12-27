@@ -605,6 +605,10 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
         std::vector<uint8_t> relay_payload;
         const bool item_request = net_codec::is_item_request(pkt.type_hash);
         uint16_t made_recipe = 0, made_count = 0;   // a workbench order
+        uint8_t cook_recipe = 0;                    // a cooking request
+        uint16_t cook_times = 0;
+        bool cook_double = false;
+        uint16_t trade_creature = 0;                // a trade at a creature's stand
         std::optional<item_search::Question> question;
         bool newly_got = true;                      // what this request gets the player counts for "collect" goals
         auto before_recv = [&](uint64_t msg, std::string* why) -> bool {
@@ -655,6 +659,12 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
                     made_recipe = guest::rd<uint16_t>(body + L::kResUseCraftRecipeBodyOff);
                     made_count = guest::rd<uint16_t>(body + L::kResUseCraftCountBodyOff);
                 }
+                if (kind == L::kResUseCook) {
+                    cook_recipe = guest::rd<uint8_t>(body + L::kResUseCookRecipeBodyOff);
+                    cook_times = guest::rd<uint16_t>(body + L::kResUseCookTimesBodyOff);
+                    cook_double = guest::rd<uint32_t>(body + L::kResUseWorldItemFlagsBodyOff) & L::kResUseCookDouble;
+                }
+                if (kind == L::kResUseStandTrade) trade_creature = guest::rd<uint16_t>(body + L::kResUseTradeActorBodyOff);
                 return admission::item(s.base, slot, pkt, msg, slot_loaded[slot] ? &slot_bags[slot] : nullptr, why);
             }
             if (pkt.type_hash == L::kMsgHashReqRoom) {
@@ -813,6 +823,8 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
         }
         poll_drops = true;
         if (made_recipe && g_scope.accepted) records->crafted(slot, made_recipe, made_count);
+        if (cook_recipe && g_scope.accepted) records->cooked(slot, cook_recipe, cook_times, cook_double);
+        if (trade_creature && g_scope.accepted) records->traded(slot, trade_creature);
         records->collected(slot);
         bool bag_changed = false;
         // After a yes the player's game holds a later refusal's bag back until this answer's bag is there (item_requests::mark_record_pending).

@@ -25,6 +25,7 @@
 #include "world/shared/pkp_world_item_out.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
+#include "world/shared/pkp_world_search.h"
 #include "world/shared/pkp_world_text_args.h"
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_notice.h"
@@ -621,10 +622,19 @@ bool step(::Ctx* c, uint64_t base, const proto::Present& p) {
     }
     if (p.type == T::End && !p.talk) {
         NXLOG_I(kTag, "talk: the server refused the ask for creature %u: %s", p.chara, p.why.c_str());
-        if (g_ask_s) notice::too_busy("the server refused the ask for a talk");
+        if (g_ask_s && p.value == proto::kEndPlayerTalks) notice::others_busy("another player is talking");
+        else if (g_ask_s) notice::too_busy("the server refused the ask for a talk");
         g_ask_s = 0;
         if (!g_talk) own(false);
         return true;
+    }
+    if (p.type == T::End && p.search != proto::kSearchKept) {
+        uint16_t before = 0;
+        const uint64_t body = players::in_slot(base, 0);
+        const bool there = search::read(body, &before);
+        if (there) search::write(body, p.search);
+        NXLOG_I(kTag, "talk: talk %u changed this player's search: creature %u -> %u (0: none)%s", p.talk, before, p.search,
+                there ? "" : ", NOT written: no own body here");
     }
     if (!g_talk || p.talk != g_talk) {
         NXLOG_W(kTag, "talk: %s %u of talk %u dropped: this player is in talk %u", proto::present_name(p.type), p.seq, p.talk, g_talk);
@@ -802,6 +812,7 @@ struct Inspect {
     double since_s = 0;   // 0: none
 };
 Inspect g_inspect;
+Inspect g_plate;   // the talk about food on a plate, until the talk line is free
 constexpr double kInspectSeconds = 120.0;
 
 void send_ask(uint64_t base, uint16_t actor, proto::Intent in) {
@@ -813,7 +824,9 @@ void send_ask(uint64_t base, uint16_t actor, proto::Intent in) {
     if (g_line_busy.load(std::memory_order_relaxed))
         NXLOG_I(kTag, "talk: press at actor 0x%x: the talk line is taken by somebody else, asked anyway", actor);
     const uint64_t creature = residents::actor_by_id(base, actor);
-    const uint32_t chara = creature ? residents::chara_of(base, creature) : L::kCharaCount;
+    // A doll names nobody while Drifloon is not here: the server's scene makes it.
+    const uint32_t nobody = in.swap == proto::Intent::kTalkCraftInspect ? L::kDrifloonChara : L::kCharaCount;
+    const uint32_t chara = creature ? residents::chara_of(base, creature) : nobody;
     if (chara >= L::kCharaCount) {
         NXLOG_W(kTag, "talk: press at actor 0x%x: no creature has that number here, nothing asked", actor);
         return;
@@ -822,11 +835,12 @@ void send_ask(uint64_t base, uint16_t actor, proto::Intent in) {
     in.chara = static_cast<uint16_t>(chara);
     in.actor = actor;
     put_hand(base, &in);
+    search::read(players::in_slot(base, 0), &in.search);   // the server's game cannot know that either
     input::queue_intent(in);
     g_ask_s = now_s();
     own(true);
-    NXLOG_I(kTag, "talk: asked for a talk with creature %u (actor 0x%x); selected bag place %u, item 0x%x, %s", chara, actor, in.bar, in.item,
-            in.count ? "held out" : "not held out");
+    NXLOG_I(kTag, "talk: asked for a talk with creature %u (actor 0x%x); selected bag place %u, item 0x%x, %s; searching for creature %u",
+            chara, actor, in.bar, in.item, in.count ? "held out" : "not held out", in.search);
 }
 }  // namespace
 
@@ -878,6 +892,14 @@ void ask_worn_take(uint64_t base, uint16_t actor) {
     send_ask(base, actor, in);
 }
 
+void ask_plate_food(uint16_t actor, uint32_t item) {
+    proto::Intent in;
+    in.swap = proto::Intent::kTalkPlateFood;
+    in.swap_items[0] = item;
+    NXLOG_I(kTag, "talk: creature actor 0x%x noticed the food 0x%x on a plate%s", actor, item, g_plate.since_s ? "; it replaces the one that waited" : "");
+    g_plate = {in, actor, now_s()};
+}
+
 void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
     if (!c || !base) return;
     std::string why;
@@ -887,13 +909,21 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
     }
     if (why.empty() && !stage_up && (g_talk || g_ask_s || g_held_body || g_hud_until)) why = "the area went away";
     if (!why.empty() && (g_talk || g_ask_s || g_window || g_held_body || g_hud_until)) finish(c, base, stage_up, why.c_str());
-    if (!stage_up || !why.empty()) g_inspect = {};
+    if (!stage_up || !why.empty()) g_inspect = g_plate = {};
     if (!stage_up) return;
     if (g_inspect.since_s && now_s() - g_inspect.since_s > kInspectSeconds) {
         NXLOG_W(kTag, "talk: the tutorial before the question at actor 0x%x is open for %.0f s: the question is dropped", g_inspect.actor, kInspectSeconds);
         g_inspect = {};
     } else if (g_inspect.since_s && !lane_busy(base)) {
         const Inspect next = std::exchange(g_inspect, {});
+        send_ask(base, next.actor, next.in);
+    }
+    if (g_plate.since_s && now_s() - g_plate.since_s > kInspectSeconds) {
+        NXLOG_W(kTag, "talk: the talk line was not free for %.0f s: the talk about food 0x%x on a plate is dropped, put the food there again", kInspectSeconds,
+                g_plate.in.swap_items[0]);
+        g_plate = {};
+    } else if (g_plate.since_s && !g_talk && !g_ask_s && !g_line_busy.load(std::memory_order_relaxed) && !lane_busy(base)) {
+        const Inspect next = std::exchange(g_plate, {});
         send_ask(base, next.actor, next.in);
     }
     if (g_ask_s && now_s() - g_ask_s > kAskSeconds) {

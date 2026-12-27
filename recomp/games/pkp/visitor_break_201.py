@@ -37,7 +37,7 @@ lift = Lift(__file__, sys.argv[1], [
     (0x209084, 0x209084, 0x1f2784),
     (0x209380, 0x209380, 0x1f2a80),
     (0x20a1b4, 0x20a1b4, 0x1f38b4),
-    (0x229b20, 0x229ff4, 0x211de0),
+    (0x229b20, 0x229ff8, 0x211de0),
     (0x22a40c, 0x22a65c, 0x2126c8),
     (0x276c88, 0x276c98, 0x257e44),
     (0x27ede4, 0x27ede4, 0x25af7c),
@@ -51,7 +51,7 @@ lift = Lift(__file__, sys.argv[1], [
     (0x604ac0, 0x604cb8, 0x59d4c0),
     (0x605014, 0x605014, 0x59da10),
     (0x605378, 0x605914, 0x59dd78),
-    (0x605ad8, 0x605ad8, 0x59e4d4),
+    (0x605a84, 0x605ad8, 0x59e480),
     (0x606700, 0x606e88, 0x59f100),
     (0x608700, 0x6087e8, 0x5a1100),
     (0x74d614, 0x74d9c4, 0x6cb454),
@@ -65,18 +65,27 @@ lift = Lift(__file__, sys.argv[1], [
     (0xa9a9f0, 0xa9a9f0, 0x9c1590),
 ])
 v = lift.v
+if lift.version == 300:
+    # The break of a relic that a first hit has loosened. Only traced in 3.0.0.
+    lift.moved.append((0xa4a090, 0xa4a368, 0xa4a090))
 
 # The visitor's role is decided at two sites. Without them the edits below would let the host's part of the game run here.
 lift.once(0x276c88, "nx_site_midhook(c, 0x7100276c98ULL)")
 lift.once(0x14a5a0, "nx_site_midhook(c, 0x710014ae00ULL)")
 
-EDITED = (0x149d80, 0x14a5a0, 0x14ae00, 0x190680, 0x1936f8, 0x193b78, 0x1b4420, 0x209084, 0x229b20, 0x39dd20, 0x471900, 0x472260,
+EDITED = v((0xa4a090,), ()) + (0x149d80, 0x14a5a0, 0x14ae00, 0x190680, 0x1936f8, 0x193b78, 0x1b4420, 0x209084, 0x229b20, 0x39dd20, 0x471900, 0x472260,
           0x476708, 0x604ac0, 0x605378, 0x606700, 0x608700, 0x74d614, 0x77d814, 0x7edd00, 0x7ee5d4, 0xa99c70, 0xa9a9f0)
 
 if lift.version == 300:
     # The feather's Water Gun callback has only been traced in 3.0.0.
     lift.moved.append((0x852018, 0x8521d8, 0x852018))
     EDITED += (0x852018,)
+    # Objects that water takes away or turns into another one, and the step that carries out what they asked for.
+    lift.moved += [(0x7f7b80, 0x7f7fa4, 0x7f7b80), (0x809140, 0x809140, 0x809140), (0x81f5e0, 0x81fc48, 0x81f5e0)]
+    EDITED += (0x7f7b80, 0x81f5e0)
+    # The game's test whether a hit cell can break, for the log only.
+    lift.moved.append((0x452468, 0x452b9c, 0x452468))
+    EDITED += (0x452468,)
 
 # The static terminal target supplies these functions. Never use this archive
 # for the dedicated server, solo executable, or a shared runtime DLL.
@@ -90,21 +99,29 @@ extern "C" bool pkp_leaf_blocked(const Ctx*);
 extern "C" void pkp_leaf_cell(const Ctx*);
 extern "C" void pkp_leaf_end();
 extern "C" bool pkp_leaf_writer(const Ctx*);
-extern "C" void pkp_leaf_result(const Ctx*, uint64_t, const char*);
+extern "C" bool pkp_leaf_result(const Ctx*, uint64_t, const char*);
 extern "C" bool pkp_begin_water(const Ctx*);
+extern "C" bool pkp_begin_spray(const Ctx*);
 extern "C" bool pkp_pending_edit(uint64_t, uint64_t, uint32_t, bool);
 extern "C" bool pkp_take_edit(const Ctx*, uint32_t*, uint64_t*);
 extern "C" bool pkp_begin_till(const Ctx*, uint64_t, uint32_t);
 extern "C" bool pkp_in_till(const Ctx*);
 extern "C" void pkp_end_edit(const Ctx*);
 extern "C" bool pkp_in_water(const Ctx*);
+extern "C" void pkp_water_relic(const Ctx*);
+extern "C" bool pkp_water_broke(const Ctx*);
 extern "C" bool pkp_probe_water(const Ctx*);
 extern "C" void pkp_capture_activation(const Ctx*, uint64_t);
 extern "C" bool pkp_visitor_volume(const Ctx*);
 extern "C" bool pkp_begin_impact(Ctx*);
 extern "C" bool pkp_part_contact(const Ctx*);
+extern "C" void pkp_part_hit(const Ctx*);
 extern "C" void pkp_part_send(const Ctx*, uint64_t, uint64_t);
 extern "C" void pkp_part_replace(const Ctx*, uint64_t);
+extern "C" void pkp_part_queued(const Ctx*, uint64_t);
+extern "C" bool pkp_queued_begin(const Ctx*, uint64_t);
+extern "C" void pkp_queued_end(const Ctx*, bool);
+extern "C" bool pkp_queued_part(const Ctx*);
 extern "C" void pkp_end_impact(Ctx*);
 extern "C" void pkp_break_stop(const Ctx*, const char*, unsigned);
 extern "C" bool pkp_break_leaf(const Ctx*);
@@ -114,6 +131,9 @@ extern "C" void pkp_send_break(const Ctx*);
 extern "C" bool pkp_liquid_begin(const Ctx*);
 extern "C" void pkp_liquid_end(const Ctx*);
 extern "C" bool pkp_break_shown(const Ctx*);
+extern "C" void pkp_cell_asked(const Ctx*);
+extern "C" void pkp_cell_reason(const char*, unsigned);
+extern "C" void pkp_cell_verdict(bool);
 """)
 
 lift.after(0x471900, "x30 = 0x7100471e10ULL;", """
@@ -149,11 +169,9 @@ drops = "if ((uint32_t)x8 != 0) goto L_710047795c;"
 lift.change(0x476708, drops, "if (visitor) goto L_710047795c;\n  " + drops)
 label = "L_7100477b28:"
 lift.change(0x476708, label, label + " if (visitor) goto L_7100477c74;\n ")
-# Keep both ordinary native cell queries (returns 42b754/42b774).
-# Only Cut also needs the two native part eligibility queries.
-for lr in ("476be0", "476c00"):
-    call = f"x30 = 0x7100{lr}ULL;"
-    lift.change(0x476708, call, "if (visitor && !pkp_part_contact(c)) goto L_7100477d20;\n  " + call)
+# Whether the hit cell holds a block or an object is the game's own question. Only its way of objects passes this first test of the object.
+call = "x30 = 0x7100476be0ULL;"
+lift.change(0x476708, call, "if (visitor) pkp_part_hit(c);\n  " + call)
 lift.change(0x476708, "f_710020a1b4(c);", "if (!visitor) f_710020a1b4(c);")
 
 # Keep native register spills around skipped calls. The lifter omits stores
@@ -180,14 +198,12 @@ call = "x30 = 0x7100194148ULL;"
 lift.change(0x193b78, call, "c->x[29] = x29; c->x[31] = x31; " + call)
 lift.after(0x193b78, call, "\n  if (visitor) goto L_71001940f8;")
 
-# Keep the native ordinary part path only within an admitted Cut contact.
-# Exit before alternative world changes and keep the ordinary block path separate.
-lift.change(0x476708, "f_7100478060(c);",
-       "if (!visitor || pkp_part_contact(c)) { c->x[29] = x29; c->x[31] = x31; f_7100478060(c); }")
+# The end of the way of objects. The edits below leave it before it changes the world here.
+lift.change(0x476708, "f_7100478060(c);", "c->x[29] = x29; c->x[31] = x31; f_7100478060(c);")
 # A part that turns into another one, or gives something and stays: the game's writer has a visitor arm that asks the host and changes
 # nothing here. Enter it as an online visitor would. The host's writer records the growth of the new part, so the visitor does not.
 online = "if ((uint32_t)x9 == 0) goto L_71001b4524;"
-lift.change(0x1b4420, online, "const bool visitor = !pkp_terminal_applying() && (pkp_part_contact(c) || pkp_in_water(c));\n  if (visitor) goto visitor_arm;\n  " + online)
+lift.change(0x1b4420, online, "const bool visitor = !pkp_terminal_applying() && (pkp_part_contact(c) || pkp_in_water(c) || pkp_queued_part(c));\n  if (visitor) goto visitor_arm;\n  " + online)
 role = "if (((x8 >> 2) & 1) == 0) goto L_71001b4524;"
 lift.change(0x1b4420, role, role + "\n  visitor_arm:")
 role = "if (((x0 >> 0) & 1) == 0) goto L_71001b464c;"
@@ -202,7 +218,7 @@ lift.change(0x193b78, "f_7100149d80(c);",
        "c->x[29] = x29; c->x[31] = x31; f_7100149d80(c); if (visitor) goto L_71001940f8;")
 entry = "if (nx_hook_entry(c, 0x7100149d80ULL)) return;"
 lift.change(0x149d80, entry, """const bool visitor = !pkp_terminal_applying();
-  if (visitor && (!pkp_part_contact(c) || c->x[30] != 0x7100193d3cULL)) return;
+  if (visitor && !pkp_queued_part(c) && (!pkp_part_contact(c) || c->x[30] != 0x7100193d3cULL)) return;
   if (!visitor && nx_hook_entry(c, 0x7100149d80ULL)) return;""")
 mode = "if (((x8 >> 1) & 1) != 0) goto L_710014a13c;"
 lift.change(0x149d80, mode, "if (visitor) x8 = (x8 & ~2ULL) | 4ULL;\n  " + mode)
@@ -265,8 +281,14 @@ lift.change(0x608700, entry, entry + """
     ~WaterEnd() { pkp_end_edit(ctx); }
   } water_end{c};""")
 lift.change(0x608700, "f_710039dd20(c);", "f_710039dd20(c); goto L_71006087e8;")
-for function in (0x39dd20, 0x190680):
-    lift.enter(function, "\n  const bool water = pkp_in_water(c);")
+# Water of the own body that no Water Gun action throws (as a Pokemon) opens its scope here, for this one step.
+lift.enter(0x39dd20, """
+  struct SprayEnd {
+    const Ctx* ctx;
+    ~SprayEnd() { if (ctx) pkp_end_edit(ctx); }
+  } spray_end{pkp_begin_spray(c) ? c : nullptr};
+  const bool water = pkp_in_water(c);""")
+lift.enter(0x190680, "\n  const bool water = pkp_in_water(c);")
 
 # Only admit callbacks whose activation goes through the visitor sender below.
 call = "x30 = 0x710039e194ULL;"
@@ -279,6 +301,17 @@ if lift.version == 300:
     # A visitor skips both host-only effects after the request and returns through the normal success path.
     lift.after(0x852018, "x30 = 0x7100852190ULL;", " if (pkp_probe_water(c)) goto water_sent;")
     lift.after(0x852018, "x30 = 0x71008521d8ULL;", "\nwater_sent:")
+    # Mud, and the other objects of its class, put their own removal or change into the game's list and may change the ground below. The
+    # next step of the objects works that list off through the two part writers, whose visitor arms ask the host. The action is over by
+    # then, so its number is kept with the entry. A lamp's switch (kind 0x1c6) reads and starts more here and keeps to the way it had.
+    other += " && x8 != 0x710081f5e0ULL"
+    lift.enter(0x81f5e0, "\n  const bool water = pkp_in_water(c);")
+    lift.change(0x81f5e0, "L_710081f6a0:", "L_710081f6a0: if (water) goto L_710081f610;\n ")
+    for lr in ("81f770", "81f80c", "81fac0", "81fb8c", "81fc48"):
+        lift.change(0x81f5e0, "f_7100809140(c);", "f_7100809140(c); if (water) pkp_part_queued(c, c->x[19]);", line=f"x30 = 0x7100{lr}ULL;")
+    for lr, writer in (("7f7ef0", "f_71001b4420(c);"), ("7f7fa4", "f_7100149d80(c);")):
+        lift.change(0x7f7b80, writer, "{ const bool own = pkp_queued_begin(c, x29 - 16); " + writer + " pkp_queued_end(c, own); }",
+                    line=f"x30 = 0x7100{lr}ULL;")
 lift.change(0x39dd20, callback, "if (water && " + other + ") goto L_710039e79c; " + callback)
 # From there the worker goes on as it is: an object in the way passes the water to the ground below it, and is watered itself when that
 # ground takes none.
@@ -308,7 +341,18 @@ lift.change(0x1936f8, gate, "if (probe) x8 = (x8 & ~2ULL) | 4ULL;\n  " + gate)
 lift.change(0x1936f8, "f_710027ede4(c);", "if (probe) c->x[0] = 0; else f_710027ede4(c);", line="x30 = 0x7100193834ULL;")
 lift.change(0x1936f8, "f_71002f70a0(c);",
        "if (probe) { pkp_capture_activation(c, x31); goto L_71001938a4; } else f_71002f70a0(c);")
-for target, dest in (("39e7c4", "39e898"), ("39e8e8", "39e9e4")):
+# A loosened relic in the way of the water breaks. The game's own break runs and asks the server; the rumble and the tip that follow come
+# only once it was asked. The drop, the block and the find stay with the server.
+if lift.version == 300:
+    lift.change(0x39dd20, "L_710039e7c4:", "L_710039e7c4: if (water) pkp_water_relic(c);\n ")
+    call = "x30 = 0x710039e850ULL;"
+    lift.change(0x39dd20, call, "c->x[29] = x29; c->x[31] = x31; " + call)
+    lift.after(0x39dd20, call, "\n  if (water && !pkp_water_broke(c)) goto L_710039e898;")
+    lift.enter(0xa4a090, "\n  const bool water = pkp_in_water(c);")
+    lift.after(0xa4a090, "x30 = 0x7100a4a23cULL;", "\n  if (water) x0 = 1;   // as for a visitor online: no drop from here")
+    lift.change(0xa4a090, "f_7100193b78(c);", "c->x[29] = x29; c->x[31] = x31; f_7100193b78(c);")
+    lift.change(0xa4a090, "f_71000c56e0(c);", "if (!water) f_71000c56e0(c);")
+for target, dest in v((("39e8e8", "39e9e4"),), (("39e7c4", "39e898"), ("39e8e8", "39e9e4"))):
     label = f"L_7100{target}:"
     lift.change(0x39dd20, label, label + f" if (water) goto L_7100{dest};\n ")
 reload_actor = "L_710039e944: {  uint64_t a = x31 + 108ULL; x28 = (uint64_t)(rd32(a));  }"
@@ -352,12 +396,16 @@ resolved = "if (((x0 >> 0) & 1) == 0) goto L_7100190a00;"
 lift.change(0x190680, resolved, resolved + """
   if (water || till) {
     const bool part = rd16(c->x[29] - 8) || rd64(c->x[29] - 16);
-    if (rd8(c->x[22]) != (till ? 3 : 2) || (part && (till || rd16(c->x[29] - 4) || !rd64(c->x[29] - 16)))) goto L_7100190844;
+    if ((rd8(c->x[22]) != (till ? 3 : 2) && !(water && rd8(c->x[22]) == 10)) || (part && (till || rd16(c->x[29] - 4) || !rd64(c->x[29] - 16)))) goto L_7100190844;
     x21 = rd16(c->x[29] - 8);
     goto L_7100190768;
   }""")
 label = "L_7100190808:"
-lift.change(0x190680, label, label + " if (till || (water && !x21)) goto L_7100190844;\n ")
+if lift.version == 300:
+    # An edit that leaves nothing goes through the game's break, whose writer asks the host as well.
+    lift.change(0x190680, "f_7100193b78(c);", "c->x[29] = x29; c->x[31] = x31; f_7100193b78(c);")
+else:
+    lift.change(0x190680, label, label + " if (till || (water && !x21)) goto L_7100190844;\n ")
 other = "if (fx_cc_sub32(F, 0)) goto L_7100190cc4;"
 lift.change(0x190680, other, other + "\n  if (water) goto L_7100190844;")
 lift.change(0x190680, "x30 = 0x7100190d34ULL;", "c->x[29] = x29; c->x[31] = x31; x30 = 0x7100190d34ULL;")
@@ -365,8 +413,11 @@ lift.change(0x190680, "f_710014a5a0(c);",
        "c->x[29] = x29; c->x[31] = x31; f_710014a5a0(c); if (water || till) goto L_7100190800;")
 
 # Leafage visitor route: the first cell and, when the game goes on to them (a
-# charged stronger Leafage), the four around it. Stop behind the last cell, even
-# on a failure result, before the completion notices and use.
+# charged stronger Leafage), the four around it. Behind the last cell the command
+# goes on as the game's own visitor does: when the first cell's request went out,
+# the effect, the "object placed" notice and the ability's use follow, once for
+# the whole command. The rest of that part never reaches the world: the notice is
+# cut and sent to the server, and what the challenge check finds is not counted.
 hook = "if (nx_hook_entry(c, 0x7100604ac0ULL)) return;"
 lift.change(0x604ac0, hook, hook + """
   const int leaf = pkp_leaf_begin(c);
@@ -375,10 +426,10 @@ lift.change(0x604ac0, hook, hook + """
     int active;
     ~LeafEnd() { if (active) pkp_leaf_end(); }
   } leaf_end{leaf};""")
-lift.change(0x604ac0, "L_7100605014:", "L_7100605014: if (leaf) goto L_7100604bd0;\n ")
 lift.enter(0x605378, "\n  pkp_leaf_cell(c);")
 lift.change(0x605378, "f_710014193c(c);", "c->x[29] = x29; c->x[31] = x31; f_710014193c(c);", line="x30 = 0x7100605914ULL;")
-lift.after(0x605378, "x30 = 0x7100605914ULL;", "\n  if (pkp_leaf_active(c)) goto L_7100605ad8;")
+# A planted cell then changes the ground around it. Those are edits of blocks, which this command has no route for, so only they are left out.
+lift.after(0x605378, "x29 + (uint64_t)-44LL; x25 = (uint64_t)(rd16(a));", "\n  if (pkp_leaf_active(c)) goto L_7100605a84;")
 
 # The helper probes even empty cells. Let the game decide whether there
 # is anything to break, refusing at both mutation arms before either runs.
@@ -409,10 +460,26 @@ for label, reason in (("L_7100229d80:", "local refused"), ("L_710022a65c:", "hos
     lift.change(0x229b20, label, label + ' if (leaf) { pkp_leaf_result(c, 0, "' + reason +
            '"); goto L_7100229ff4; }\n ')
 send = "x30 = 0x710022a40cULL;"
+# Behind its own send the game answers "added" (L_7100229ff8 with 1), and the caller takes the ability's use for that.
 lift.change(0x229b20, send, """if (leaf) {
-    pkp_leaf_result(c, x0, "visitor sender");
-    goto L_7100229ff4;
+    if (!pkp_leaf_result(c, x0, "visitor sender")) goto L_7100229ff4;
+    x22 = 1;
+    goto L_7100229ff8;
   }
   """ + send)
+
+# Log only: each test the game's question asks, by name, and its answer. A refused hit never becomes a request, so nothing else shows it.
+if lift.version == 300:
+    ask = 0x452468
+    lift.enter(ask, "\n  pkp_cell_asked(c);")
+    lift.after(ask, "x30 = 0x7100452514ULL;", ' if (x0 & 1) pkp_cell_reason("the area is closed", 0);')
+    lift.after(ask, "goto L_7100452638;", ' pkp_cell_reason("the block never breaks", (uint32_t)x8);')
+    lift.after(ask, "goto L_7100452658;", ' pkp_cell_reason("the hit is too weak for the level", (uint32_t)x8);')
+    # The game names why it keeps a cell in a byte of its own.
+    for lr in ("452920", "452ad4", "452954"):
+        lift.after(ask, f"x30 = 0x7100{lr}ULL;", ' if ((uint32_t)x0) pkp_cell_reason("the cell is kept", rd8(x29 - 8));')
+    lift.after(ask, "x30 = 0x7100452b8cULL;", ' if (x0 & 1) pkp_cell_reason("a body is in the cell", 0);')
+    label = "L_7100452b9c:"
+    lift.change(ask, label, label + " pkp_cell_verdict((uint32_t)x25 != 0);\n ")
 
 lift.save()

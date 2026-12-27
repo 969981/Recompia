@@ -49,7 +49,7 @@ struct Ent {
     proto::Activity activity;   // residents: of the newest state
     uint8_t photo_pose = 0;     // the same
     uint16_t photo_partner = 0;   // the same
-    uint16_t thought = 0;         // the same
+    proto::TalkOffers offers;     // the same
     bool spawned = false;   // a spawn came (a state alone also makes the entry, counted as unspawned)
 };
 struct Pose {
@@ -63,7 +63,7 @@ struct Pose {
     proto::Activity activity;
     uint8_t photo_pose;
     uint16_t photo_partner;
-    uint16_t thought;
+    proto::TalkOffers offers;
     proto::Anim anim;   // of the older sample around the pose's time (the pose and its animation keep the same delay)
 };
 
@@ -146,7 +146,7 @@ bool pose_at(const Ent& e, double t, Pose* p) {
     p->talks = e.talks;
     p->photo_pose = e.photo_pose;
     p->photo_partner = e.photo_partner;
-    p->thought = e.thought;
+    p->offers = e.offers;
     p->have = !e.s.empty();
     if (!p->have) return false;
     const Sample* a = &e.s.front();
@@ -707,7 +707,7 @@ void on_state(const proto::EntityState& st, double now) {
         e.talks = (r.flags & proto::kEntityTalks) != 0;
         e.photo_pose = r.photo_pose;
         e.photo_partner = r.photo_partner;
-        e.thought = r.thought;
+        e.offers = r.offers;
         while (e.s.size() > kKeep) e.s.pop_front();
     }
 }
@@ -882,7 +882,7 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
             }
         }
         set_photo_pose(c, p.key, a, p.photo_pose, p.photo_partner);
-        thoughts::creature(c, g_base, p.key, a, p.thought);
+        thoughts::creature(c, g_base, p.key, a, p.offers);
         set_resident(c, a, p.pos, p.heading);
         float rstep[3] = {};
         if (auto pit = g_res_last_pos.find(p.key); pit != g_res_last_pos.end()) {

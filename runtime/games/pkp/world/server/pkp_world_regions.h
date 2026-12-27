@@ -3,7 +3,7 @@
 // world shares (story and quest flags, requests, recipes and the item and dex histories, abilities, challenges, the shop's stock, the
 // placement records, the containers: layout::kSharedRegions) lives in fixed regions of the save root; the server's game changes them
 // (intents, talks, its own ticks), and every change goes to every client as a FieldDelta.
-//   scan       every kScanFrames game frames the regions are compared with a shadow copy; the changed bytes become runs (gaps of up to
+//   scan       every kScanFrames game frames, or at once when a player waits for a change (scan_soon), the regions are compared with a shadow copy; the changed bytes become runs (gaps of up to
 //              kMergeGap bytes merged), cut into messages of at most kMessageBytes.
 //   hot blocks a kBlock-byte block that changed in kHotScans of the last 16 scans is a counter or a timer the game ticks on its own: from
 //              then on it is sent whole every kHotSendScans (logged once with its offset), so the stream stays small and every player
@@ -49,6 +49,8 @@ struct Out {
     proto::FieldDelta delta;
 };
 std::vector<Out> take();
+// Game thread: a player waits for a change made now, so the next game_frame() scans instead of waiting for its turn.
+void scan_soon();
 uint64_t scans();   // game thread: scans made so far. After one more, take() holds every change made up to now
 
 // The report-only state check (pkp_world_state_check.h): the regions in groups of `group` bytes (a multiple of kBlock), with a bit per block

@@ -30,6 +30,17 @@ void warp(::Ctx* c, uint64_t base, uint64_t ch, const float* pos, bool reset_pla
     guest::call_n<8>(c, base + L::kWarpPlayer, {ch, sp + 0x10, 0, 1, 1, reset_plan ? 1u : 0u, 0, 0}, sp);
 }
 
+// Before a body is deleted at the frame step. The creatures' path searches still run then and ask every body; the game deletes a player only
+// after it has stopped them. A second stop in the same frame, the game's own, finds the thread idle and goes straight on.
+void stop_path_searches(::Ctx* c, uint64_t base, unsigned pm_slot) {
+    if constexpr (L::kPathSearchStop == 0) return;
+    const uint64_t searches = guest::deref(base + L::kPathSearches);
+    if (!searches) return;
+    const unsigned left = guest::ok(searches + L::kPathSearchesLeft, 2) ? guest::rd<uint16_t>(searches + L::kPathSearchesLeft) : 0;
+    guest::call(c, base + L::kPathSearchStop, searches);
+    NXLOG_I(kTag, "players: path searches stopped before the body in PM slot %u goes (%u were not done)", pm_slot, left);
+}
+
 constexpr float kLeftBehind = 100.f;      // a stride is ~8 units a frame
 constexpr float kLeftBehindUp = 300.f;    // the middle of a body is up to ~100 above its feet
 // The last warp of each actor. It shows in the body only at the body's next physics step, and a body still loading has none: the same
@@ -281,6 +292,7 @@ void remove(::Ctx* c, uint64_t base, unsigned pm_slot) {
         return;
     }
     const uint16_t id = guest::rd<uint16_t>(ch + L::kPlayerActorId);
+    stop_path_searches(c, base, pm_slot);
     guest::call(c, base + L::kDeletePlayer, m, pm_slot);
     NXLOG_I(kTag, "players: PM slot %u (id 0x%x) removed; slot now 0x%llx, id count %d", pm_slot, id,
             static_cast<unsigned long long>(guest::deref(m + L::kManagerPlayer + 8 * pm_slot)), guest::rd<int32_t>(m + L::kManagerIdCount));
@@ -296,6 +308,7 @@ bool remake_own(::Ctx* c, uint64_t base, unsigned member) {
     float p[4] = {};
     position(old, p);
     const unsigned was = member_index(old);
+    stop_path_searches(c, base, 0);
     guest::call(c, base + L::kDeletePlayer, m, 0);
     const uint64_t ch = guest::call(c, base + L::kSpawnPlayer, m, 0, member, 1, 0);
     if (!live(ch)) {
