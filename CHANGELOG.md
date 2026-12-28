@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Android
+
+- **ZL** and **ZR** work on controllers whose triggers are plain buttons, such as a Pro Controller connected to an AYN Thor (#1675).
+
 ## 0.28.9
 
 **Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
