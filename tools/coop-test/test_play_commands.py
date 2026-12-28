@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import math
 import os
 import sys
 import tempfile
@@ -297,16 +298,127 @@ class _FakeTalkPlayer:
 class _FakeTalkPort:
     def __init__(self, player: _FakeTalkPlayer) -> None:
         self.me = player
+        self.targeting = mock.Mock(side_effect=[True])
 
     def press(self, button: str, frames: int = 6) -> None:
         self.me.press(button, frames)
 
 
 class DialogueChoiceTests(unittest.TestCase):
+    def commands(self):
+        run = types.SimpleNamespace(server=mock.Mock(), players=[mock.Mock()])
+        run.server.call.return_value = {"npcs": [{"chara": 42, "actor_id": 7, "x": 999}]}
+        cmds = qcommands.PlayerCommands(run, sleep=lambda _: None)
+        cmds.port.tp = mock.Mock()
+        return cmds
+
+    def test_approach_uses_live_client_positions_and_only_moves_player(self):
+        self.assertEqual(play_commands.parse_line("approach-npc 42", 1)[1], ("approach-npc", [42]))
+        for invalid in (0, 65536):
+            with self.assertRaises(ValueError):
+                play_commands.parse_line(f"approach-npc {invalid}", 1)
+        cmds = self.commands()
+        targets = iter([8, 0, 5, 7])
+        positions = iter(range(5))
+
+        def probe(method):
+            if method == "target":
+                return {"target_actor_id": next(targets)}
+            self.assertEqual(method, "npcs")
+            return {"npcs": [dict(chara=42, actor_id=7, x=next(positions), y=2, z=3)]}
+
+        cmds.player.call.side_effect = probe
+        self.assertEqual(cmds.approach_npc(42), {"chara": 42, "actor_id": 7, "setup_only": True})
+        self.assertEqual(cmds.port.tp.call_args_list, [
+            mock.call(0, 2, 88, math.pi), mock.call(1, 2, -82, 0),
+            mock.call(87, 2, 3, -math.pi / 2), mock.call(-82, 2, 3, math.pi / 2)])
+        cmds.server.console.assert_not_called()
+        cmds.player.press.assert_not_called()
+
+    def test_approach_mismatch_stale_actor_and_bounded_failure(self):
+        npc = dict(chara=42, actor_id=7, x=1, y=2, z=3)
+        for rows in ([], [npc, npc], [dict(npc, actor_id=8)], [dict(npc, x=float("nan"))]):
+            cmds = self.commands()
+            cmds.player.call.return_value = {"npcs": rows}
+            with self.assertRaises(SetupError):
+                cmds.approach_npc(42)
+            cmds.port.tp.assert_not_called()
+        cmds = self.commands()
+        cmds.player.call.return_value = {"npcs": [npc], "target_actor_id": 8}
+        with self.assertRaises(SetupError):
+            cmds.approach_npc(42)
+        self.assertEqual(cmds.port.tp.call_count, 4)
+        cmds.server.console.assert_not_called()
+        cmds.player.call.return_value["target_actor_id"] = 7
+        cmds.server.call.side_effect = [{"npcs": [npc]}] * 2 + [{"npcs": [dict(npc, actor_id=8)]}]
+        with self.assertRaisesRegex(SetupError, "changed actor"):
+            cmds.approach_npc(42)
+        cmds.player.press.assert_not_called()
+
+    def test_request_keeps_target_and_rechecks_before_talk(self):
+        for last_actor in (7, 8):
+            cmds = self.commands()
+            npc = {"chara": 42, "actor_id": 7}
+            offer = {"resident": 42, "actor": "0x7", "state": 2}
+            cmds.server.read_log.return_value = ""
+            cmds.server.call.side_effect = lambda method: (
+                {"stage_up": True, "area": 3} if method == "status" else {"npcs": [npc]})
+            cmds.player.call.side_effect = [{}, {"target_actor_id": 7}, {"npcs": [npc]},
+                                            {"target_actor_id": last_actor}, {"npcs": [npc]}]
+            parsed = (81, 3, [], [], 0, 1, 1, 1)
+            with (mock.patch.object(request_talk, "_load_case", return_value=({}, parsed)),
+                  mock.patch.object(request_talk.common, "slot_of", return_value=1),
+                  mock.patch.object(request_talk, "_settle_until_idle", return_value=None),
+                  mock.patch.object(request_talk.bot_request, "_query_requests", return_value=(offer, [])),
+                  mock.patch.object(request_talk, "_capture_after"),
+                  mock.patch.object(request_talk, "drive_talk", return_value={"stop": True}) as drive):
+                result = request_talk._run_request(cmds.run, strict_choices=True, sleep=lambda _: None)
+            cmds.server.console.assert_not_called()
+            if last_actor == 7:
+                drive.assert_called_once()
+                self.assertEqual(drive.call_args.kwargs["expected_actor"], 7)
+            else:
+                drive.assert_not_called()
+                self.assertIn("selection changed", result["reason"])
+
+    def test_selected_actor_requires_unique_matching_client_resident(self):
+        npc = {"chara": 42, "actor_id": 7}
+        for rows in ([], [npc, npc], [dict(npc, actor_id=8)]):
+            cmds = self.commands()
+            cmds.player.call.return_value = {"target_actor_id": 7, "npcs": rows}
+            with self.assertRaises(SetupError):
+                request_talk.prepare_target(cmds.port, 42)
+            cmds.server.console.assert_not_called()
+            cmds.player.press.assert_not_called()
+
+    def test_stale_selection_blocks_first_press_and_retry(self):
+        for allowed in (0, 1):
+            cmds = self.commands()
+            clock = _FakeTalkClock()
+            cmds.server.read_log.return_value = cmds.player.read_log.return_value = ""
+            targets = iter([7] * allowed + [8])
+
+            def probe(method):
+                if method == "target":
+                    return {"target_actor_id": next(targets), "talk_ready": 0}
+                if method == "npcs":
+                    return cmds.server.call.return_value
+                self.assertEqual(method, "ui.screen")
+                return {"kind": "none", "cls": 0}
+
+            cmds.player.call.side_effect = probe
+            cmds.port.press = mock.Mock()
+            with mock.patch.object(request_talk.time, "monotonic", clock.monotonic), \
+                    self.assertRaisesRegex(SetupError, "lost selection"):
+                request_talk.drive_talk(cmds.server, cmds.port, slot=1, resident=42,
+                                        expected_actor=7, choices=[], talk_s=30, ev={}, sleep=clock.sleep)
+            self.assertEqual(cmds.port.press.call_args_list, [mock.call("A", 6)] * allowed)
+
     def test_target_wait_checks_identity_before_input(self):
-        port = mock.Mock()
-        port._creature.return_value = {"actor_id": 7}
-        port.me.call.side_effect = [{"target_actor_id": 8}] * 16 + [{"target_actor_id": 7}]
+        port = self.commands().port
+        port.bring = mock.Mock()
+        port.press = mock.Mock()
+        port.me.call.side_effect = [{"target_actor_id": 8}] * 16 + [{"target_actor_id": 7}, port.server.call.return_value]
         qcommands.request_talk.wait_for_target(port, 42)
         port.bring.assert_called_once_with(42)
         port.press.assert_not_called()
@@ -407,6 +519,7 @@ class DialogueChoiceTests(unittest.TestCase):
                 port,
                 slot=1,
                 resident=42,
+                expected_actor=7,
                 choices=configured,
                 talk_s=30.0,
                 ev=ev,
@@ -505,6 +618,8 @@ class DialogueChoiceTests(unittest.TestCase):
             players=[mock.Mock(running=lambda: True)],
         )
         cmds = qcommands.PlayerCommands(run, sleep=lambda _: None)
+        run.server.call.return_value = {"npcs": [{"chara": 42, "actor_id": 7}]}
+        run.players[0].call.return_value = {"target_actor_id": 8}
         self.assertEqual(cmds.choice(1), {"choice": 1, "queued": [1]})
         self.assertEqual(cmds.pending_choices(), [1])
 
@@ -883,7 +998,7 @@ class SetupItemAndShowItemTests(unittest.TestCase):
                     ), \
                     mock.patch.object(
                         cmds, "talk",
-                        side_effect=lambda _c: (
+                        side_effect=lambda _c, *, expected_actor: (
                             setattr(clock, "now", 101.0)
                             or {
                                 "talk_id": 12, "event": 106, "scene": 206,
@@ -966,6 +1081,7 @@ class AskChoicesTests(unittest.TestCase):
                 port,
                 slot=1,
                 resident=42,
+                expected_actor=7,
                 choices=configured,
                 talk_s=30.0,
                 ev=ev,
@@ -1058,6 +1174,8 @@ class AskChoicesTests(unittest.TestCase):
             players=[mock.Mock(running=lambda: True)],
         )
         picker = mock.Mock(return_value=1)
+        run.server.call.return_value = {"npcs": [{"chara": 42, "actor_id": 7}]}
+        run.players[0].call.return_value = {"target_actor_id": 7, **run.server.call.return_value}
         cmds = qcommands.PlayerCommands(run, sleep=lambda _: None, choice_picker=picker)
 
         def fake_drive(_server, _port, *, choice_picker=None, ev, **_kw):
@@ -1070,11 +1188,12 @@ class AskChoicesTests(unittest.TestCase):
             return None
 
         with mock.patch.object(cmds, "_slot", return_value=1), \
-                mock.patch.object(cmds.port, "bring"), \
+                mock.patch.object(cmds.port, "bring") as bring, \
                 mock.patch.object(qcommands.request_talk, "wait_for_target"), \
                 mock.patch.object(request_talk, "drive_talk", side_effect=fake_drive), \
                 mock.patch.object(request_talk, "_settle_until_idle", return_value=None):
             res = cmds.talk(42)
+        bring.assert_not_called()
         self.assertEqual(res["choices"], [1])
 
         ok_accept = {

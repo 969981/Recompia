@@ -38,6 +38,7 @@ SPECS: dict[str, tuple[str | None, tuple[tuple[int, int], ...]]] = {
     "stick": ("stick", ((-32767, 32767), (-32767, 32767), (1, 600))),
     "position": ("position", ()),
     "move-to": ("move_to", ((1, 100), *((-102400, 102400),) * 3, (1, 10000), (0, 1))),
+    "approach-npc": ("approach_npc", ((1, 65535),)),
     "move-npc": ("move_npc", ((1, 100), (1, 65535), (1, 10000), (0, 1))),
     "at": ("at", ((-102400, 102400), (-102400, 102400), (-102400, 102400), (0, 10000))),
     "scan": ("scan", ((1, 4),)),
@@ -226,6 +227,8 @@ def stable_observation(name: str, res: Any) -> Any:
         return {"settled": bool(res.get("settled", True))}
     if name in ("at", "move-to", "move-npc", "expect-near"):
         return {"within_tolerance": True}
+    if name == "approach-npc":
+        return {"chara": res["chara"], "setup_only": True}
     if name == "npc-location":
         return {"chara": res["chara"], "cell": res["cell"]}
     if name in ("request", "expect-request"):

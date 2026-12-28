@@ -209,6 +209,9 @@ class PlayerCommands(CommandChecks, PlayerActions):
     def move_to(self, speed, x, y, z, radius, walk):
         return self._move(speed, lambda: (x, y, z), radius, walk)
 
+    def approach_npc(self, chara):
+        return self.port.approach_npc(_int(chara, "chara", min_value=1))
+
     def move_npc(self, speed, chara, radius, walk):
         return self._move(speed, lambda: self.port.where_is(chara), radius, walk, chara)
 
@@ -485,7 +488,7 @@ class PlayerCommands(CommandChecks, PlayerActions):
             "npcs": [entry for _, entry in ranked],
         }
 
-    def talk(self, chara: int) -> dict[str, Any]:
+    def talk(self, chara: int, *, expected_actor: int | None = None) -> dict[str, Any]:
         chara = _int(chara, "chara", min_value=1)
         slot = self._slot()
         queued = self._take_choices()
@@ -497,8 +500,7 @@ class PlayerCommands(CommandChecks, PlayerActions):
                 raise SetupError(f"prior talk(s) {active} still active before talking to {chara}")
             self._sleep(_POLL_S)
 
-        self.port.bring(chara)
-        request_talk.wait_for_target(self.port, chara)
+        actor = request_talk.prepare_target(self.port, chara, expected_actor)
         ev: dict[str, Any] = {
             "slot": slot,
             "chara": chara,
@@ -510,6 +512,7 @@ class PlayerCommands(CommandChecks, PlayerActions):
         drive_kwargs: dict[str, Any] = {
             "slot": slot,
             "resident": chara,
+            "expected_actor": actor,
             "choices": queued,
             "talk_s": _TALK_TIMEOUT_S,
             "ev": ev,
@@ -721,7 +724,7 @@ class PlayerCommands(CommandChecks, PlayerActions):
             )
 
         srv_mark = len(self.server.read_log())
-        talk_res = self.talk(chara)
+        talk_res = self.talk(chara, expected_actor=int(actor, 16))
 
         done_deadline = time.monotonic() + _HAND_IN_POST_TALK_S
         saw_done = False

@@ -2,7 +2,7 @@
 """Real-client (without picture) fallback for bot_request.py unique-request activation.
 
 Reads the JSON request case from COOP_TEST_REQUEST (same `kind: "request"` schema validated by
-bot_cases._parse_request_case), stages prerequisites via native quest.start, brings the bound
+bot_cases._parse_request_case), stages prerequisites via native quest.start, targets the bound
 resident, talks via real controller input (handling info cards and choices safely), and requires
 a fresh offer + live actor, exact matching clean talk with zero defaults, observed 2 -> 3 request
 transition, and console confirmation after.
@@ -349,22 +349,28 @@ def _choice_prompt_payload(
     return payload
 
 
-def wait_for_target(port: CoopPort, resident: int) -> None:
+def prepare_target(port: CoopPort, resident: int, expected: int | None = None) -> int:
+    """Keep a correct selection, including one made by approach-npc."""
+    actor = port.resident_actor(resident, expected)
+    if not port.targeting(resident, actor):
+        port.bring(resident)
+        wait_for_target(port, resident, actor)
+    return actor
+
+
+def wait_for_target(port: CoopPort, resident: int, expected: int | None = None) -> None:
     """Confirm the client selected this actor before sending any dialogue input."""
-    actor = port._creature(resident)
-    expected = actor.get("actor_id") if actor else None
-    if not bot_cases.is_int(expected) or expected <= 0:
-        raise SetupError(f"no live actor for resident {resident}")
+    actor = port.resident_actor(resident, expected)
     for attempt in range(2):
         if attempt:
             # Repeat placement only. No A press has been sent yet.
+            port.resident_actor(resident, actor)
             port.bring(resident)
         for _ in range(16):
-            selected = port.me.call("target").get("target_actor_id")
-            if selected == expected:
+            if port.targeting(resident, actor):
                 return
             port.sleep(0.25)
-    raise SetupError(f"client selected actor {selected}, expected {expected} for resident {resident}")
+    raise SetupError(f"client did not select actor {actor} for resident {resident}")
 
 
 def drive_talk(
@@ -373,6 +379,7 @@ def drive_talk(
     *,
     slot: int,
     resident: int,
+    expected_actor: int,
     choices: list[int],
     talk_s: float,
     ev: dict[str, Any],
@@ -390,7 +397,13 @@ def drive_talk(
 
     srv_mark = len(server.read_log())
     cli_mark = len(player.read_log())
-    port.press("A", 6)
+
+    def start_talk() -> None:
+        if not port.targeting(resident, expected_actor):
+            raise SetupError(f"lost selection of actor {expected_actor} for resident {resident}")
+        port.press("A", 6)
+
+    start_talk()
     first_a_at = time.monotonic()
     retried_a = False
 
@@ -559,7 +572,7 @@ def drive_talk(
             continue
 
         if talk_id is None and not retried_a and (time.monotonic() - first_a_at) >= _TALK_RETRY_S:
-            port.press("A", 6)
+            start_talk()
             retried_a = True
         sleep(bot_request.POLL_S)
 
@@ -764,7 +777,7 @@ def _run_request(
             min_wait_s=0.0,
             quiet_s=1.0,
             deadline=story_deadline,
-            where="before bringing resident",
+            where="before targeting resident",
             sleep=sleep,
         ):
             return err
@@ -773,10 +786,7 @@ def _run_request(
         ev["resident"] = resident
         ev["actor"] = offer["actor"]
 
-        port.bring(resident)
-
-        if strict_choices:
-            wait_for_target(port, resident)
+        actor = prepare_target(port, resident, int(offer["actor"], 16))
         current, begun = bot_request._query_requests(server, req_id)
         ev.update({"offer_at_talk": current, "open_quests_before": begun})
         if (
@@ -784,10 +794,11 @@ def _run_request(
             or current["state"] != 2
             or any(current[k] != offer[k] for k in ("resident", "actor"))
             or _find_live_actor(server, resident, current["actor"]) is None
+            or not port.targeting(resident, int(offer["actor"], 16))
         ):
             return bot_cases._result(
                 bot_cases.NOT_REACHABLE,
-                "offer, bound resident, or live actor changed before talk",
+                "offer, bound resident, live actor or selection changed before talk",
                 ev,
             )
 
@@ -796,6 +807,7 @@ def _run_request(
             port,
             slot=slot,
             resident=resident,
+            expected_actor=actor,
             choices=choices,
             talk_s=talk_s,
             ev=ev,

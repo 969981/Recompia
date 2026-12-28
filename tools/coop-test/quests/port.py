@@ -131,6 +131,54 @@ class CoopPort:
             raise SetupError(f"creature {chara} is not in this area")
         return n["x"], n["y"], n["z"]
 
+    def resident_actor(self, chara, expected=None):
+        npc = self._resident(self.server, chara)
+        actor = npc.get("actor_id")
+        if type(actor) is not int or actor <= 0:
+            raise SetupError(f"no live actor for resident {chara}")
+        if expected is not None and actor != expected:
+            raise SetupError(f"resident {chara} changed actor from {expected} to {actor}")
+        return actor
+
+    def targeting(self, chara, expected):
+        selected = self._guard(lambda: self.me.call("target")).get("target_actor_id")
+        if type(selected) is not int or selected != expected:
+            return False
+        self.resident_actor(chara, expected)
+        self._client_resident(chara, expected)
+        return True
+
+    def _resident(self, peer, chara):
+        rows = self._guard(lambda: peer.call("npcs")).get("npcs")
+        if not isinstance(rows, list):
+            raise SetupError("missing NPC list")
+        matches = [n for n in rows if isinstance(n, dict) and type(n.get("chara")) is int
+                   and n["chara"] == chara]
+        if len(matches) != 1:
+            raise SetupError(f"expected one resident {chara}, found {len(matches)}")
+        return matches[0]
+
+    def _client_resident(self, chara, actor):
+        npc = self._resident(self.me, chara)
+        if type(npc.get("actor_id")) is not int or npc["actor_id"] != actor:
+            raise SetupError(f"client resident {chara} does not match server actor {actor}")
+        return npc
+
+    def approach_npc(self, chara):
+        """Place only the player, using the position where the client sees the resident."""
+        actor = self.resident_actor(chara)
+        for dx, dz, yaw in ((0, 85, math.pi), (0, -85, 0), (85, 0, -math.pi / 2), (-85, 0, math.pi / 2)):
+            npc = self._client_resident(chara, actor)
+            xyz = [npc.get(key) for key in ("x", "y", "z")]
+            if not all(type(v) in (int, float) and math.isfinite(v) for v in xyz):
+                raise SetupError(f"invalid client position for resident {chara}")
+            x, y, z = xyz
+            self.resident_actor(chara, actor)
+            self.tp(x + dx, y, z + dz, yaw)
+            if self.targeting(chara, actor):
+                return {"chara": chara, "actor_id": actor, "setup_only": True}
+        raise SetupError(f"client did not target resident {chara} actor {actor} from any of four sides")
+
     def bring(self, chara):
         """Setup: the server puts the creature in front of the player."""
         self.where_is(chara)
