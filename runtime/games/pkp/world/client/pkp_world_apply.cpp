@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
@@ -79,6 +80,7 @@ const char* why_refused(::Ctx* c, const proto::CellRow& r) {
 std::map<uint16_t, uint64_t> g_net_entry;   // server net slot -> client entry
 bool g_have_bag = false;
 bag::Contents g_server_bag;
+std::vector<proto::BagSlot> g_edited_bag;   // take_edited_bag()
 uint32_t g_server_version = 0;
 uint64_t g_cells_done = 0, g_cells_same = 0, g_cells_missing = 0;
 uint64_t g_record_applies = 0;
@@ -612,9 +614,14 @@ void set_online_bag(bool on) { g_online_bag = on; }
 void hold_online_bag(bool on) { g_hold_online = on; }
 bool online_bag_held() { return g_hold_online; }
 
+std::vector<proto::BagSlot> take_edited_bag() { return std::exchange(g_edited_bag, {}); }
+
 bool restore_online_bag(::Ctx* c, const char* why) {
     if (!g_base || !g_have_bag || g_server_bag.slots.size() != proto::kBagSlots) return false;
+    std::vector<proto::BagSlot> live;
+    const bool differs = bag::read_online(g_base, &live) && live != g_server_bag.slots;
     if (!bag::write_online(g_base, g_server_bag.slots)) return false;
+    if (differs) g_edited_bag = std::move(live);
     g_bag_online_deferred = false;
     if (c) guest::call(c, g_base + L::kItemBarRefresh, 0, 0, 0, 0, 0, guest::scratch(c, 0x200));
     NXLOG_I(kTag, "apply: restored online bag (%s): %d stacks", why ? why : "restore", bag::used(g_server_bag.slots));

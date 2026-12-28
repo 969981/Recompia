@@ -178,7 +178,7 @@ struct RunnerRegsScope {
         guest::wr<uint16_t>(er + L::kRunnerEvent, saved_event);
         std::memcpy(reinterpret_cast<void*>(er + L::kRunnerRegsFrom), saved_regs.data(), L::kRunnerRegsBytes);
         // The game keeps the last text it expanded and hands it out again for the same words, here with the server's registers in it.
-        if (guest::ok(base + L::kTextExpandCache, 1)) guest::wr<uint8_t>(base + L::kTextExpandCache, 0);
+        text_args::forget_last(base, 0);
     }
 };
 
@@ -234,7 +234,7 @@ std::string expand_local(::Ctx* c, uint64_t base, uint64_t s, uint64_t ref, cons
     const std::string raw = text_args::read_str(raw_ptr, proto::kTextMax);
     if (raw.empty()) return "this game has no text for it";
     const unsigned n = text_args::put(base, ref, s + kExpandArgsAt);
-    if (guest::ok(base + L::kTextExpandCache, 1)) guest::wr<uint8_t>(base + L::kTextExpandCache, 0);
+    text_args::forget_last(base, 0);
     std::memcpy(reinterpret_cast<void*>(s + kExpandOutAt), raw.c_str(), raw.size() + 1);
     guest::call_n<8>(c, base + L::kTextExpand, {0, 0, s + kExpandOutAt, L::kTextBuf, s + kExpandOutAt, s + kExpandArgsAt, n, 0}, s);
     std::string local = text_args::read_str(s + kExpandOutAt, proto::kTextMax);

@@ -49,7 +49,7 @@ EDITS = {
         'client_pc_world_reads_201.py', 'client_actor_place_201.py', 'client_world_step_201.py', 'client_creature_plan_201.py',
         'client_arrival_201.py', 'client_rain_start_201.py', 'client_gate_road_201.py', 'client_daily_find_201.py',
         'client_creature_models_300.py', 'client_event_ownership_300.py', 'client_move_learn_300.py',
-        'client_host_questions_300.py', 'client_choice_marker_300.py'],
+        'client_host_questions_300.py', 'client_choice_marker_300.py', 'client_building_preview_300.py'],
 }
 GAME_DIR = 'games/pkp/'
 RECORD = 'coop.json'

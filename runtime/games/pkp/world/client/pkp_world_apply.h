@@ -54,6 +54,8 @@ bool online_bag_held();
 // Restore kBagOnline from the server's last authoritative PlayerRecord and refresh the item bar.
 // Caller must hold OwnerScope or TunnelResponseScope.
 bool restore_online_bag(::Ctx* c, const char* why);
+// The bag as it was before the last restore changed it (a sort that never went to the server), empty without one. Taken once.
+std::vector<proto::BagSlot> take_edited_bag();
 bool has_deferred_bag();
 void flush_deferred_bag(::Ctx* c);
 uint64_t record_apply_count();         // monotonic counter incremented on every accepted PlayerRecord

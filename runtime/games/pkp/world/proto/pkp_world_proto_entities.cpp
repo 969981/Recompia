@@ -7,7 +7,7 @@
 namespace nxrt::games::pkp::world::proto {
 namespace {
 
-constexpr size_t kRowBytes = 35;   // without a Carried and without talks
+constexpr size_t kRowBytes = 36;   // without a Carried and without talks
 constexpr size_t kMaxLook = 64;
 
 void put(Writer& w, const Carried& c) {
@@ -73,7 +73,7 @@ std::vector<uint8_t> encode(const EntityState& s) {
         const bool holds = e.anim.held.any();
         w.u8(static_cast<uint8_t>(e.motion)).u8(static_cast<uint8_t>((e.flags & ~(kEntityCarries | kEntityInWater | kEntityHolds)) |
                                                         (carries ? kEntityCarries : 0) | (e.anim.water ? kEntityInWater : 0) | (holds ? kEntityHolds : 0)));
-        w.u16(e.anim.form).u16(e.anim.motion).u16(e.anim.action).u8(e.anim.face).u8(e.anim.face_holds).u8(e.activity.kind).u8(e.activity.mode).u8(e.photo_pose).u16(e.photo_partner).u8(e.offers.n);
+        w.u16(e.anim.form).u16(e.anim.motion).u16(e.anim.action).u8(e.anim.face).u8(e.anim.face_holds).u8(e.activity.kind).u8(e.activity.mode).u8(e.photo_pose).u16(e.photo_partner).u8(e.work_pose).u8(e.offers.n);
         for (uint8_t i = 0; i < e.offers.n; ++i) w.u16(e.offers.at[i].talk).u8(static_cast<uint8_t>(e.offers.at[i].kind));
         if (carries) put(w, e.anim.carried);
         if (holds) put(w, e.anim.held);
@@ -112,6 +112,7 @@ bool decode(const uint8_t* body, size_t n, EntityState* s, std::string* why) {
         e.activity.mode = r.u8();
         e.photo_pose = r.u8();
         e.photo_partner = r.u16();
+        e.work_pose = r.u8();
         const uint8_t offers = r.u8();
         if (offers > TalkOffers::kMax) {
             *why = "entity row " + std::to_string(i) + " offers " + std::to_string(offers) + " talks";

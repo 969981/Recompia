@@ -64,6 +64,8 @@ uint64_t pointed_place(::Ctx* c, uint64_t base, uint16_t id);
 uint64_t photo_pose(::Ctx* c, uint64_t actor);
 // Where that creature keeps whom it does the pose with (u16, an actor id), or 0. pose: what photo_pose gave.
 uint64_t photo_partner(uint64_t pose);
+// Where creature `actor` keeps what it does at the machine it makes items with (one byte, 0: it does not work there now), or 0.
+uint64_t work_pose(::Ctx* c, uint64_t actor);
 // Creature `actor`'s talk part (layout::kTalkPart), or 0 when it has none (yet).
 uint64_t talk_part(::Ctx* c, uint64_t actor);
 // The part's list of talks: what the bubble over the creature is chosen from, in the game's order.

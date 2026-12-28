@@ -2588,6 +2588,10 @@ constexpr uint32_t kPhotoHistoryBytes = 0xd0;
 // The creature's behaviour sets and clears it (for one 0x37ac90, 0x3c44b4), so on the host; the host then tells the visitors (0x2a9fa0, kind 7).
 // The photo screen's step 0x275700 lists the creatures in view by it.
 constexpr uint64_t kPhotoPose = V300(0x3950, 0), kPhotoPoseActor = 8, kPhotoPoseSubject = 0x10;
+// What the creature does at the machine it makes items with: the same part + kWorkPose: +8 u16 the creature's actor id, + kWorkPoseKind u8, 0
+// when it does not work there right now. The behaviour sets and clears it (0x380adc, 0x380848); the host tells the visitors (0x2a9fa0, kind 0x15),
+// whose game writes the same field (0x3f1008).
+constexpr uint64_t kWorkPose = V300(0x2b98, 0), kWorkPoseActor = 8, kWorkPoseKind = 0x18;
 // Whom the creature does it with: the same part + kPhotoPartner: +8 u16 its own actor id, + kPhotoPartnerId u16 the other's. A pose for two or
 // more counts only with a partner in the photo (0x280ad0). The behaviour sets it (0x389158); the host tells the visitors (0x2a9fa0, kind 0xc),
 // whose game writes the same field (0x2d87f8).

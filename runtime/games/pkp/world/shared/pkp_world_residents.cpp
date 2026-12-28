@@ -296,6 +296,15 @@ uint64_t photo_partner(uint64_t pose) {
     return guest::rd<uint16_t>(partner + L::kPhotoPartnerActor) == guest::rd<uint16_t>(record + L::kPhotoPoseActor) ? partner + L::kPhotoPartnerId : 0;
 }
 
+uint64_t work_pose(::Ctx* c, uint64_t actor) {
+    if (!L::kWorkPose || !guest::ok(actor, 8)) return 0;
+    const uint64_t vt = guest::rd<uint64_t>(actor);
+    if (!(guest::call(c, guest::rd<uint64_t>(vt + L::kActorIsResident), actor) & 1)) return 0;
+    const uint64_t part = guest::call(c, guest::rd<uint64_t>(vt + L::kPointPart), actor), pose = part + L::kWorkPose;
+    if (!part || !guest::ok(pose, L::kWorkPoseKind + 1)) return 0;
+    return guest::rd<uint16_t>(pose + L::kWorkPoseActor) == guest::rd<uint16_t>(actor + L::kPlayerActorId) ? pose + L::kWorkPoseKind : 0;
+}
+
 uint64_t talk_part(::Ctx* c, uint64_t actor) {
     if (!guest::ok(actor, 8)) return 0;
     const uint64_t vt = guest::rd<uint64_t>(actor);

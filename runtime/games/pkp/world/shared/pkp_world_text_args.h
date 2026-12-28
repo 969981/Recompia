@@ -48,11 +48,21 @@ inline unsigned put(uint64_t base, uint64_t ref, uint64_t out) {
     return k;
 }
 
+// The game keeps the last text it expanded per window slot (kTextExpandCache) and hands its result out again for the same words. This makes
+// it work the next one out anew. The key becomes words no text has: with an empty key the next empty label showed the last text (#1639).
+inline void forget_last(uint64_t base, unsigned slot) {
+    const uint64_t key = base + layout::kTextExpandCache + slot * layout::kTextBuf;
+    if (guest::ok(key, 2)) guest::wr<uint16_t>(key, 1);
+}
+
+// The tags that stand for a word ("<pname;0>"). One without ";" ("<oneline>", "<br>") is layout and stays in a finished text, and each
+// language has its own of those.
 inline unsigned count_tags(const std::string& text, std::string* first = nullptr) {
     unsigned n = 0;
     for (size_t at = text.find('<'); at != std::string::npos; at = text.find('<', at + 1)) {
         const size_t end = text.find('>', at);
         if (end == std::string::npos) break;
+        if (text.find(';', at) > end) continue;
         if (n == 0 && first) *first = text.substr(at, std::min<size_t>(end - at + 1, 64));
         ++n;
     }

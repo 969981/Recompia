@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.28.8
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- The preview of a building kit shows the building again, for the player who looks at it (#1635).
+- An item you pick for a Pokémon is the one it gets, also with **Sort the bag when it opens** switched on (#1645).
+- The first answer in a talk no longer has another text printed over it (#1639).
+- Pokémon answer in your own language again when the server uses another one.
+- Co-op players are now told what a Pokémon does at a machine, which its progress bar may need (#1535). Please say in the issue whether the bar fills now.
+
 ## 0.28.7
 
 **Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.

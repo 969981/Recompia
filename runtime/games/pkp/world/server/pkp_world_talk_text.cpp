@@ -33,9 +33,8 @@ bool resolve(::Ctx* c, uint64_t base, uint64_t ref, proto::TextPair* out, std::s
     }
     const unsigned n = text_args::put(base, ref, s + kArgsAt);
     // In place, as the game's own caller does it: with separate buffers the expansion writes nothing.
-    // Clear the per-slot cache key so two players getting the same raw text with 0 args do not reuse the first player's expanded name.
-    if (guest::ok(base + L::kTextExpandCache + kLane * L::kTextBuf, 1))
-        guest::wr<uint8_t>(base + L::kTextExpandCache + kLane * L::kTextBuf, 0);
+    // Forget the last text of the slot so two players getting the same raw text with 0 args do not reuse the first player's expanded name.
+    text_args::forget_last(base, kLane);
     std::memcpy(reinterpret_cast<void*>(s + kOutAt), out->raw.c_str(), out->raw.size() + 1);
     guest::call_n<8>(c, base + L::kTextExpand, {0, kLane, s + kOutAt, L::kTextBuf, s + kOutAt, s + kArgsAt, n, 0}, s);
     out->expanded = text_args::read_str(s + kOutAt, proto::kTextMax);

@@ -327,6 +327,20 @@ void hand_over_photo(::Ctx* c, uint64_t r, proto::Answer* a) {
     NXLOG_I(kTag, "talk screen: photo index %d -> number %u (%zu bytes) sent for contest judging", idx, num, a->photo_row.size());
 }
 
+// The picker shows this player's bag, which the game may sort while it is up, on opening too ([pkp] inventory_autosort). A sort in a talk
+// never reaches the server, whose bag is back by now: the picked place is where the same item lies there.
+uint32_t place_there(uint32_t place) {
+    std::vector<proto::BagSlot> seen = client::apply::take_edited_bag(), server;
+    if (seen.empty() && !bag::read_online(g_base, &seen)) return place;
+    if (!client::apply::server_bag(&server) || place >= seen.size() || place >= server.size()) return place;
+    const proto::BagSlot& picked = seen[place];
+    if (!picked.count || server[place] == picked) return place;
+    const auto same = std::find(server.begin(), server.end(), picked);
+    const int at = same != server.end() ? static_cast<int>(same - server.begin()) : bag::find(server, picked.item);
+    NXLOG_I(kTag, "talk screen: the bag was sorted here: item 0x%x x%u at place %u lies at place %d of the server's bag", picked.item, picked.count, place, at);
+    return at < 0 ? L::kNoItemSlot : static_cast<uint32_t>(at);
+}
+
 void finish(::Ctx* c, uint64_t r, uint64_t result) {
     proto::Answer a = answer_to(c, g_run->p);
     a.index = static_cast<uint8_t>(result);
@@ -338,7 +352,11 @@ void finish(::Ctx* c, uint64_t r, uint64_t result) {
     const uint64_t body = players::in_slot(g_base, 0);
     for (const L::UiBodyField& f : L::kUiBodyFields) {
         if (f.command != g_run->p.command || !body || !guest::ok(body + f.at, f.size)) continue;
-        const uint32_t v = f.size == 1 ? guest::rd<uint8_t>(body + f.at) : f.size == 2 ? guest::rd<uint16_t>(body + f.at) : guest::rd<uint32_t>(body + f.at);
+        uint32_t v = f.size == 1 ? guest::rd<uint8_t>(body + f.at) : f.size == 2 ? guest::rd<uint16_t>(body + f.at) : guest::rd<uint32_t>(body + f.at);
+        if (f.at == L::kShowItemSlot) {
+            v = place_there(v);
+            guest::wr<uint16_t>(body + f.at, static_cast<uint16_t>(v));
+        }
         a.fields.push_back({f.at, f.size, v});
         line += ", " + std::to_string(v);
     }
@@ -509,6 +527,7 @@ bool begin(::Ctx* c) {
         g_queue.pop_front();
         return false;
     }
+    client::apply::take_edited_bag();   // an earlier one
     Run run;
     run.p = std::move(g_queue.front());
     g_queue.pop_front();

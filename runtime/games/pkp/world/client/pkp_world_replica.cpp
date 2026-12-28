@@ -49,6 +49,7 @@ struct Ent {
     proto::Activity activity;   // residents: of the newest state
     uint8_t photo_pose = 0;     // the same
     uint16_t photo_partner = 0;   // the same
+    uint8_t work_pose = 0;        // the same
     proto::TalkOffers offers;     // the same
     bool spawned = false;   // a spawn came (a state alone also makes the entry, counted as unspawned)
 };
@@ -63,6 +64,7 @@ struct Pose {
     proto::Activity activity;
     uint8_t photo_pose;
     uint16_t photo_partner;
+    uint8_t work_pose;
     proto::TalkOffers offers;
     proto::Anim anim;   // of the older sample around the pose's time (the pose and its animation keep the same delay)
 };
@@ -146,6 +148,7 @@ bool pose_at(const Ent& e, double t, Pose* p) {
     p->talks = e.talks;
     p->photo_pose = e.photo_pose;
     p->photo_partner = e.photo_partner;
+    p->work_pose = e.work_pose;
     p->offers = e.offers;
     p->have = !e.s.empty();
     if (!p->have) return false;
@@ -241,6 +244,16 @@ void set_photo_pose(::Ctx* c, uint16_t chara, uint64_t actor, uint8_t want, uint
     static uint32_t changes = 0;   // game thread
     if (++changes <= 200 || changes % 50 == 0)
         NXLOG_I(kTag, "replica: creature %u photo pose %u -> %u (change #%u)", chara, here, want, changes);
+}
+
+// The same for what it does at the machine it makes items with.
+void set_work_pose(::Ctx* c, uint16_t chara, uint64_t actor, uint8_t want) {
+    const uint64_t at = residents::work_pose(c, actor);
+    const uint8_t here = at ? guest::rd<uint8_t>(at) : want;
+    if (here == want) return;
+    guest::wr<uint8_t>(at, want);
+    static uint32_t changes = 0;   // game thread
+    if (++changes <= 200 || changes % 50 == 0) NXLOG_I(kTag, "replica: creature %u at its machine: %u -> %u (change #%u)", chara, here, want, changes);
 }
 
 void apply_time(::Ctx* c, const proto::WorldTime& t) {
@@ -707,6 +720,7 @@ void on_state(const proto::EntityState& st, double now) {
         e.talks = (r.flags & proto::kEntityTalks) != 0;
         e.photo_pose = r.photo_pose;
         e.photo_partner = r.photo_partner;
+        e.work_pose = r.work_pose;
         e.offers = r.offers;
         while (e.s.size() > kKeep) e.s.pop_front();
     }
@@ -884,6 +898,7 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
             }
         }
         set_photo_pose(c, p.key, a, p.photo_pose, p.photo_partner);
+        set_work_pose(c, p.key, a, p.work_pose);
         thoughts::creature(c, g_base, p.key, a, p.offers);
         set_resident(c, a, p.pos, p.heading);
         float rstep[3] = {};

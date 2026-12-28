@@ -539,6 +539,22 @@ extern "C" void pkp_client_selected(uint64_t address, uint8_t ability) {
     if (own && address == own + L::kPlayerAbility) input::notify_ability(ability);
 }
 
+// Around the game's own step that shows or takes away a building for this player only (client_building_preview_300.py). Its writes run as
+// they are and stay in this game; the server's next word about one of the cells still wins.
+extern "C" bool pkp_client_building_preview(const ::Ctx* c, bool begin) {
+    if (!begin) {
+        --g_owner_depth;
+        return false;
+    }
+    if (!st().base || !tunnel::active()) return false;
+    const uint64_t cell = c->x[0];
+    if (guest::ok(cell, 6))
+        NXLOG_I(kTag, "building preview: kind %u at (%d,%d,%d) %s in this player's own world", unsigned(c->x[2] & 0xffff), guest::rd<int16_t>(cell),
+                guest::rd<int16_t>(cell + 2), guest::rd<int16_t>(cell + 4), c->x[3] & 1 ? "taken away" : "shown");
+    ++g_owner_depth;
+    return true;
+}
+
 // The step of a meal that teaches a move (client_move_learn_300.py). This player's own takes the host's arm, any other body's stays a visitor's.
 // The game takes the step inside the server's answer to the eating, so an answer being applied says nothing about whose meal it is.
 extern "C" bool pkp_client_own_meal(uint64_t player) {

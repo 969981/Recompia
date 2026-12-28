@@ -34,7 +34,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 91;   // 91: what a player holds in its hand, and faces. 90: each creature's whole list of talks it offers, not one of them.
+inline constexpr uint16_t kProtocolVersion = 92;   // 92: what a creature does at its machine. 91: what a player holds in its hand, and faces. 90: each creature's whole list of talks it offers, not one of them.
                                                    // 89: a meal can ask the server to learn its move (story notice 101).
                                                    // 87: talk messages and choices can be written in each player's own language.
                                                    // 84: Hello includes shared mod versions and settings.
@@ -319,10 +319,11 @@ struct EntityRow {
     Activity activity;    // creatures
     uint8_t photo_pose = 0;   // creatures: the photo subject its pose makes, 0 none
     uint16_t photo_partner = 0;   // with a pose: the actor id of whom it does it with, as the server's game has it
+    uint8_t work_pose = 0;        // creatures: what it does at the machine it makes items with, 0 nothing
     TalkOffers offers;            // creatures
 };
-// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 35 bytes or more (u8 kind, u16 key, 3 x f32 pos,
-// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 face, 2 x u8 activity, u8 photo pose, u16 photo partner, u8 how many
+// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 36 bytes or more (u8 kind, u16 key, 3 x f32 pos,
+// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 face, 2 x u8 activity, u8 photo pose, u16 photo partner, u8 work pose, u8 how many
 // talks it offers and {u16 talk, u8 kind} of each, and 12 bytes Carried with kEntityCarries).
 // One state is cut into parts that each fit one datagram; a client takes each part as it comes.
 struct EntityState {
