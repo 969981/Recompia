@@ -30,7 +30,17 @@ class GameService : Service() {
         runCatching { ServiceCompat.startForeground(this, NOTIFY_ID, notification(), type) }
             .onFailure { Log.w(Paths.TAG, "game service: no foreground start (${it.message}): the game may be closed in the background") }
             .onSuccess { Log.i(Paths.TAG, "game service: foreground while the game runs") }
-        return START_NOT_STICKY   // never restarted on its own: a game cannot come back without its activity
+        if (!gameRunning) stopSelf()   // a restart without a game; after startForeground, which Android insists on
+        return START_NOT_STICKY
+    }
+
+    /**
+     * The player swiped one of the app's cards away. With the game running (the card was the app's Home) the service stays. Android also
+     * restarts a START_NOT_STICKY service, with its notification, to deliver this call when the process ended before taking it: then this
+     * is a new process without a game, and the service ends here.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!gameRunning) stopSelf()
     }
 
     private fun notification(): Notification {
@@ -54,9 +64,18 @@ class GameService : Service() {
         private const val CHANNEL = "game"
         private const val NOTIFY_ID = 2
 
-        fun start(ctx: Context) = runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, GameService::class.java)) }
-            .onFailure { Log.w(Paths.TAG, "game service: not started (${it.message})") }
+        /** GameActivity started the service in this process (UI thread only). False in a process Android made only to restart the service. */
+        private var gameRunning = false
 
-        fun stop(ctx: Context) = runCatching { ctx.stopService(Intent(ctx, GameService::class.java)) }
+        fun start(ctx: Context) {
+            gameRunning = true
+            runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, GameService::class.java)) }
+                .onFailure { Log.w(Paths.TAG, "game service: not started (${it.message})") }
+        }
+
+        fun stop(ctx: Context) {
+            gameRunning = false
+            runCatching { ctx.stopService(Intent(ctx, GameService::class.java)) }
+        }
     }
 }
