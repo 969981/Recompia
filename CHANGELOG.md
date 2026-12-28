@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.28.5
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- Drifloon dolls work again in every area, as in single-player. Before, most worlds only got "You can't do that right now" (#1642). If you moved Drifloon to another area, use the doll there.
+- Rotom's CD menu opens for the player who talks to it, and the credits play for that player (#1633).
+- The Rocket Initiation Challenge takes the Office Desks again. Materials left over from an earlier step blocked the last place; they are removed when you open it (#1638).
+- A meal that teaches a stronger move now really teaches it, so Scorbunny's salad and other quests that wait for a move go on. The fix in 0.28.4 did not take effect. If you were stuck, eat the meal again. With full power points nothing can be eaten, so use a move first (#1605, #1613).
+- An area you travel to holds up to 50 Pokémon again, like the area the server starts in. In 0.28.4 it still stopped at 25 (#1630).
+- Added logs for the preview of a building kit that closes after the loading screen (#1635).
+
 ## 0.28.4 (build F: Faun Hotfix a4)
 
 **Update:** if the launcher asks you to finish the update or set up again, do so once. For co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
@@ -42,7 +55,7 @@
 - Players with a Ditto flag are listed with their home (#1624).
 
 **World**
-- Palette Town has its map again. Ground any player walks over is uncovered for everybody and stays uncovered. Ground from before this update has to be walked once more (#1619).
+- Palette Town has its map again. Ground any player walks over is uncovered for everybody. Ground from before this update has to be walked once more. Known issue: after you leave and join again, your marker can be missing on that map (#1619).
 - The Pokémon Center is decorated for events on every player's screen, and players' games now hear of running events such as Delibird's (#1609).
 - Event music, light, mood and similar settings of the story reach every player.
 - Four recipes can be crafted before their unlock, as in single-player.

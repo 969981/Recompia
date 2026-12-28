@@ -386,9 +386,16 @@ void game_frame(::Ctx* c, bool stage_up, bool building_island) {
             NXLOG_I(kTag, "cell state (%d,%d,%d) upper=%02x previous_sent=%s current=%s", r.x(), r.y(), r.z(), r.bytes[12],
                     have_previous ? fields(previous.data()).c_str() : "unknown", fields(r.bytes.data()).c_str());
         }
-        if (!r.object.empty() && rows.size() < 64)
-            NXLOG_I(kTag, "object state (%d,%d,%d) type 0x%x: %zu bytes, starts %02x", r.x(), r.y(), r.z(), r.object[0] | (r.object[1] << 8),
-                    r.object.size() - 2, r.object[2]);
+        if (!r.object.empty() && rows.size() < 64) {
+            constexpr char hex[] = "0123456789abcdef";
+            std::string head;
+            for (size_t i = 2; i < r.object.size() && i < 18; ++i) {
+                head += hex[r.object[i] >> 4];
+                head += hex[r.object[i] & 15];
+            }
+            NXLOG_I(kTag, "object state (%d,%d,%d) type 0x%x: %zu bytes, head=%s", r.x(), r.y(), r.z(), r.object[0] | (r.object[1] << 8),
+                    r.object.size() - 2, head.c_str());
+        }
         rows.push_back(std::move(r));
     }
     Corrections corrections;

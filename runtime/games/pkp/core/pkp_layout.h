@@ -53,7 +53,8 @@ constexpr size_t kStoryFlagBytes = 4;
 constexpr uint32_t kStoryFlagMax = 20;
 // The home record per character index (0x20 bytes: +8 u8 its kind 1..3, +0xc u8 its stage); a visitor reads the copy of the host's.
 constexpr uint64_t kSaveHome = 0x8b860, kSaveHomeMirror = V300(0x151e738ull, 0x154e468ull), kHomeSize = 0x20, kHomeKind = 8, kHomeStage = 0xc;
-constexpr uint64_t kHomeArea = 0x16;   // u8: the area it can be called in with a doll (0x5c1360 compares it with kStateStage)
+constexpr uint64_t kHomeMovedTo = 0x16;   // u8: 1 to 31, the area a creature was moved to; it goes before kHomeStage. 0: not moved, with a home or without
+constexpr unsigned kHomeAreaMax = 31;     // the doll's scene compares kHomeMovedTo with kStateStage only when it is an area (0x49a514, 0x5c1360)
 constexpr uint32_t kHomeCount = 0x41a;
 // A creature's friend record, through its component (a resident's part + 0x2ca0; a talk target with none has the stand-in).
 constexpr uint64_t kNoComponent = M(0x36ead48);     // main + : the stand-in component
@@ -1888,6 +1889,7 @@ constexpr uint64_t kInfoCardClose = M(0xb6a874);         // (): closes info card
 constexpr uint64_t kPreviewModelMgr = M(0x36e3da0), kPreviewModelUnload = M(0x2152bc);   // (mgr): unloads 3D preview (0x25, 0xca)
 constexpr uint64_t kBagUiClose = M(0xb7e0d8);            // (u8 slot, 0, 0): closes bag/storage UI 0x8d (0x29, 0x42)
 constexpr uint64_t kShopUiClose = M(0xb7928c);           // (): closes shop UI 0x132 (0x2b)
+constexpr uint64_t kRotomCdClose = V300(0xb79918, 0);    // (u8 mode): closes Rotom CD menu UI 0x138 (0x86)
 // *(main + kUiOwner) + kUiInputOff u8: while one of the bits 0 to 3 is set, no screen of any player gets a button, and the button guide is
 // hidden. Command 0x57 and the page of a PC lesson set bit 0 when they are done, for the message that follows: the game's message command
 // opens its window and then calls kUiInputFree(bit) for the bits 0, 1 and 2.

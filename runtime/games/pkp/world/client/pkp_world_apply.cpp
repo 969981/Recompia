@@ -121,8 +121,14 @@ void apply_object(::Ctx* c, const proto::CellRow& r) {
     if (r.object.size() < 3) return;
     const bool ok = cells::apply_object(c, g_base, r.word, r.object);
     if (!ok) g_object_waits[r.word] = {r.object, 0};
-    NXLOG_I(kTag, "apply: object state (%d,%d,%d) type 0x%x: %zu bytes, starts %02x, %s", r.x(), r.y(), r.z(), r.object[0] | (r.object[1] << 8),
-            r.object.size() - 2, r.object[2], ok ? "read by the object" : "no such object here yet: waiting for it");
+    constexpr char hex[] = "0123456789abcdef";
+    std::string head;
+    for (size_t i = 2; i < r.object.size() && i < 18; ++i) {
+        head += hex[r.object[i] >> 4];
+        head += hex[r.object[i] & 15];
+    }
+    NXLOG_I(kTag, "apply: object state (%d,%d,%d) type 0x%x: %zu bytes, head=%s, %s", r.x(), r.y(), r.z(), r.object[0] | (r.object[1] << 8),
+            r.object.size() - 2, head.c_str(), ok ? "read by the object" : "no such object here yet: waiting for it");
 }
 
 // again: rows the game refused before. False when it refused one of them once more (or its cell is not loaded).

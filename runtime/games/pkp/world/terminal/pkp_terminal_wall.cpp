@@ -540,8 +540,12 @@ extern "C" void pkp_client_selected(uint64_t address, uint8_t ability) {
 }
 
 // The step of a meal that teaches a move (client_move_learn_300.py). This player's own takes the host's arm, any other body's stays a visitor's.
+// The game takes the step inside the server's answer to the eating, so an answer being applied says nothing about whose meal it is.
 extern "C" bool pkp_client_own_meal(uint64_t player) {
-    return player && !g_owner_depth && st().base && tunnel::active() && players::in_slot(st().base, 0) == player;
+    if (!player || !st().base || !tunnel::active()) return false;
+    const auto own = players::in_slot(st().base, 0);
+    NXLOG_I(kTag, "meal: this game takes the step for player 0x%llx, %s", static_cast<unsigned long long>(player), own == player ? "its own" : "another body");
+    return own == player;
 }
 
 // The host's arm would write the world's learned moves here. True: the server is asked to learn the move instead.

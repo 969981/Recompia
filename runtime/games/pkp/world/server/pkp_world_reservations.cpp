@@ -126,7 +126,10 @@ void after_message(::Ctx* c, uint64_t base, unsigned slot, uint32_t type, uint64
     const auto o = net_codec::object_of(type, msg);
     if (type == L::kMsgHashGimmickOwner && !guest::rd<uint8_t>(msg + L::kGimmickOwnerTake)) drop(slot, o->cell, "asked by its player");
     else hold(slot, *o);
-    if (type == L::kMsgHashReqGimmick) building::granted(base, slot, o->cell);
+    if (type == L::kMsgHashReqGimmick) {
+        building::granted(base, slot, o->cell);
+        if (o->type == L::kDropKind) story_drop::granted(c, slot, o->cell);
+    }
 }
 
 bool taken_by_other(unsigned slot, uint32_t cell) {

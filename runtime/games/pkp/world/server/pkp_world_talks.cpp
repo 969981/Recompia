@@ -718,17 +718,18 @@ std::string lane_taken(const Runner& r) {
     return {};
 }
 
-// Can the doll's scene run here? Drifloon comes only in the area it lives in. The game's host says so with a banner, and this process has no
-// screen: the player gets the refusal that a visitor of the game gets. Empty: go on.
+// Can the doll's scene run here? Drifloon comes everywhere, except that one that was moved to an area comes only there. The game's host says no
+// with a banner, and this process has no screen: the player gets the refusal that a visitor of the game gets. Empty: go on.
 std::string doll_refusal(bool here, uint32_t doll) {
     const uint64_t gm = guest::deref(g_base + L::kGameState), save = guest::deref(g_base + L::kSaveRoot);
     const unsigned area = gm ? guest::rd<uint8_t>(gm + L::kStateStage) : 0;
-    const unsigned home = save ? guest::rd<uint8_t>(save + L::kSaveHome + L::kDrifloonChara * L::kHomeSize + L::kHomeArea) : 0;
-    NXLOG_I(kTag, "talks: doll 0x%x: Drifloon %s, home area %u, present area %u, call held by %d", doll, here ? "here" : "not here", home, area,
+    const unsigned moved_to = save ? guest::rd<uint8_t>(save + L::kSaveHome + L::kDrifloonChara * L::kHomeSize + L::kHomeMovedTo) : 0;
+    NXLOG_I(kTag, "talks: doll 0x%x: Drifloon %s, moved to area %u (0: not moved), present area %u, call held by %d", doll, here ? "here" : "not here", moved_to, area,
             reservations::doll_call(g_base));
     reservations::end_doll_call(g_base, "no doll talk runs");
-    if (here || area == L::kStageCloudIsland || home == area) return {};   // Cloud Island has homes of its own: the game's scene judges
-    return text("Drifloon lives in area %u, not in area %u", home, area);
+    const bool moved = moved_to - 1u < L::kHomeAreaMax;   // the game's own test in the doll's scene and in its request handler
+    if (here || !moved || area == L::kStageCloudIsland || moved_to == area) return {};   // Cloud Island has homes of its own: the game's scene judges
+    return text("Drifloon was moved to area %u, this is area %u", moved_to, area);
 }
 
 void start(::Ctx* c, const Ask& ask, bool up) {

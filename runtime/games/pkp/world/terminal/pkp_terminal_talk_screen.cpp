@@ -75,6 +75,8 @@ constexpr Screen kScreens[] = {
     {0x71, true, true, 0, 0, "the number picker"},
     {proto::kNamesTown, true, false, 0, 0, "the keyboard for the town's name"},
     {proto::kPointsAt, true, false, 0, 0, "the card of what a creature points at"},
+    {0x86, true, true, L::kRotomCdClose, 0, "Rotom's CD menu"},
+    {0xa8, true, false, 0, 0, "the credits screen"},
     {0x8a, false, false, 0, L::kMaterialsDropClose, "the materials panel"},
     {0x97, true, false, 0, 0, "a card"},
     {0xca, true, false, L::kInfoCardClose, 0, "a card", false, nullptr, false, true},

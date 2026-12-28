@@ -14,6 +14,8 @@ namespace nxrt::games::pkp::world::server::story_drop {
 
 void install(HookSet& hooks, uint64_t base);
 void stop();
+// After a player is granted the drop object. Clears any leftover items from an earlier step so a 3-item step cannot deadlock.
+void granted(::Ctx* c, unsigned slot, uint32_t cell);
 // After the game's handler accepted a box request. body: the request's.
 void box_closed(::Ctx* c, unsigned slot, uint64_t body);
 
