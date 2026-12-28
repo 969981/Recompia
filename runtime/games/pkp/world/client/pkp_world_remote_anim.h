@@ -19,7 +19,7 @@ struct Ctx;
 
 namespace nxrt::games::pkp::world::client::remote_anim {
 
-inline constexpr double kMotionReplaySeconds = 0.25, kFormLateSeconds = 2.0, kHeldRetrySeconds = 1.0;
+inline constexpr double kMotionReplaySeconds = 0.25, kFormLateSeconds = 2.0, kHeldRetrySeconds = 1.0, kFaceRetrySeconds = 1.0;
 // How long a creature in a talk may be hidden or shown otherwise than on the server: its motion runs a moment later here, and its own fades
 // (it flies in, it flies off) come first.
 inline constexpr double kFadeSettleSeconds = 0.25;

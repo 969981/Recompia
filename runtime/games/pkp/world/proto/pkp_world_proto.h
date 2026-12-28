@@ -34,7 +34,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 91;   // 91: what a player holds in its hand. 90: each creature's whole list of talks it offers, not one of them.
+inline constexpr uint16_t kProtocolVersion = 91;   // 91: what a player holds in its hand, and faces. 90: each creature's whole list of talks it offers, not one of them.
                                                    // 89: a meal can ask the server to learn its move (story notice 101).
                                                    // 87: talk messages and choices can be written in each player's own language.
                                                    // 84: Hello includes shared mod versions and settings.
@@ -281,6 +281,7 @@ struct Anim {
     uint16_t form = 0, motion = 0, action = 0;
     Carried carried;      // players and residents
     Held held;            // players: item/block/object held in hand
+    uint8_t face = 0, face_holds = 0;   // the face its motion has (eyes shut while asleep); 0: its usual one
     uint8_t water = 0;    // players: 1, in water, as its own client's game has it (the air bubble)
     bool operator==(const Anim&) const = default;
 };
@@ -320,8 +321,8 @@ struct EntityRow {
     uint16_t photo_partner = 0;   // with a pose: the actor id of whom it does it with, as the server's game has it
     TalkOffers offers;            // creatures
 };
-// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 33 bytes or more (u8 kind, u16 key, 3 x f32 pos,
-// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 activity, u8 photo pose, u16 photo partner, u8 how many
+// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 35 bytes or more (u8 kind, u16 key, 3 x f32 pos,
+// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 face, 2 x u8 activity, u8 photo pose, u16 photo partner, u8 how many
 // talks it offers and {u16 talk, u8 kind} of each, and 12 bytes Carried with kEntityCarries).
 // One state is cut into parts that each fit one datagram; a client takes each part as it comes.
 struct EntityState {
@@ -329,7 +330,7 @@ struct EntityState {
     uint8_t part = 0, parts = 1;
     std::vector<EntityRow> rows;
 };
-inline constexpr size_t kRowsPerPart = 18;   // 11 + 18 * (33 + 15 + 12) + 2 = 1093 B even if every actor offers 5 talks and carries something (1100 B cap)
+inline constexpr size_t kRowsPerPart = 17;   // 11 + 17 * (35 + 15 + 12) + 4 players' 8 + 2 = 1099 B even if every actor offers 5 talks and carries something (1100 B cap)
 // EntitySpawn (reliable): u8 kind, u16 key, u16 the server's actor id (logs), u8 look length + look bytes (players: the kLookBytes of
 // the look record: sex, hair, hat, bag, upper, lower, shoes, then hair, skin, hat, bag, shoes colours; residents: the 0x32-byte record of
 // world/shared/pkp_world_residents.h, which a client with no actor for it spawns from). At most 64 look bytes.
