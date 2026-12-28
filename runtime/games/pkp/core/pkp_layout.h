@@ -3415,6 +3415,7 @@ constexpr uint64_t kGimmickReqBlock = 0x34, kGimmickReqMember = 0x48;
 constexpr uint64_t kGimmickBlockType = 0x0c, kGimmickBlockIndex = 0x10;
 constexpr uint64_t kGimmickReplyBlock = 0xb0, kGimmickReplyLargeBlock = 0x30, kGimmickReplyLargeOk = 0x44;
 constexpr uint64_t kGimmickOwnerCell = 0x34, kGimmickOwnerType = 0x38, kGimmickOwnerMember = 0x9e, kGimmickOwnerIndex = 0x9f, kGimmickOwnerTake = 0xa0;
+constexpr uint64_t kGimmickParamCell = 0x34, kGimmickParamMember = 0x3a, kGimmickParamValue = 0x3c;
 constexpr uint32_t kMsgHashReqRoom = 0x22e55441u, kMsgHashRespRoom = 0x1ee62f9fu, kMsgHashReqCollider = 0x3a077380u, kMsgHashRespCollider = 0x23c671aau;
 constexpr uint64_t kRoomReqMember = 0x34, kColliderReqMember = 0x36;
 // AccessRoom_Request: u32 room, u32 the room left (kind 2 only, else 0), u8 kind. Its answer: u32 room, u8 kind, u8 others were inside, u8 granted.

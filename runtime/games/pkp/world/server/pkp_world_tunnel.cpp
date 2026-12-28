@@ -359,6 +359,24 @@ int on_reliable_send(::Ctx* c, uint64_t, void*) {
         return 1;
     }
 
+    // A kit that is done waits for the player who picked "Put in bag": the game compares this member with its own number (#1650). Sending
+    // from here the host's game writes its own number, 0, which is a player's here. So: the asking player, and for the host's own steps
+    // a number that is nobody's. The game shows the notice for numbers up to 3 only, so 3 is used while nobody sits there.
+    if (hash == L::kMsgHashGimmickParam && guest::ok(msg + L::kGimmickParamValue, 4)) {
+        const uint8_t before = guest::rd<uint8_t>(msg + L::kGimmickParamMember);
+        uint8_t after = before;
+        if (g_scope.active && g_scope.type == L::kMsgHashGimmickOwner && g_scope.slot < players::kSlots) {
+            after = static_cast<uint8_t>(g_scope.slot);
+        } else if (before == 0) {
+            constexpr unsigned kLast = players::kSlots - 1;
+            std::lock_guard<std::mutex> lk(s.mu);
+            after = s.seats[kLast].seated ? 0xff : kLast;
+        }
+        if (after != before) guest::wr<uint8_t>(msg + L::kGimmickParamMember, after);
+        NXLOG_I(kTag, "server tunnel: SyncGimmickParam cell=%08x state %u member %u -> %u (%s)", guest::rd<uint32_t>(msg + L::kGimmickParamCell),
+                guest::rd<uint32_t>(msg + L::kGimmickParamValue), before, after, g_scope.active ? net_codec::type_name(g_scope.type) : "the host's own step");
+    }
+
     Outgoing o;
     o.target_slot = target_slot;
     o.epoch = scope_epoch;
