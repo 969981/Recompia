@@ -1,5 +1,7 @@
 # Co-op tests
 
+> [Agent quickstart](agent-guide.md) shows how to plan, record, replay and diagnose a test.
+
 See [regressions.md](regressions.md) for the regression case catalog (symptom-to-script mapping, test layers, and rules for adding checks).
 
 Run `python tools/coop-test/regression_coverage.py` from the checkout root to list scripted, partial and missing cases without launching the game. Add `--fixes PATH` to check an issue table for missing entries. These counts describe the scripts available, regardless of whether anyone has run them.
