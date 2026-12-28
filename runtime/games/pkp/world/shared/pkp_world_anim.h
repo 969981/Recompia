@@ -24,6 +24,9 @@ bool want_form(::Ctx* c, uint64_t player, uint16_t form);
 // per-frame step draws it. show_carried: true when the body showed something else before.
 proto::Carried carried(uint64_t player);
 bool show_carried(uint64_t player, const proto::Carried& want);
+// What a player holds in its hand (actor + kActorOffModelPostB), applied with the game's own attachment setters.
+proto::Held held(uint64_t player);
+bool show_held(::Ctx* c, uint64_t base, uint64_t player, const proto::Held& want);
 // Whether another player is in water, as its own client's game has it. The body's bubble step reads it (terminal puppets). True when the
 // body had something else before.
 bool show_water(uint64_t player, bool in);

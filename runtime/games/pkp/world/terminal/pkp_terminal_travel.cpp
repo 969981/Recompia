@@ -137,8 +137,8 @@ void request_dream_leave() {
 // The map's three departures play the leaving scene and then file the move. Together the server goes first, so the scene is not started.
 int depart(uint64_t stage) {
     const auto to = static_cast<uint8_t>(stage);
-    if (!g_base || !to || to > trip::kMaxStage ||
-        (to == trip::stage(g_base) && !(to == L::kStageDreamOffline && dream::active(g_base))))
+    // On a Dream Island the phone never lists other areas; Return Home passes stage 12 for the same-area warp back to Drifloon's pier.
+    if (!g_base || !to || to > trip::kMaxStage || to == trip::stage(g_base))
         return 0;   // inside this area the game's own relocation runs
     trip::Move m;
     m.stage = to;

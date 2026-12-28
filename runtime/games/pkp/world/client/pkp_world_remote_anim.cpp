@@ -37,7 +37,9 @@ struct BodyAnim {
     bool changing = false, late = false;
     uint16_t seen_motion = 0, seen_server = 0;
     unsigned motion_logs = 0;
-    unsigned action_logs = 0, carried_logs = 0, water_logs = 0;
+    unsigned action_logs = 0, carried_logs = 0, held_logs = 0, water_logs = 0;
+    proto::Held held;   // asked for last
+    double held_s = 0;
     uint64_t plays = 0, refused = 0, overridden = 0;
     bool logged = false;
 };
@@ -226,6 +228,14 @@ void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::
         b.motion = 0;   // the body was made again: its motion starts over
         NXLOG_I(kTag, "remote anim: player member %u is in form %u after %.2f s (motion pack loaded %d)", member, form_now, t - b.form_s,
                 anim::form_pack_loaded(c, g_base, form_now));
+    }
+    // A body that does not show it although it was asked to (its model still loading, the body made again) is asked once a second, not each frame.
+    if (!(want.held == b.held) || t - b.held_s >= kHeldRetrySeconds) {
+        b.held = want.held;
+        b.held_s = t;
+        if (anim::show_held(c, g_base, ch, want.held) && (++b.held_logs <= 60 || b.held_logs % 100 == 0))
+            NXLOG_I(kTag, "remote anim: player member %u now holds kind %u slot %u id %u (change %u)", member, want.held.kind, want.held.slot,
+                    want.held.id, b.held_logs);
     }
     b.form = want.form;
     if (!want.motion) return;

@@ -52,6 +52,7 @@ proto::Anim read(::Ctx* c, uint64_t base, uint64_t actor, bool player) {
             a.water = guest::rd<uint8_t>(actor + L::kPlayerWater + L::kWaterIn) != 0;
     }
     a.carried = carried(actor);
+    if (player) a.held = held(actor);
     a.motion = motion_index(c, base, actor);
     a.action = action(actor);
     return a;
@@ -107,6 +108,49 @@ bool show_carried(uint64_t player, const proto::Carried& want) {
     guest::wr<uint8_t>(at + L::kCarriedItemExtra, want.item_extra);
     for (size_t i = 0; i < want.view.size(); ++i) guest::wr<uint8_t>(at + L::kCarriedView + i, want.view[i]);
     guest::wr<uint8_t>(at + L::kCarriedKind, kind);
+    return true;
+}
+
+proto::Held held(uint64_t player) {
+    proto::Held v;
+    if constexpr (L::kHeldClear == 0) return v;
+    const uint64_t comp = player + L::kActorOffModelPostB;
+    if (!guest::ok(comp, L::kHeldReady + 1)) return v;
+    for (uint32_t i = 0; i < L::kHeldSlotCount; ++i) {
+        const uint64_t slot = comp + L::kHeldSlots + i * L::kHeldSlotSize;
+        if (!guest::rd<uint64_t>(slot)) continue;
+        const uint8_t kind = guest::rd<uint8_t>(slot + L::kHeldSlotKind);
+        const uint32_t id = guest::rd<uint32_t>(slot + L::kHeldSlotItem);
+        if (kind > 2 || !id || id >= 0xffff) continue;
+        v.kind = kind;
+        v.slot = guest::rd<uint16_t>(slot + L::kHeldSlotId);
+        v.id = static_cast<uint16_t>(id);
+        if (kind == 1) {
+            const uint64_t p = guest::rd<uint64_t>(comp + L::kHeldPartObj);
+            if (p && guest::ok(p + L::kHeldPartExtra, v.extra.size()))
+                for (size_t k = 0; k < v.extra.size(); ++k) v.extra[k] = guest::rd<uint8_t>(p + L::kHeldPartExtra + k);
+        }
+        return v;
+    }
+    return v;
+}
+
+bool show_held(::Ctx* c, uint64_t base, uint64_t player, const proto::Held& want) {
+    if constexpr (L::kHeldClear == 0) return false;
+    const uint64_t comp = player + L::kActorOffModelPostB;
+    if (!guest::ok(comp, L::kHeldReady + 1) || !guest::rd<uint8_t>(comp + L::kHeldReady)) return false;
+    const proto::Held have = held(player);
+    if (have == want) return false;
+    if (have.any() && (!want.any() || have.slot != want.slot || have.kind != want.kind)) {
+        guest::call(c, base + L::kHeldClear, comp, have.slot, 0);
+        if (!want.any()) guest::call(c, base + L::kHeldItemClear, comp + L::kHeldItemObj, 0);
+    }
+    if (want.any()) {
+        if (want.kind == 0) guest::call(c, base + L::kHeldShowBlock, comp, want.id, 0, want.slot);
+        else if (want.kind == 1)
+            guest::call_n<7>(c, base + L::kHeldShowPart, {comp, want.id, want.extra[0], want.extra[1], want.extra[2], want.slot, 0});
+        else if (want.kind == 2) guest::call(c, base + L::kHeldShowItem, comp, want.id, want.slot, 0);
+    }
     return true;
 }
 

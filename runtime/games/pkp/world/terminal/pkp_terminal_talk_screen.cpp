@@ -652,6 +652,14 @@ void step(::Ctx* c) {
     if (at != g_run->step) NXLOG_I(kTag, "talk screen: command 0x%x (%u) step %u, returned %llu", p.command, p.seq, at, static_cast<unsigned long long>(result));
     g_run->step = at;
     if (g_run->frames == 1 && g_run->screen->after == L::kEventCamRestore) log_camera(p);
+    // The credits' names came over a black picture although their movie ran to its end (#1659).
+    if (L::kMovieManager && p.command == 0xa8 && (g_run->frames == 1 || g_run->frames == 60 || g_run->frames % 600 == 0)) {
+        const uint64_t movie = guest::deref(g_base + L::kMovieManager);
+        const bool there = movie && guest::ok(movie, L::kMovieState + 4);
+        NXLOG_I(kTag, "talk screen: credits (%u) frame %llu: faded out %d, fade runs %d, movie on %d state %d", p.seq,
+                static_cast<unsigned long long>(g_run->frames), int(guest::call(c, g_base + L::kFadeIsOut, 0) & 1), int(guest::call(c, g_base + L::kFadeBusy, 0) & 1),
+                there ? guest::rd<uint8_t>(movie + L::kMovieOn) : -1, there ? int(guest::rd<uint32_t>(movie + L::kMovieState)) : -1);
+    }
     if (g_run->frames == 1 && p.command == 0x4d) {
         const auto arg = [&](size_t i) -> uint32_t {
             if ((i + 1) * 8 > p.args.size()) return 0;

@@ -16,6 +16,7 @@
 #include "nxrt/mods.h"
 #include "world/client/pkp_world_replica.h"
 #include "world/shared/pkp_world_anim.h"
+#include "world/shared/pkp_world_bubbles.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/terminal/pkp_terminal_wall.h"
 
@@ -98,6 +99,14 @@ void bubble_step(::Ctx* c, uint64_t base, uint64_t actor, float dt) {
         NXLOG_I(kTag, "puppets: air bubble of member %u: state %u -> %u (in water %u, change %u)",
                 (guest::rd<uint16_t>(actor + L::kPlayerActorId) & 0xfff) - 1u, was, now,
                 guest::rd<uint8_t>(water + L::kWaterIn), changes);
+}
+
+// A creature's bubble timers (friendship heart +0x20, timed speech bubble +0x28). The game ticks them in the creature's logic step,
+// which does not run on client puppets; without this, a heart or timed bubble stays on screen forever (#1662).
+void creature_bubble_timers(::Ctx* c, uint64_t base, uint64_t actor, float dt) {
+    if constexpr (L::kBubbleTimerStep == 0) return;
+    if (const uint64_t view = world::bubbles::view_of(c, actor))
+        call_dt(c, base + L::kBubbleTimerStep, view, dt);
 }
 
 // Pure puppet pre-step: wholesale replacement of actor vt+0x58 (0x265780) for non-local actors.
@@ -592,8 +601,10 @@ void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt) {
             if (e.is_player && e.actor != guest::rd<uint64_t>(pm + L::kManagerPlayer))
                 mods::visitor_hook("play_as_pokemon", c, e.actor);
             const uint16_t asked = e.is_player ? form_step(c, base, e.actor) : uint16_t{0};
-            puppet_pre_step(c, base, pm, gm, e.actor, dt, is_creature(e));
+            const bool creature = is_creature(e);
+            puppet_pre_step(c, base, pm, gm, e.actor, dt, creature);
             form_settle(c, base, e.actor, asked);
+            if (creature) creature_bubble_timers(c, base, e.actor, dt);
             if (e.is_player) bubble_step(c, base, e.actor, dt);
             if (e.is_player && guest::ok(e.actor + L::kPlayerLook, 0x110))
                 guest::call(c, base + L::kLookApply, e.actor + L::kPlayerLook);

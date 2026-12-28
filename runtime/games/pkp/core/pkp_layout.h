@@ -219,6 +219,15 @@ constexpr uint64_t kPlayerCarried = V300(0x2300ull, 0x21c0ull);
 constexpr uint64_t kCarriedKind = 0x1ac, kCarriedBlock = 0x1ae, kCarriedPart = 0x1b0, kCarriedItem = 0x1b2, kCarriedItemExtra = 0x1b4;
 constexpr uint64_t kCarriedView = 0x1e1;   // u8 x 5
 constexpr uint16_t kCarriedBlocks = 2048, kCarriedParts = 4096, kCarriedItems = V300(0x1770u, 0x11f8u);   // numbers 1 .. below each are valid
+// What a player holds in its hand (actor + kActorOffModelPostB, stepped by kActorModelPostB): 14 attachment slots of kHeldSlotSize from
+// + kHeldSlots (+0 u64 obj, +8 u16 attach slot, +10 u8 kind 0 block / 1 part / 2 item / 0xff none, +12 u32 id); u8 + kHeldReady is 1 once
+// the model accepts attachments. The native online receiver (0x29953c) applies them with these five functions.
+constexpr uint64_t kHeldSlots = 0x10, kHeldSlotSize = 0x50, kHeldSlotId = 0x08, kHeldSlotKind = 0x0a, kHeldSlotItem = 0x0c;
+constexpr uint32_t kHeldSlotCount = 14;
+constexpr uint64_t kHeldPartObj = 0x4b8, kHeldPartExtra = 0x5c, kHeldItemObj = 0x4c0, kHeldReady = 0x5ba;
+constexpr uint64_t kHeldShowBlock = V300(0x2cf6f0ull, 0ull), kHeldShowPart = V300(0x2cfb30ull, 0ull);
+constexpr uint64_t kHeldShowItem = V300(0x2ce938ull, 0ull), kHeldClear = V300(0x2cefb0ull, 0ull);
+constexpr uint64_t kHeldItemClear = V300(0x43b1c0ull, 0ull);
 // The part of a player that runs the air bubble around its head under water: u8 +kWaterIn, the player is in water (its own game works it
 // out each frame), u8 +kWaterBubble, the bubble's state (0 none, 1 appearing, 2 there, 3 popping). kPlayerBubbleStep(part, s0 = dt) is the
 // state's per-frame step; it reads +kWaterIn.
@@ -1871,6 +1880,7 @@ constexpr uint64_t kRunnerActorArray = 0x1a88, kRunnerActorCount = 0x1a90;
 constexpr uint64_t kRunnerActorStore = 0x1aa0;
 // The same pattern for the list of who takes part (6 u16 actor ids): the constructor points it at its own runner + kRunnerPartStore.
 constexpr uint64_t kRunnerPartArray = 0x1ae0, kRunnerPartStore = 0x1af8;
+constexpr uint32_t kRunnerPartSlots = 6;   // a creature the script brings in (commands 0x4c, 0x94) is put in here too
 // Other 8-byte words of the runner that can hold addresses of its process (the constructor sets each to 0). The text code reads none.
 constexpr uint64_t kRunnerPointerWords[] = {0x1ad8, 0x1b28, 0x1cb0, 0x1fa8};
 // The runner's two hash tables {offset, bytes}, header and storage: their links and buckets are addresses inside their own runner, which the
@@ -2136,6 +2146,8 @@ constexpr uint8_t kBubbleSetWireFlags = 0x0bu, kBubbleSetDismissed = 0x10u;
 // heart of a friendship that grew. In the game's online play the host sends it, and the visitor's game calls this same function with it.
 constexpr uint64_t kBubbleMark = V300(0x42ceec, 0), kBubbleActor = 8;   // view + kBubbleActor: u16 the creature
 constexpr uint32_t kBubbleHeart = 0;
+// Per-frame timer step on a creature's kBubbleView (view, s0 = dt): counts down the speech (+0x28) and friendship-heart (+0x20) timers.
+constexpr uint64_t kBubbleTimerStep = V300(0x2c3440, 0);
 // A UI the game opens for a script's player (by the runner's slot byte, kRunnerSlot) reads and answers that slot's runner
 // (ER + slot * kRunnerSize): command 0x42's bag picker (0x43ce14 step 1) takes per slot an enable filter (GOT 0x34857e8 = 0x456cb4 for
 // slot 0, 0x34857e0 = 0x456d00 for slot 1 -> 0x46eb30(slot, item): reads the runner's subject actor id at + kRunnerSubject (bit 0xb set
@@ -2849,6 +2861,10 @@ constexpr uint64_t kCamOffPitch = 0xa0, kCamOffYaw = 0xa4, kCamOffDist = 0xb0, k
 constexpr uint64_t kCamOffManual = 0xff, kCamOffPreset = 0x120;
 // Which distance preset is in use, the one before it and the one the strafe camera goes back to; what holds a change of distance back.
 constexpr uint64_t kCamOffPresetNow = 0x11a, kCamOffPresetLast = 0x11b, kCamOffPresetSaved = 0x11c, kCamOffHold = 0x14a, kCamOffHoldMove = 0x14f;
+// u8 of the follow camera: 0, its late step does nothing; u8 x 2: 0 both, or it does not follow (an event camera sets the first, its end clears it).
+constexpr uint64_t kCamOffLate = V300(0xfe, 0), kCamOffLock = V300(0x111, 0);
+// The game's movie player: ptr main + kMovieManager; + u8 a movie is on, + u32 its state (credits, command 0xa8).
+constexpr uint64_t kMovieManager = V300(0x36e3df0, 0), kMovieOn = 76, kMovieState = 88;
 constexpr uint64_t kCamMgrActive = V300(0xd08, 0xcc8);   // s8: the number of the camera in use, 0 for the follow camera
 constexpr uint64_t kCamOffTwinPitch = 0x124, kCamOffTwinYaw = 0x128, kCamOffIdle = 0x13c, kCamOffSnap = 0x148;
 // Title 9-language player name table (R + 0x741799 raw m_PlayerName; R + 0x74187c unpacked table checked by kTitleNameMissing 0xf71250):

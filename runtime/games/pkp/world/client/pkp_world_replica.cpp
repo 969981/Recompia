@@ -798,6 +798,8 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         if (!(a.carried == g_own_logged.carried))
             NXLOG_I(kTag, "replica: own player shows block %u object %u item %u (action %u)", a.carried.block, a.carried.part, a.carried.item,
                     a.action);
+        if (!(a.held == g_own_logged.held))
+            NXLOG_I(kTag, "replica: own player holds kind %u slot %u id %u (action %u)", a.held.kind, a.held.slot, a.held.id, a.action);
         static unsigned water_changes = 0;   // game thread
         if (a.water != g_own_logged.water && (++water_changes <= 200 || water_changes % 50 == 0))
             NXLOG_I(kTag, "replica: own player is %s water (change %u)", a.water ? "in" : "out of", water_changes);

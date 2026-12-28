@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.28.7
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- Scenes no longer stand still for half a minute each when many Pokémon live in the area, as happened near the end of the Team Initiation challenge (#1654). The same fault cut the scenes before Rocket Blastoff short, so please check that scene again (#1657).
+- **Return Home** on the phone takes you back to Drifloon while you are on a Dream Island, as in single-player (#1655).
+- You see what other players hold in their hands (#1661).
+- Friendship hearts and other timed bubbles over a Pokémon go away again (#1662).
+- Added logs for the credits: the missing effects (#1659) and the camera that stays in place afterwards (#1660).
+
 ## 0.28.6
 
 **Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.

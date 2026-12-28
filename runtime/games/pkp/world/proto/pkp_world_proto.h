@@ -34,7 +34,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 90;   // 90: each creature's whole list of talks it offers, not one of them.
+inline constexpr uint16_t kProtocolVersion = 91;   // 91: what a player holds in its hand. 90: each creature's whole list of talks it offers, not one of them.
                                                    // 89: a meal can ask the server to learn its move (story notice 101).
                                                    // 87: talk messages and choices can be written in each player's own language.
                                                    // 84: Hello includes shared mod versions and settings.
@@ -256,6 +256,7 @@ inline constexpr uint8_t kEntityVisible = 1, kEntityAirborne = 2;   // EntityRow
 inline constexpr uint8_t kEntityCarries = 4;   // the row ends with its Carried (set by the encoder)
 inline constexpr uint8_t kEntityInWater = 8;   // Anim::water (set by the encoder)
 inline constexpr uint8_t kEntityMotionHidden = 16, kEntityTalks = 32;   // creatures: a motion's own fade hides it; the running talk is with it
+inline constexpr uint8_t kEntityHolds = 64;    // the row ends with its Held (set by the encoder)
 // An actor's animation state as the game keeps it (world/shared/pkp_world_anim.h); 0 = unknown / none. form: a player's character number
 // (+0x5a44: a transformation); motion: the index of the motion its movement component plays (walk, run, jump, glide, swim); action: its
 // action id ([+0x18b8]+0x984). Before these, a transformation showed only on its own client and every remote body slid in an idle pose.
@@ -268,9 +269,18 @@ struct Carried {
     bool any() const { return block || part || item; }
     bool operator==(const Carried&) const = default;
 };
+// What a player holds in its hand (actor + kActorOffModelPostB): kind 0 block, 1 object/part, 2 item, 0xff none.
+struct Held {
+    uint8_t kind = 0xff;
+    uint16_t slot = 0, id = 0;
+    std::array<uint8_t, 3> extra{};   // for kind 1 (object/part): appearance bytes from *(comp + 0x4b8) + 0x5c..0x5e
+    bool any() const { return kind <= 2 && id != 0; }
+    bool operator==(const Held&) const = default;
+};
 struct Anim {
     uint16_t form = 0, motion = 0, action = 0;
     Carried carried;      // players and residents
+    Held held;            // players: item/block/object held in hand
     uint8_t water = 0;    // players: 1, in water, as its own client's game has it (the air bubble)
     bool operator==(const Anim&) const = default;
 };
