@@ -54,16 +54,21 @@ _RE_CLI_PICKED = re.compile(
 _RE_CHOICE_ENTRY = re.compile(r'0x([0-9a-fA-F]+)\s+"([^"]*)"')
 
 
-def _load_case() -> tuple[dict[str, Any], tuple[int, int, list[int], list[int], float, float, float, float]]:
-    raw = os.environ.get(ENV_CASE, "").strip()
-    if not raw:
-        raise Failure(f"{ENV_CASE} is not set")
-    try:
-        case = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise Failure(f"{ENV_CASE} is not valid JSON: {exc}") from None
-    if not isinstance(case, dict) or case.get("kind") != "request":
-        raise Failure(f"{ENV_CASE} must be a JSON object with kind='request'")
+def _load_case(
+    case: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], tuple[int, int, list[int], list[int], float, float, float, float]]:
+    if case is None:
+        raw = os.environ.get(ENV_CASE, "").strip()
+        if not raw:
+            raise Failure(f"{ENV_CASE} is not set")
+        try:
+            case = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise Failure(f"{ENV_CASE} is not valid JSON: {exc}") from None
+        if not isinstance(case, dict) or case.get("kind") != "request":
+            raise Failure(f"{ENV_CASE} must be a JSON object with kind='request'")
+    elif not isinstance(case, dict) or case.get("kind") != "request":
+        raise Failure("request case must be a JSON object with kind='request'")
     return case, bot_cases._parse_request_case(case)
 
 
@@ -278,7 +283,7 @@ def _capture_after(server: Any, req_id: int, open_quests: list[int], ev: dict[st
                 pass
 
 
-def _run_request(run: Any) -> dict[str, Any]:
+def _run_request(run: Any, case: dict[str, Any] | None = None) -> dict[str, Any]:
     ev: dict[str, Any] = {
         "slot": None,
         "area": None,
@@ -308,7 +313,7 @@ def _run_request(run: Any) -> dict[str, Any]:
     try:
         if len(run.players) != 1:
             return bot_cases._result(bot_cases.TOOL_FAULT, "request_talk requires one joined client", ev)
-        _, parsed = _load_case()
+        _, parsed = _load_case(case)
         req_id, area, open_quests, choices, settle_s, story_s, offer_s, talk_s = parsed
         ev.update({
             "request": req_id,

@@ -184,6 +184,122 @@ Bringing the world to a situation, with `run.server.call(method, ...)`. The serv
 
 On a player with a picture, `camera.get` says where the camera stands and looks, and `camera.set` (`yaw`, `pitch`, `dist`) turns it. A player without a picture sends no camera ray, so what the story asks about looking needs a picture.
 
+## Scripted player commands (`play_commands.py`)
+
+`play_commands.py` runs an allowlist of **62** typed commands against fresh 1-player `CoopRun` sessions without a picture (results report `passed without a picture` and earn no gate credit; no arbitrary code is executed).
+
+- **CLI modes & composition:**
+  - `--file PATH` and `--do CMD` are repeatable and run in exact CLI order. Lines ignore `#` comments, strip an optional leading `/`, and support `repeat N CMD [ARGS...]` (`1..100`, no nesting, `1000` expanded steps max per session).
+  - `--list`: print all 62 allowlisted commands and allowed argument ranges (`BUTTON` for `press` arg 1) and exit without launching.
+  - `--plan`: validate and print expanded steps without launching (`--game` and `--seed` not required).
+  - `--repeat N` (`1..100`, default `1`): run `N` fresh seed copies; the first passing run becomes the baseline and later passing runs compare normalized per-step observations against it, failing with a `DIFF` summary on mismatch.
+  - `--interactive`: after any preset `--file`/`--do` steps, emit `{"ready": true, "step": N}` and read one command per line from stdin until `/quit` or EOF (`{"rejected": ...}` on invalid input). Requires a single live run (incompatible with `--plan` or `--repeat != 1`).
+  - `--record PATH`: write executed commands from a successful single live run to a **new** file `PATH` (refuses if `PATH` exists; incompatible with `--plan` or `--repeat != 1`).
+  - `--area` (`0..5`, default `0`), `--game` (`COOP_TEST_GAME`), `--seed` (`COOP_TEST_SEED`).
+
+- **Units, facing, movement, and button names:**
+  - **World units vs. cells:** `at`, `move-to`, `move-npc`, `nearby`, and `expect-near` take **world units** (`X Y Z` in `-102400..102400`, radius/tolerance in `0..10000` or `1..10000`; a cell is 100 world units, with `x` and `z` starting at `-102400`). `stand`, `block`, `expect-block`, `break-at`, and `scan` take **cell** coordinates (`X 0..4095`, `Y 0..511`, `Z 0..4095`, `break-at` `Z 1..4095`, `scan` radius `1..4`).
+  - **Facing `+Z` (`+z` ahead):** `stand` (and `move-npc ... 0`) faces `+Z`. `clear`, `stage`, `break`, and `expect-ahead` always target the `+Z` cell `(cx, cy, cz + 1)`; `break-at X Y Z ...` stands at `(X, Y, Z - 1)` facing `+Z`.
+  - **Setup vs. NPC movement & direct walk:** `talk`, `accept`, `hand-in`, and `hand-in-all` include native server setup that brings the NPC in front of the player (`tpnpc`) before controller input. `move-npc` **leaves the NPC alone** and moves only the player (`WALK=0` teleports the player behind the NPC along `-Z` facing `+Z`; `WALK=1` walks toward the NPC's live coordinates). Walk mode (`WALK=1` on `move-to` and `move-npc`) walks straight by left stick with **no obstacle avoidance** (open ground only), where `SPEED` (`1..100`) scales stick push magnitude.
+  - **Fixed axes vs. speed:** `stick LX LY FRAMES` holds fixed raw left-stick axes (`-32767..32767`) for `FRAMES` (`1..600`), not a speed percentage or world heading.
+  - **Button names:** `press BUTTON FRAMES` accepts a case-insensitive button name (`A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `PLUS`, `MINUS`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `LS`, `RS`) or its index `0..15`, held for `FRAMES` (`1..600`).
+
+- **Inputs vs. proof and verification scope:**
+  - Raw controller/UI commands (`press`, `stick`, `choose`, `use`, `open-bag`, `close-bag`, `open-box`, `close`, `take`, `put`, `select-item`, `settle`) only deliver client input; pair them with observation/assertion commands (`expect-*`, `at`, `mark`/`gained`) to prove server or client outcomes.
+  - Native setup commands (`stand`, `stage`, `quest-start`, `travel`, `move-to`/`move-npc` with `WALK=0`, `break-at` positioning, and NPC bringing inside `talk`/`accept`/`hand-in`/`hand-in-all`) prepare state natively (never `quest.state` or item grants) and are not gameplay proof on their own.
+  - Full end-to-end `hand-in` / `hand-in-all` is currently **unverified** live.
+
+### Command reference (62 commands)
+
+**Setup & positioning (6)**
+
+| Command | Args / bounds | What it does |
+|---|---|---|
+| `stand X Y Z` | `0..4095`, `0..511`, `0..4095` (cells) | Setup (`tp`, facing `+Z`): place player in cell `(X, Y, Z)` and confirm |
+| `stage BLOCK` | `1..65535` | Setup (`setblock`): place `BLOCK` in empty `+Z` cell ahead `(cx, cy, cz + 1)` and wait for settle |
+| `quest-start QUEST` | `1..65535` | Open a quest for setup. An active quest stays open. A completed quest stops the script. |
+| `travel AREA` | `1..5` | Setup (server `travel`): move world to `AREA` and wait until server and client are placed |
+| `move-to SPEED X Y Z RADIUS WALK` | `1..100`, `-102400..102400` ×3, `1..10000` (world), `0\|1` | Move player within `RADIUS` of `(X, Y, Z)`: `WALK=0` setup `tp` (`SPEED` unused); `WALK=1` direct stick walk (`SPEED` caps push) |
+| `move-npc SPEED CHARA RADIUS WALK` | `1..100`, `1..65535`, `1..10000` (world), `0\|1` | Move **only the player** within `RADIUS` of live `CHARA` (leaves NPC alone); `WALK=0` `tp` at `z - min(100, RADIUS/2)` facing `+Z`, `WALK=1` direct stick walk |
+
+**Raw controller, ability & UI inputs (12 — inputs only; pair with checks for proof)**
+
+| Command | Args / bounds | What it does |
+|---|---|---|
+| `settle` | — | Press through open talks/cards until clear world gameplay |
+| `press BUTTON FRAMES` | button name or `0..15`, `1..600` | Hold one controller button for `FRAMES` |
+| `stick LX LY FRAMES` | `-32767..32767` ×2, `1..600` | Hold fixed raw left-stick axes `(LX, LY)` for `FRAMES`; reports before/after position |
+| `choose ABILITY` | `0..1000` | Cycle wheel to select `ABILITY` via controller input |
+| `use ABILITY FRAMES` | `0..1000`, `1..600` | Select `ABILITY`, then hold `ZR` for `FRAMES` |
+| `open-bag`, `close-bag` | — | Open or close the bag screen via controller input |
+| `open-box`, `close` | — | Open a reachable storage box; close any open screen back to world |
+| `take SLOT`, `put SLOT` | `0..19` (box), `0..29` (bag) | Move a stack from open box `SLOT` to bag, or from bag `SLOT` to open box |
+| `select-item ITEM` | `1..65535` | Move bag cursor to `ITEM` via controller input |
+
+**Gameplay actions with server verification (9)**
+
+| Command | Args / bounds | What it does |
+|---|---|---|
+| `clear ABILITY` | `0..1000` | If `+Z` cell ahead `(cx, cy, cz + 1)` is non-empty, select `ABILITY` and strike (`ZR`) up to 3 times until empty |
+| `break BLOCK ABILITY MAX_HITS` | `1..65535`, `0..1000`, `1..50` | Check `+Z` cell ahead holds `BLOCK`, select `ABILITY`, and strike up to `MAX_HITS` times until broken |
+| `break-at X Y Z BLOCK ABILITY MAX_HITS` | `0..4095`, `0..511`, `1..4095` (cells), `1..65535`, `0..1000`, `1..50` | Setup (`stand X Y Z-1`, facing `+Z`), then `break BLOCK ABILITY MAX_HITS` on `(X, Y, Z)` |
+| `pickup ITEM COUNT` | `1..65535`, `1..999` | Hold `Y` (`100` frames) and assert server bag gains exactly `COUNT` of `ITEM` |
+| `eat ITEM` | `1..65535` | Eat `ITEM` via native client input and assert server bag count decreases |
+| `talk CHARA` | `1..65535` | Setup + play: brings `CHARA` (`tpnpc`), presses `A`/settles, verifies clean server talk (`>0` answers, `0` defaults) |
+| `accept REQUEST` | `1..65535` | Setup + play: brings bound resident, talks via controller input, verifies unique request `2 -> 3` cleanly (`0` defaults) |
+| `hand-in REQUEST CHARA ITEM COUNT` | `1..65535` ×3, `1..999` | Setup + play *(full end-to-end unverified)*: waits for state `4`, runs `talk CHARA` (brings NPC), verifies `4 -> 5` (unlisted) and exact bag loss `COUNT` (no item grant) |
+| `hand-in-all REQUEST CHARA ITEM` | `1..65535` ×3 | Setup + play *(full end-to-end unverified)*: runs `hand-in` requiring the entire current bag count of `ITEM` to be consumed |
+
+**Read-only observations (19)**
+
+| Command | Args / bounds | What it reads |
+|---|---|---|
+| `position`, `area` | — | Server player coordinates/cell; server and client area, `stage_up`, and `placed` flags |
+| `scan RADIUS`, `block X Y Z` | `1..4` (cells); `0..4095`, `0..511`, `0..4095` (cells) | Non-empty server blocks within `RADIUS` cells; server block ID at `(X, Y, Z)` |
+| `bag ITEM`, `find-item ITEM`, `pp` | `1..65535`; `1..65535`; — | Server bag count for `ITEM`; server bag total and matching stacks; server player PP |
+| `nearby RADIUS`, `npc-location CHARA` | `1..10000` (world); `1..65535` | Live server NPCs within `RADIUS` world units; nearest live `CHARA` coordinates, cell, and distance |
+| `quest QUEST`, `quest-why QUEST`, `request REQUEST` | `1..65535` | Server quest record (`state`, `list`, `met`); quest steps and gates (`quest.why`); unique request listing |
+| `ability`, `screen` | — | Client selected ability ID; client `ui.screen` kind, `world`, and lock/fade flags |
+| `target`, `pad`, `bag-list`, `box`, `dialog` | — | Raw client bridge reads: `target`, `pad.state`, `bag`, `box`, `talk.text` |
+
+**Assertions & checks (16 — bounded poll up to 10 s; `expect-area` 30 s; `expect-no-walls` immediate)**
+
+| Command | Args / bounds | What it checks |
+|---|---|---|
+| `at X Y Z TOLERANCE` | `-102400..102400` ×3, `0..10000` (world) | Server position is within `TOLERANCE` world units of `(X, Y, Z)` |
+| `mark ITEM`, `gained ITEM EXPECTED` | `1..65535`; `1..65535`, `0..999` | Record server bag baseline for `ITEM` (must precede `gained`); assert exact delta `EXPECTED` since `mark` |
+| `expect-bag ITEM COUNT`, `expect-bag-at-least ITEM MIN` | `1..65535`, `0..999` | Server bag count for `ITEM` equals `COUNT`, or is `>= MIN` |
+| `expect-block X Y Z BLOCK`, `expect-ahead BLOCK` | `0..4095`, `0..511`, `0..4095` (cells), `0..65535`; `0..65535` | Server cell `(X, Y, Z)` or `+Z` cell ahead `(cx, cy, cz + 1)` holds `BLOCK` (`0` = air) |
+| `expect-ability ABILITY` | `0..1000` | Client selected ability equals `ABILITY` |
+| `expect-near CHARA RADIUS` | `1..65535`, `0..10000` (world) | Nearest live `CHARA` is within `RADIUS` world units of player |
+| `expect-area AREA` | `0..5` | Server and client agree on `AREA` with `stage_up` and `placed` |
+| `expect-quest QUEST STATE`, `expect-quest-met QUEST` | `1..65535`, `0..4`; `1..65535` | Server quest reaches `STATE`, or reports `met=true` |
+| `expect-request REQUEST STATE` | `1..65535`, `0..10` | Server unique request reaches `STATE` (`0` = unlisted) |
+| `expect-world-screen`, `expect-no-talk`, `expect-no-walls` | — | Client on clear world screen; zero active server talks; zero client write/logic wall violations |
+
+- **Example (illustrative synthetic coordinates and IDs):**
+
+```powershell
+# List all 62 commands and bounds, or preview expanded steps without launching:
+python tools\coop-test\play_commands.py --list
+python tools\coop-test\play_commands.py --plan `
+  --do "settle" `
+  --file prep.txt `
+  --do "mark 1" `
+  --do "repeat 2 press A 6" `
+  --do "stick 0 32767 30" `
+  --do "gained 1 2" `
+  --do "expect-no-walls"
+
+# Run 3 fresh copies of the seed world and compare observations against the first passing run:
+python tools\coop-test\play_commands.py --repeat 3 --area 0 --file prep.txt --file cycle.txt
+
+# Interactive session that records a successful run to a new script file:
+python tools\coop-test\play_commands.py --area 0 --interactive --record work\recorded.txt
+```
+
+Compared to `playtest.py` (server-side bots only) and `coop_run.py --scenario` (custom Python scenarios), `play_commands.py` drives one real client without a picture through a fixed, non-code command allowlist.
+
 ## Quest journal verdicts (`quests/report.py`)
 
 `quests/report.py` classifies a saved quest journal (`results.json`) offline without starting a game:

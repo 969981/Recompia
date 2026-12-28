@@ -345,20 +345,28 @@ class Companion:
         if settle:
             time.sleep(settle)
 
-    def walk(self, tx: float, tz: float, near: float, seconds: float) -> dict[str, Any]:
+    def walk(self, tx: float, tz: float, near: float, seconds: float, *,
+             target: Callable[[], tuple[float, float, float]] | None = None,
+             speed: int = 100) -> dict[str, Any]:
         """By stick, straight there: no way round obstacles. The camera angle is learned from the way moved so far."""
         camera, stick, end = None, 0.0, time.time() + seconds
         x, z = self.here()
         try:
             while True:
-                left = math.hypot(tx - x, tz - z)
+                if target is None:
+                    left = math.hypot(tx - x, tz - z)
+                else:
+                    tx, ty, tz = target()
+                    pos = self.call("pos")
+                    x, z = pos["x"], pos["z"]
+                    left = math.dist((tx, ty, tz), (x, pos["y"], z))
                 if left <= near:
                     return {"arrived": True, "distance": round(left, 1), "x": x, "z": z}
                 if time.time() > end:
                     raise Failure(f"gave up after {seconds:.0f} s walking to ({tx:.0f}, {tz:.0f}); still {left:.0f} away at ({x:.0f}, {z:.0f})")
                 if camera is not None:
                     stick = camera - math.atan2(tx - x, tz - z)
-                push = 32000 if left > 250 else 17000
+                push = min(320 * speed, 32000 if left > 250 else 17000)
                 self.call("pad.stick", lx=int(push * math.sin(stick)), ly=int(push * math.cos(stick)), frames=30)
                 time.sleep(0.2)
                 nx, nz = self.here()

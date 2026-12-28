@@ -71,6 +71,11 @@ def spend_points(run, p, slot):
 def eat(run, p, slot, item):
     """As a player does it: select the food in the bag, take it into hand, then press A once in the world."""
     run.server.call("bag.give", slot=slot, item=item, count=2)
+    return eat_from_bag(run, p, slot, item)
+
+
+def eat_from_bag(run, p, slot, item):
+    """Consume an existing item without changing what is available to the player."""
     wait(
         f"item {item} in the own bag",
         10,
@@ -81,7 +86,7 @@ def eat(run, p, slot, item):
     )
     before = bag_count(run, slot, item)
     if before <= 0:
-        raise AssertionError(f"server bag count for item {item} is {before} after bag.give")
+        raise AssertionError(f"server bag count for item {item} is {before} before eating")
 
     p.bag(True)
     picked = p.select_bag_item(item)
