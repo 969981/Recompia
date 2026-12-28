@@ -130,6 +130,8 @@ $env:COOP_TEST_GAME = '<game folder>'; $env:COOP_TEST_SEED = '<world folder>'
 python tools\coop-test\coop_run.py --runtimes <build folder>
 python tools\coop-test\coop_run.py --players 2 --console "status" --scenario my_test.py
 python tools\coop-test\coop_run.py --scenario tools\coop-test\scenarios\follower_walk.py
+# Updated developer runtimes (--runtimes) are required for meal_move live-held item checks and quest.why move-learned observations.
+python tools\coop-test\coop_run.py --runtimes <build folder> --scenario tools\coop-test\scenarios\meal_move.py
 # Use one request object with your own IDs to exercise real controller input.
 $env:COOP_TEST_REQUEST = '{"kind":"request","area":1,"request":1,"open_quests":[10]}'
 python tools\coop-test\coop_run.py --scenario tools\coop-test\scenarios\request_talk.py

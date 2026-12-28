@@ -5,9 +5,10 @@ import time
 
 from common import bag_count, check, choose, open_quest, settle, slot_of, stand, wait
 from companion import Failure, is_world_screen
-from quest_trace import LEARNING, learned_condition
+from quest_trace import LEARNING, leaves
 
 MEAL, MOVE = 22, 20   # the simple salad (2645 is the number of its name)
+LEARNED_MOVE_KIND = 2200
 STRENGTH = 71         # the story's unlock that lets a salad make Leafage stronger
 OPEN_GROUND, WATER_GUN, SPRAYS = (1013, 37, 1132), 3, 8
 _TARGET_BLOCKERS = ("talk_ready", "pickup", "carry", "object", "drop")
@@ -126,6 +127,116 @@ def eat(run, p, slot, item):
     }
 
 
+def _matching_leaves(step):
+    """Yield matching learned-move leaves from a step's native condition tree."""
+    cond = step.get("condition") if isinstance(step, dict) else None
+    if not isinstance(cond, dict):
+        return
+    for leaf in leaves(cond):
+        if (isinstance(leaf, dict) and leaf.get("kind") == LEARNED_MOVE_KIND
+                and leaf.get("invert") == 0 and leaf.get("args") == [MOVE]):
+            yield leaf
+
+
+def _find_pending_move_test(why_data):
+    """Return the initial pending move-learned observation (value == 0) and record ID from `steps`."""
+    if not isinstance(why_data, dict):
+        return None
+    for step in why_data.get("steps") or []:
+        if not isinstance(step, dict) or not _is_int(step.get("record")):
+            continue
+        for leaf in _matching_leaves(step):
+            if _is_int(leaf.get("value")) and leaf["value"] == 0 and _is_int(leaf.get("ms")):
+                return {
+                    "source": "steps",
+                    "record": step["record"],
+                    "phase": step.get("phase"),
+                    "runs": step.get("runs"),
+                    "value": leaf["value"],
+                    "ms": leaf["ms"],
+                }
+    return None
+
+
+def _find_learned_observation(why_data, initial):
+    """Return a fresh native value == 1 observation for the same record ID in `steps` or `ran_steps`."""
+    if not isinstance(why_data, dict):
+        return None
+    for source in ("steps", "ran_steps"):
+        for step in why_data.get(source) or []:
+            if not isinstance(step, dict) or step.get("record") != initial["record"]:
+                continue
+            for leaf in _matching_leaves(step):
+                if _is_int(leaf.get("value")) and leaf["value"] == 1 and _is_int(leaf.get("ms")) and leaf["ms"] > initial["ms"]:
+                    return {
+                        "source": source,
+                        "record": step["record"],
+                        "phase": step.get("phase"),
+                        "runs": step.get("runs"),
+                        "value": leaf["value"],
+                        "ms": leaf["ms"],
+                    }
+    return None
+
+
+def _compact_leaf(leaf):
+    if not isinstance(leaf, dict):
+        return None
+    return {k: leaf[k] for k in ("kind", "args", "value", "raw", "ms", "reason") if k in leaf}
+
+
+def _quest_evidence(run, initial=None):
+    try:
+        final_why = run.server.call("quest.why", quest=LEARNING)
+    except Exception as e:
+        final_why = f"<quest.why error: {e}>"
+    try:
+        final_quest = run.server.call("quest.get", quest=LEARNING)
+    except Exception as e:
+        final_quest = f"<quest.get error: {e}>"
+    evidence = {
+        "quest": LEARNING,
+        "move": MOVE,
+        "initial": initial,
+        "quest_get": final_quest,
+    }
+    if not isinstance(final_why, dict):
+        evidence["why"] = final_why
+        return evidence
+
+    evidence["why_state"] = final_why.get("state")
+    evidence["why_ms"] = final_why.get("ms")
+    if "reason" in final_why:
+        evidence["why_reason"] = final_why["reason"]
+
+    target_rec = initial["record"] if isinstance(initial, dict) else None
+    step_recs = []
+    ran_recs = []
+    matches = []
+    for source in ("steps", "ran_steps"):
+        for step in final_why.get(source) or []:
+            if not isinstance(step, dict):
+                continue
+            rec = step.get("record")
+            if source == "steps":
+                step_recs.append(rec)
+            else:
+                ran_recs.append({"record": rec, "runs": step.get("runs"), "phase": step.get("phase")})
+            matched_leaves = [_compact_leaf(leaf) for leaf in _matching_leaves(step)]
+            if (target_rec is not None and rec == target_rec) or (target_rec is None and matched_leaves):
+                matches.append({
+                    "source": source,
+                    "record": rec,
+                    "phase": step.get("phase"),
+                    "runs": step.get("runs"),
+                    "leaves": matched_leaves,
+                })
+    evidence["step_records"] = step_recs
+    evidence["ran_records"] = ran_recs
+    evidence["matches"] = matches
+    return evidence
+
+
 def run(run):
     p = run.players[0]
     check(run, "talks at join", lambda: settle(p))
@@ -134,6 +245,14 @@ def run(run):
         raise AssertionError("the test world already has the move")
     open_quest(run, LEARNING)
     run.server.console(f"abilities set {STRENGTH}")
+    try:
+        initial = wait(
+            f"pending move-learned condition for quest {LEARNING}",
+            10,
+            lambda: _find_pending_move_test(run.server.call("quest.why", quest=LEARNING)),
+        )
+    except AssertionError as e:
+        raise AssertionError(f"{e} (evidence={_quest_evidence(run)})") from None
 
     def learned():
         spend_points(run, p, slot)
@@ -141,8 +260,34 @@ def run(run):
         run.server.wait_log(rf"learned move {MOVE} from a meal", 40)
         wait("the learned move", 40, lambda: MOVE in moves(run))
         settle(p, at_least=8)   # the scene that shows the new move: the story waits for its end
-        return {"moves": moves(run), "condition": wait("the condition of quest 336 to be read as true", 15, lambda: learned_condition(run))}
+        return {"moves": moves(run)}
+
     if check(run, "10: eating the meal teaches the world", learned):
+        def quest_condition():
+            try:
+                match = wait(
+                    f"fresh true move-learned observation for quest {LEARNING} record {initial['record']}",
+                    15,
+                    lambda: _find_learned_observation(run.server.call("quest.why", quest=LEARNING), initial),
+                )
+            except AssertionError as e:
+                raise AssertionError(f"{e} (evidence={_quest_evidence(run, initial)})") from None
+            return {
+                "quest": LEARNING,
+                "move": MOVE,
+                "record": initial["record"],
+                "before": {"value": initial["value"], "ms": initial["ms"]},
+                "after": {
+                    "source": match["source"],
+                    "value": match["value"],
+                    "ms": match["ms"],
+                    "phase": match["phase"],
+                    "runs": match["runs"],
+                },
+            }
+
+        check(run, f"10: quest {LEARNING} reads move learned condition", quest_condition)
+
         def rejoin():
             p.leave()
             run.rejoin()
@@ -150,5 +295,6 @@ def run(run):
             if MOVE not in moves(run):
                 raise AssertionError(f"learned move {MOVE} was not kept over rejoin")
             return {"moves": moves(run)}
+
         check(run, "10: kept over a rejoin", rejoin)
     return {}

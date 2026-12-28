@@ -225,18 +225,60 @@ unsigned content(::Ctx* c, unsigned id) {
     return key;
 }
 
-std::string steps(uint64_t e, const Triggers& by_record, std::string& progress) {
+std::string steps(uint64_t e, const Triggers& by_record, std::string& progress
+#if NXRT_TESTTOOLS
+                  , std::string* ran_out = nullptr
+#endif
+) {
     uint32_t count;
-    if (!e || !guest::read(e + L::kContentsEntryRecCount, count) || count > L::kContentsPoolMax) return "null";
+    if (!e || !guest::read(e + L::kContentsEntryRecCount, count) || count > L::kContentsPoolMax) {
+#if NXRT_TESTTOOLS
+        if (ran_out) *ran_out = "null";
+#endif
+        return "null";
+    }
     std::string result = "[";
+#if NXRT_TESTTOOLS
+    std::string ran = "[";
+#endif
     for (unsigned i = 0; i < count; ++i) {
         uint64_t rec;
-        if (!guest::read(e + L::kContentsEntryRecs + i * 8, rec) || !rec || !guest::ok(rec, L::kContentsPoolRecSize)) return "null";
+        if (!guest::read(e + L::kContentsEntryRecs + i * 8, rec) || !rec || !guest::ok(rec, L::kContentsPoolRecSize)) {
+#if NXRT_TESTTOOLS
+            if (ran_out) *ran_out = "null";
+#endif
+            return "null";
+        }
         const auto state = guest::rd<uint16_t>(rec + L::kContentsRecState);
         const auto p = guest::rd<uint64_t>(rec + L::kContentsRecProgress);
         uint8_t phase = 0;
-        if (p && !guest::read(p + L::kContentsProgState, phase)) return "null";
-        if ((guest::rd<uint8_t>(rec + L::kContentsRecOff) & 3) || (state & 1) || phase == L::kContentsProgSpent) continue;
+        if (p && !guest::read(p + L::kContentsProgState, phase)) {
+#if NXRT_TESTTOOLS
+            if (ran_out) *ran_out = "null";
+#endif
+            return "null";
+        }
+        if ((guest::rd<uint8_t>(rec + L::kContentsRecOff) & 3) || (state & 1) || phase == L::kContentsProgSpent) {
+#if NXRT_TESTTOOLS
+            if (ran_out) {
+                uint32_t id = 0;
+                uint16_t runs = 0;
+                uint64_t at = 0;
+                if (guest::read(rec + L::kContentsRecRuns, runs) && runs > 0 &&
+                    guest::read(rec + L::kContentsRecId, id) && guest::read(rec + L::kContentsRecCond, at)) {
+                    std::string tree;
+                    const auto saved_false = false_leaves.size();
+                    const bool ok = at && guest::ok(at, 8) && node(at, at + 16384, 0, tree);
+                    false_leaves.resize(saved_false);
+                    if (ran.size() > 1) ran += ",";
+                    ran += "{\"record\":" + to_string(id) + ",\"phase\":" + to_string(phase) +
+                           ",\"runs\":" + to_string(runs) + ",\"condition\":" +
+                           (ok ? tree : at ? "{\"error\":\"unknown span\"}" : "null") + "}";
+                }
+            }
+#endif
+            continue;
+        }
         const auto id = guest::rd<uint32_t>(rec + L::kContentsRecId);
         const auto runs = guest::rd<uint16_t>(rec + L::kContentsRecRuns);
         const auto header = "{\"record\":" + to_string(id) + ",\"state\":" + to_string(state) +
@@ -251,6 +293,9 @@ std::string steps(uint64_t e, const Triggers& by_record, std::string& progress) 
         const bool ok = at && node(at, at + 16384, 0, tree);
         result += "],\"condition\":" + (ok ? tree : at ? "{\"error\":\"unknown span\"}" : "null") + "}";
     }
+#if NXRT_TESTTOOLS
+    if (ran_out) *ran_out = ran + "]";
+#endif
     return result + "]";
 }
 
@@ -358,7 +403,14 @@ void sample(::Ctx* c, uint64_t gm) {
         auto progress = row;
         false_leaves.clear();
         if (!key || !loaded.contains(key)) row += ",\"reason\":\"content unavailable or not loaded\"";
+#if NXRT_TESTTOOLS
+        std::string ran;
+        const auto pending = steps(key ? loaded[key] : 0, by_record, progress, &ran);
+        row += ",\"ms\":" + to_string(now / 1000000) + ",\"steps\":" + pending +
+               ",\"ran_steps\":" + ran + "}";
+#else
         row += ",\"ms\":" + to_string(now / 1000000) + ",\"steps\":" + steps(key ? loaded[key] : 0, by_record, progress) + "}";
+#endif
         auto& w = waits[id];
         if (w.progress != progress) w = {progress, now + 90 * second};
         if (budget && now >= w.due) {
