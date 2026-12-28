@@ -28,6 +28,7 @@ class CoopPort:
     def __init__(self, run, sleep=time.sleep):
         self.run, self.server, self.sleep = run, run.server, sleep
         self.steps = []
+        self.follow_target = None
         self.at = 0   # where in the server's log this quest began
 
     @property
@@ -164,16 +165,49 @@ class CoopPort:
             raise SetupError(f"client resident {chara} does not match server actor {actor}")
         return npc
 
-    def approach_npc(self, chara):
-        """Place only the player, using the position where the client sees the resident."""
+    def follow_npc(self, chara):
+        """Pin this run to one actor until disabled or explicitly retargeted."""
+        if chara == 0:
+            self.follow_target = None
+            return {"following": False, "setup_only": True}
         actor = self.resident_actor(chara)
+        self.follow_target = (chara, actor)
+        try:
+            self.track_resident(required=True)
+        except Exception:
+            self.follow_target = None
+            raise
+        return {"following": True, "chara": chara, "actor_id": actor, "setup_only": True}
+
+    def track_resident(self, *, required=False, stop=None):
+        if self.follow_target is None:
+            return
+        chara, actor = self.follow_target
+        if self._follow_ready(required, stop) and not self.targeting(chara, actor):
+            self.approach_npc(chara, expected=actor, stop=stop, required=required)
+
+    def _follow_ready(self, required, stop):
+        if self.screen() != "none" or self.me.call("pad.state")["active"]:
+            if required:
+                raise SetupError("follow-npc requires a clear screen and idle controller")
+            return False
+        return stop is None or not stop.is_set()
+
+    def approach_npc(self, chara, *, expected=None, stop=None, required=False):
+        """Place only the player, using the position where the client sees the resident."""
+        actor = self.resident_actor(chara, expected)
         for dx, dz, yaw in ((0, 85, math.pi), (0, -85, 0), (85, 0, -math.pi / 2), (-85, 0, math.pi / 2)):
+            if stop is not None and stop.is_set():
+                return
             npc = self._client_resident(chara, actor)
             xyz = [npc.get(key) for key in ("x", "y", "z")]
             if not all(type(v) in (int, float) and math.isfinite(v) for v in xyz):
                 raise SetupError(f"invalid client position for resident {chara}")
             x, y, z = xyz
             self.resident_actor(chara, actor)
+            # A previous attempt can trigger a conversation or a card.
+            if expected is not None and not self._follow_ready(required, stop):
+                return
             self.tp(x + dx, y, z + dz, yaw)
             if self.targeting(chara, actor):
                 return {"chara": chara, "actor_id": actor, "setup_only": True}

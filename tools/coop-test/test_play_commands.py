@@ -28,6 +28,13 @@ request_talk = qcommands.request_talk
 
 
 class PlayCommandsParserTests(unittest.TestCase):
+    def test_command_library_matches_runner(self) -> None:
+        with open(os.path.join(HERE, "commands.md"), encoding="utf-8") as library:
+            rows = [line.split("`")[1].split() for line in library if line.startswith("| `")]
+        self.assertCountEqual([row[0] for row in rows], list(play_commands.SPECS))
+        for name, *args in rows:
+            self.assertEqual(len(args), len(play_commands.SPECS[name][1]), name)
+
     def test_parse_line_valid_comments_slash_and_bounds(self) -> None:
         self.assertIsNone(play_commands.parse_line("", 1))
         self.assertIsNone(play_commands.parse_line("   # comment only", 2))
@@ -311,6 +318,100 @@ class DialogueChoiceTests(unittest.TestCase):
         cmds = qcommands.PlayerCommands(run, sleep=lambda _: None)
         cmds.port.tp = mock.Mock()
         return cmds
+
+    def test_follow_syntax_record_and_replay(self):
+        steps = play_commands.load_commands([("do", "follow-npc 42\nfollow-npc OFF")])
+        self.assertEqual(steps, [("follow-npc", [42]), ("follow-npc", [0])])
+        lines = play_commands.recorded_lines([{"cmd": op, "args": args} for op, args in steps])
+        self.assertEqual(lines, ["follow-npc 42", "follow-npc off"])
+        self.assertEqual(play_commands.load_commands([("do", line) for line in lines]), steps)
+        for suffix in ("", "0", "-1", "65536", "on", "off 42"):
+            with self.assertRaises(ValueError):
+                play_commands.parse_line("follow-npc " + suffix, 1)
+        observed = play_commands.stable_observation
+        self.assertEqual(observed("follow-npc", {"following": True, "chara": 42, "actor_id": 1}),
+                         observed("follow-npc", {"following": True, "chara": 42, "actor_id": 2}))
+
+    def test_follow_refreshes_only_when_needed_and_stops(self):
+        cmds = self.commands()
+        npc = dict(chara=42, actor_id=7, x=1, y=2, z=3)
+        data = {"kind": "none", "active": False, "target_actor_id": 7, "npcs": [npc]}
+        cmds.player.call.return_value = data
+        cmds.port.tp.side_effect = lambda *args: data.update(target_actor_id=7)
+        self.assertTrue(cmds.follow_npc(42)["following"])
+        cmds.port.tp.assert_not_called()
+        data.update(target_actor_id=0, kind="talk")
+        cmds.port.track_resident()
+        data.update(kind="none", active=True)
+        cmds.port.track_resident()
+        cmds.port.tp.assert_not_called()
+        npc["x"] = 100
+        data.update(active=False)
+        self.assertEqual(request_talk.prepare_target(cmds.port, 42), 7)
+        cmds.port.tp.assert_called_once_with(100, 2, 88, math.pi)
+        cmds.server.console.assert_not_called()
+        self.assertFalse(cmds.follow_npc(0)["following"])
+        data.update(target_actor_id=0)
+        cmds.port.track_resident()
+        self.assertEqual(cmds.port.tp.call_count, 1)
+
+    def test_follow_stops_repositioning_when_first_attempt_opens_dialogue(self):
+        for required in (True, False):
+            cmds = self.commands()
+            npc = dict(chara=42, actor_id=7, x=1, y=2, z=3)
+            data = {"kind": "none", "active": False, "target_actor_id": 7, "npcs": [npc]}
+            cmds.player.call.return_value = data
+            cmds.follow_npc(42)
+            data.update(target_actor_id=0)
+            cmds.port.tp.side_effect = lambda *args: data.update(kind="talk")
+            if required:
+                with self.assertRaisesRegex(SetupError, "clear screen"):
+                    cmds.port.track_resident(required=True)
+            else:
+                cmds.port.track_resident()
+            cmds.port.tp.assert_called_once()
+            cmds.player.press.assert_not_called()
+
+    def test_follow_rejects_actor_swap_during_reacquisition(self):
+        cmds = self.commands()
+        npc = dict(chara=42, actor_id=7, x=1, y=2, z=3)
+        data = {"kind": "none", "active": False, "target_actor_id": 7, "npcs": [npc]}
+        cmds.player.call.return_value = data
+        cmds.follow_npc(42)
+        data.update(target_actor_id=0)
+        cmds.port.tp.side_effect = lambda *args: cmds.server.call.return_value.update(
+            npcs=[dict(npc, actor_id=9)])
+        with self.assertRaisesRegex(SetupError, "changed actor"):
+            cmds.port.track_resident()
+        self.assertEqual(cmds.port.tp.call_count, 1)
+        cmds.player.press.assert_not_called()
+
+    def test_follow_idle_worker_stops_before_dispatch_and_propagates_errors(self):
+        from threading import Event
+        for fail in (False, True):
+            started, finished = Event(), Event()
+
+            def maintain(*, stop):
+                started.set()
+                self.assertTrue(stop.wait(3))
+                finished.set()
+                if fail:
+                    raise SetupError("actor lost")
+
+            def readline():
+                self.assertTrue(started.wait(3))
+                return "follow-npc off"
+
+            port = types.SimpleNamespace(follow_target=(42, 7), track_resident=maintain)
+            with mock.patch.object(sys, "stdin", types.SimpleNamespace(readline=readline)), \
+                    mock.patch.object(play_commands, "emit") as emit:
+                if fail:
+                    with self.assertRaisesRegex(SetupError, "actor lost"):
+                        play_commands.read_command(port)
+                    self.assertEqual(emit.call_args.args[0]["follow_error"], "actor lost")
+                else:
+                    self.assertEqual(play_commands.read_command(port), "follow-npc off")
+                self.assertTrue(finished.is_set())
 
     def test_approach_uses_live_client_positions_and_only_moves_player(self):
         self.assertEqual(play_commands.parse_line("approach-npc 42", 1)[1], ("approach-npc", [42]))

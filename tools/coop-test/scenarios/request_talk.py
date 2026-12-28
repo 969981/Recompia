@@ -352,7 +352,11 @@ def _choice_prompt_payload(
 def prepare_target(port: CoopPort, resident: int, expected: int | None = None) -> int:
     """Keep a correct selection, including one made by approach-npc."""
     actor = port.resident_actor(resident, expected)
-    if not port.targeting(resident, actor):
+    if port.follow_target is not None:
+        if port.follow_target != (resident, actor):
+            raise SetupError("dialogue target differs from followed actor, use follow-npc off first")
+        port.track_resident(required=True)
+    elif not port.targeting(resident, actor):
         port.bring(resident)
         wait_for_target(port, resident, actor)
     return actor
@@ -617,6 +621,7 @@ def _run_request(
     run: Any,
     case: dict[str, Any] | None = None,
     *,
+    player_port: CoopPort | None = None,
     strict_choices: bool = False,
     choice_picker: Callable[[dict[str, Any]], int] | None = None,
     sleep: Any = time.sleep,
@@ -660,7 +665,7 @@ def _run_request(
             "configured_choices": list(choices),
         })
 
-        port = CoopPort(run, sleep=sleep)
+        port = player_port or CoopPort(run, sleep=sleep)
         player = port.me
         if err := _alive_err(server, player, "before start", ev):
             return err

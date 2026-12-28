@@ -1,6 +1,6 @@
 # Co-op tests
 
-> [Agent quickstart](agent-guide.md) shows how to plan, record, replay and diagnose a test.
+> [Command library](commands.md) · [Agent quickstart](agent-guide.md)
 
 See [regressions.md](regressions.md) for the regression case catalog (symptom-to-script mapping, test layers, and rules for adding checks).
 
@@ -34,7 +34,7 @@ python tools\coop-test\playtest.py --crossings --area 2 --census <census path> -
 python tools\coop-test\playtest.py --players 2
 python tools\coop-test\playtest.py --players 3
 
-# Experimental 4-bot wave (opt-in tested with read-only checks; requires 4 compatible cases or a full trip — default suite never uses 4)
+# Experimental 4-bot wave (opt-in tested with read-only checks; requires 4 compatible cases or a full trip â€” default suite never uses 4)
 python tools\coop-test\playtest.py --players 4 --experimental-four-players --cases '[{"name":"w1","kind":"world","area":0},{"name":"m1","kind":"movement","area":0},{"name":"w2","kind":"world","area":0},{"name":"m2","kind":"movement","area":0}]'
 
 # Preview the offline server/wave/bot plan without starting a server (no --game or --seed needed)
@@ -95,7 +95,7 @@ cmake --build game-build\build\coop300 --target recompia_server_rt recompia_worl
 ### Measurements vs. passes and current verification
 
 - **Server side only, uncalibrated evidence:** `playtest.py` and `bot_probe.py` never render a client, earn no gate credit, and never report a pass.
-- **Statuses:** Each case reports `observed`, `failed`, `not reachable`, or `tool fault`. `observed` means the server-side measurement completed without log alarms or bad exits — it is **not** a pass. Exit code `0` means every case was `observed` with zero alarms, problems, or bad exits.
+- **Statuses:** Each case reports `observed`, `failed`, `not reachable`, or `tool fault`. `observed` means the server-side measurement completed without log alarms or bad exits â€” it is **not** a pass. Exit code `0` means every case was `observed` with zero alarms, problems, or bad exits.
 - **Verified scope.** The one-command quest 214 test in area 2 detected a real visitor crossing regression. On the same starting world, the quest completed with visitor detection enabled, stayed open after verified entry with that fix removed, and completed again after restoration. This establishes sensitivity for that crossing only. The report retains the conservative `observed` label for successful measurements. Two, three and four bots shared one server in read-only trials. Creatures moved, but the trials did not verify arrival at a destination. Direct dream trips were observed with two, three and four bots (server side only). The server confirmed all arrivals and returns. Client placement and doll inspection are separate checks.
 - **Request scope.** Both the bot and a real client accepted an offered request with no default answers. This verifies acceptance only. The bot has no renderer, so it acknowledges selected camera and pose commands and one verified information card. Use the real client scenario below for interactive screens.
 - **Follower scope.** A real client invited a resident and walked away. The same resident closed the gap and stayed assigned to that player. This passed without a picture.
@@ -188,107 +188,34 @@ On a player with a picture, `camera.get` says where the camera stands and looks,
 
 ## Scripted player commands (`play_commands.py`)
 
-`play_commands.py` runs an allowlist of **66** typed commands against fresh 1-player `CoopRun` sessions without a picture (results report `passed without a picture` and earn no gate credit; no arbitrary code is executed).
+`play_commands.py` runs an allowlist of **67** typed commands against fresh 1-player `CoopRun` sessions without a picture (results report `passed without a picture` and earn no gate credit; no arbitrary code is executed).
 
 - **CLI modes & composition:**
   - `--file PATH` and `--do CMD` are repeatable and run in exact CLI order. Lines ignore `#` comments, strip an optional leading `/`, and support `repeat N CMD [ARGS...]` (`1..100`, no nesting, `1000` expanded steps max per session).
-  - `--list`: print all 66 allowlisted commands and allowed argument ranges (`BUTTON` for `press` arg 1) and exit without launching.
+  - `--list`: print all 67 allowlisted commands and allowed argument ranges (`BUTTON` for `press` arg 1) and exit without launching.
   - `--plan`: validate and print expanded steps without launching (`--game` and `--seed` not required).
   - `--repeat N` (`1..100`, default `1`): run `N` fresh seed copies; the first passing run becomes the baseline and later passing runs compare normalized per-step observations against it, failing with a `DIFF` summary on mismatch.
   - `--interactive`: after any preset `--file`/`--do` steps, emit `{"ready": true, "step": N}` and read one command per line from stdin until `/quit` or EOF (`{"rejected": ...}` on invalid input). Requires a single live run (incompatible with `--plan` or `--repeat != 1`).
-  - `--ask-choices`: opt in to prompting on stdout/stdin whenever a dialogue (`talk`, `accept`, `hand-in`, `hand-in-all`, `show-item`) hits an unqueued choice with the client prompt ready. Emits flushed JSON (`{"choice_prompt": true, ..., "options": [{"index": 0, "label": ...}, ...]}`) from `parsed_choices`, accepts a 0-based index or `/choice N` on stdin (rejecting invalid/out-of-range replies and failing on EOF instead of silently picking option `0`), and runs the same controller selection, server confirmation, and `--record` replay capture. Queued `choice` commands still run first without prompting. Reads synchronously on the main thread — the game's own talk/choice timeout still applies while waiting for input. Requires a single live run (incompatible with `--plan` or `--repeat != 1`).
+  - `--ask-choices`: opt in to prompting on stdout/stdin whenever a dialogue (`talk`, `accept`, `hand-in`, `hand-in-all`, `show-item`) hits an unqueued choice with the client prompt ready. Emits flushed JSON (`{"choice_prompt": true, ..., "options": [{"index": 0, "label": ...}, ...]}`) from `parsed_choices`, accepts a 0-based index or `/choice N` on stdin (rejecting invalid/out-of-range replies and failing on EOF instead of silently picking option `0`), and runs the same controller selection, server confirmation, and `--record` replay capture. Queued `choice` commands still run first without prompting. Reads synchronously on the main thread â€” the game's own talk/choice timeout still applies while waiting for input. Requires a single live run (incompatible with `--plan` or `--repeat != 1`).
   - `--record PATH`: write executed commands from a successful single live run to a **new** file `PATH` (refuses if `PATH` exists; incompatible with `--plan` or `--repeat != 1`). For dialogue commands (`talk`, `accept`, `hand-in`, `hand-in-all`, `show-item`), records explicit `choice INDEX` lines for every actual choice made (including implicit `0` picks) so replay validates matching choices and rejects unused choices.
   - `--area` (`0..5`, default `0`), `--game` (`COOP_TEST_GAME`), `--seed` (`COOP_TEST_SEED`).
 
-- **Units, facing, movement, and button names:**
-  - **World units vs. cells:** `at`, `move-to`, `move-npc`, `nearby`, and `expect-near` take **world units** (`X Y Z` in `-102400..102400`, radius/tolerance in `0..10000` or `1..10000`; a cell is 100 world units, with `x` and `z` starting at `-102400`). `stand`, `block`, `expect-block`, `break-at`, and `scan` take **cell** coordinates (`X 0..4095`, `Y 0..511`, `Z 0..4095`, `break-at` `Z 1..4095`, `scan` radius `1..4`).
-  - **Facing `+Z` (`+z` ahead):** `stand` (and `move-npc ... 0`) faces `+Z`. `clear`, `stage`, `break`, and `expect-ahead` always target the `+Z` cell `(cx, cy, cz + 1)`; `break-at X Y Z ...` stands at `(X, Y, Z - 1)` facing `+Z`.
-  - **Setup vs. NPC movement & direct walk:** `talk`, `accept`, `hand-in`, `hand-in-all`, and `show-item` keep the intended live actor selected. Otherwise they bring the resident with `tpnpc` and wait for the correct target before controller input. When the client sees the resident elsewhere, run `approach-npc CHARA` first. `move-npc` **leaves the NPC alone** and moves only the player (`WALK=0` teleports the player behind the NPC along `-Z` facing `+Z`; `WALK=1` walks toward the NPC's live coordinates). Walk mode (`WALK=1` on `move-to` and `move-npc`) walks straight by left stick with **no obstacle avoidance** (open ground only), where `SPEED` (`1..100`) scales stick push magnitude.
-  - **Fixed axes vs. speed:** `stick LX LY FRAMES` holds fixed raw left-stick axes (`-32767..32767`) for `FRAMES` (`1..600`), not a speed percentage or world heading.
-  - **Button names:** `press BUTTON FRAMES` accepts a case-insensitive button name (`A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `PLUS`, `MINUS`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `LS`, `RS`) or its index `0..15`, held for `FRAMES` (`1..600`).
+See the [command library](commands.md) for movement units, targeting, follow controls and button names.
 
 - **Inputs vs. proof and verification scope:**
   - Raw controller/UI commands (`press`, `stick`, `choose`, `use`, `open-bag`, `close-bag`, `open-box`, `close`, `take`, `put`, `select-item`, `settle`) only deliver client input; pair them with observation/assertion commands (`expect-*`, `at`, `mark`/`gained`) to prove server or client outcomes.
-  - Native setup commands (`stand`, `stage`, `setup-item`, `quest-start`, `travel`, `approach-npc`, `move-to`/`move-npc` with `WALK=0`, `break-at` positioning, and NPC bringing inside `talk`/`accept`/`hand-in`/`hand-in-all`/`show-item`) prepare state natively (never `quest.state`) and are not gameplay proof on their own. `setup-item` uses native server `bag.give` with exact delta verification, marks its evidence `setup_only: true`, advances active `mark` baselines so setup grants are never counted as gameplay gains, and adds a setup-only note to the run summary.
+  - Native setup commands (`stand`, `stage`, `setup-item`, `quest-start`, `travel`, `approach-npc`, `follow-npc`, `move-to`/`move-npc` with `WALK=0`, `break-at` positioning, and NPC bringing inside `talk`/`accept`/`hand-in`/`hand-in-all`/`show-item`) prepare state natively (never `quest.state`) and are not gameplay proof on their own. `setup-item` uses native server `bag.give` with exact delta verification, marks its evidence `setup_only: true`, advances active `mark` baselines so setup grants are never counted as gameplay gains, and adds a setup-only note to the run summary.
   - A normal `--file` replay stops on an unexpected choice. Use `--ask-choices` to guide a new conversation and `--record` to save the verified picks. A recording stores option indices, so review it when the game's menu order changes.
   - A single-player `hand-in` with supplied items passed without a picture. This tests the exchange and quest completion. Growing or gathering the items requires separate evidence.
 
-### Command reference (66 commands)
+### Command reference (67 commands)
 
-**Setup & positioning (7)**
-
-| Command | Args / bounds | What it does |
-|---|---|---|
-| `stand X Y Z` | `0..4095`, `0..511`, `0..4095` (cells) | Setup (`tp`, facing `+Z`): place player in cell `(X, Y, Z)` and confirm |
-| `stage BLOCK` | `1..65535` | Setup (`setblock`): place `BLOCK` in empty `+Z` cell ahead `(cx, cy, cz + 1)` and wait for settle |
-| `setup-item ITEM COUNT` | `1..65535`, `1..99` | Supply items for setup through `bag.give`. Verify the exact gain and exclude it from existing collection checks. |
-| `quest-start QUEST` | `1..65535` | Open a quest for setup. An active quest stays open. A completed quest stops the script. |
-| `travel AREA` | `1..5` | Setup (server `travel`): move world to `AREA` and wait until server and client are placed |
-| `move-to SPEED X Y Z RADIUS WALK` | `1..100`, `-102400..102400` ×3, `1..10000` (world), `0\|1` | Move player within `RADIUS` of `(X, Y, Z)`: `WALK=0` setup `tp` (`SPEED` unused); `WALK=1` direct stick walk (`SPEED` caps push) |
-| `approach-npc CHARA` | `1..65535` | Setup only. Teleport the player facing the resident 85 world units away, trying up to four sides (+Z, -Z, +X, -X) at fresh client positions. Requires matching client and server actor IDs and client selection of that actor. Sends no input and never moves the NPC. |
-| `move-npc SPEED CHARA RADIUS WALK` | `1..100`, `1..65535`, `1..10000` (world), `0\|1` | Move **only the player** within `RADIUS` of live `CHARA` (leaves NPC alone); `WALK=0` `tp` at `z - min(100, RADIUS/2)` facing `+Z`, `WALK=1` direct stick walk |
-
-**Raw controller, ability & UI inputs (13 — inputs only; pair with checks for proof)**
-
-| Command | Args / bounds | What it does |
-|---|---|---|
-| `settle` | — | Press through open talks/cards until clear world gameplay |
-| `choice INDEX` | `0..255` | Queue an explicit 0-based dialogue choice for the next `talk`, `accept`, `hand-in`, `hand-in-all`, or `show-item`; replay validates matching server picks and rejects unused choices |
-| `press BUTTON FRAMES` | button name or `0..15`, `1..600` | Hold one controller button for `FRAMES` |
-| `stick LX LY FRAMES` | `-32767..32767` ×2, `1..600` | Hold fixed raw left-stick axes `(LX, LY)` for `FRAMES`; reports before/after position |
-| `choose ABILITY` | `0..1000` | Cycle wheel to select `ABILITY` via controller input |
-| `use ABILITY FRAMES` | `0..1000`, `1..600` | Select `ABILITY`, then hold `ZR` for `FRAMES` |
-| `open-bag`, `close-bag` | — | Open or close the bag screen via controller input |
-| `open-box`, `close` | — | Open a reachable storage box; close any open screen back to world |
-| `take SLOT`, `put SLOT` | `0..19` (box), `0..29` (bag) | Move a stack from open box `SLOT` to bag, or from bag `SLOT` to open box |
-| `select-item ITEM` | `1..65535` | Move bag cursor to `ITEM` via controller input |
-
-**Gameplay actions with server verification (10)**
-
-| Command | Args / bounds | What it does |
-|---|---|---|
-| `clear ABILITY` | `0..1000` | If `+Z` cell ahead `(cx, cy, cz + 1)` is non-empty, select `ABILITY` and strike (`ZR`) up to 3 times until empty |
-| `break BLOCK ABILITY MAX_HITS` | `1..65535`, `0..1000`, `1..50` | Check `+Z` cell ahead holds `BLOCK`, select `ABILITY`, and strike up to `MAX_HITS` times until broken |
-| `break-at X Y Z BLOCK ABILITY MAX_HITS` | `0..4095`, `0..511`, `1..4095` (cells), `1..65535`, `0..1000`, `1..50` | Setup (`stand X Y Z-1`, facing `+Z`), then `break BLOCK ABILITY MAX_HITS` on `(X, Y, Z)` |
-| `pickup ITEM COUNT` | `1..65535`, `1..999` | Hold `Y` (`100` frames) and assert server bag gains exactly `COUNT` of `ITEM` |
-| `eat ITEM` | `1..65535` | Eat `ITEM` via native client input and assert server bag count decreases |
-| `talk CHARA` | `1..65535` | Setup + play: targets `CHARA`, drives dialogue and queued `choice` picks via controller input, verifies clean server talk (`>0` answers, `0` defaults) and matching choices |
-| `accept REQUEST` | `1..65535` | Setup + play: targets the bound resident, drives dialogue and queued `choice` picks via controller input, verifies unique request `2 -> 3` cleanly (`0` defaults) and matching choices |
-| `hand-in REQUEST CHARA ITEM COUNT` | `1..65535` ×3, `1..999` | Wait for state `4`, target the NPC, talk, verify `4 -> 5` and check that the bag lost exactly `COUNT` items. |
-| `hand-in-all REQUEST CHARA ITEM` | `1..65535` ×3 | Setup + play *(full end-to-end unverified)*: runs `hand-in` requiring the entire current bag count of `ITEM` to be consumed |
-| `show-item REQUEST CHARA ITEM` | `1..65535` ×3 | Setup + play *(full end-to-end unverified)*: waits for state `4`, checks `>= 1` of `ITEM` before, runs `talk CHARA` (preserves `choice` replay), verifies `4 -> 5` (unlisted) and `ITEM` count unchanged after |
-
-**Read-only observations (19)**
-
-| Command | Args / bounds | What it reads |
-|---|---|---|
-| `position`, `area` | — | Server player coordinates/cell; server and client area, `stage_up`, and `placed` flags |
-| `scan RADIUS`, `block X Y Z` | `1..4` (cells); `0..4095`, `0..511`, `0..4095` (cells) | Non-empty server blocks within `RADIUS` cells; server block ID at `(X, Y, Z)` |
-| `bag ITEM`, `find-item ITEM`, `pp` | `1..65535`; `1..65535`; — | Server bag count for `ITEM`; server bag total and matching stacks; server player PP |
-| `nearby RADIUS`, `npc-location CHARA` | `1..10000` (world); `1..65535` | Live server NPCs within `RADIUS` world units; nearest live `CHARA` coordinates, cell, and distance |
-| `quest QUEST`, `quest-why QUEST`, `request REQUEST` | `1..65535` | Server quest record (`state`, `list`, `met`); quest steps and gates (`quest.why`); unique request listing |
-| `ability`, `screen` | — | Client selected ability ID; client `ui.screen` kind, `world`, and lock/fade flags |
-| `target`, `pad`, `bag-list`, `box`, `dialog` | — | Raw client bridge reads: `target`, `pad.state`, `bag`, `box`, `talk.text` |
-
-**Assertions & checks (16 — bounded poll up to 10 s; `expect-area` 30 s; `expect-no-walls` immediate)**
-
-| Command | Args / bounds | What it checks |
-|---|---|---|
-| `at X Y Z TOLERANCE` | `-102400..102400` ×3, `0..10000` (world) | Server position is within `TOLERANCE` world units of `(X, Y, Z)` |
-| `mark ITEM`, `gained ITEM EXPECTED` | `1..65535`; `1..65535`, `0..999` | Record server bag baseline for `ITEM` (must precede `gained`); assert exact delta `EXPECTED` since `mark` |
-| `expect-bag ITEM COUNT`, `expect-bag-at-least ITEM MIN` | `1..65535`, `0..999` | Server bag count for `ITEM` equals `COUNT`, or is `>= MIN` |
-| `expect-block X Y Z BLOCK`, `expect-ahead BLOCK` | `0..4095`, `0..511`, `0..4095` (cells), `0..65535`; `0..65535` | Server cell `(X, Y, Z)` or `+Z` cell ahead `(cx, cy, cz + 1)` holds `BLOCK` (`0` = air) |
-| `expect-ability ABILITY` | `0..1000` | Client selected ability equals `ABILITY` |
-| `expect-near CHARA RADIUS` | `1..65535`, `0..10000` (world) | Nearest live `CHARA` is within `RADIUS` world units of player |
-| `expect-area AREA` | `0..5` | Server and client agree on `AREA` with `stage_up` and `placed` |
-| `expect-quest QUEST STATE`, `expect-quest-met QUEST` | `1..65535`, `0..4`; `1..65535` | Server quest reaches `STATE`, or reports `met=true` |
-| `expect-request REQUEST STATE` | `1..65535`, `0..10` | Server unique request reaches `STATE` (`0` = unlisted) |
-| `expect-world-screen`, `expect-no-talk`, `expect-no-walls` | — | Client on clear world screen; zero active server talks; zero client write/logic wall violations |
+See the [scripted player command library](commands.md) for all commands, argument ranges, checks and recipes.
 
 - **Example (illustrative synthetic coordinates and IDs):**
 
 ```powershell
-# List all 66 commands and bounds, or preview expanded steps without launching:
+# List all 67 commands and bounds, or preview expanded steps without launching:
 python tools\coop-test\play_commands.py --list
 python tools\coop-test\play_commands.py --plan `
   --do "settle" `
@@ -335,7 +262,7 @@ if (Test-Path -LiteralPath $previous) {
   - `unreachable`: quest or record did not run, was blocked/skipped, or completed without a qualifying player action.
   - `observed`: finished with zero alarms, zero untold updates, and at least one verified player action (`walk`, `press`, `eat`, `talk`, `follow`).
 - **Fresh vs. resumed results:** `--ids` scopes the verdict to the requested quests and ignores other rows in the journal (`ignored_journal`). During a run, if every requested quest was already in the journal (`0` played in the current invocation), the summary reports `unreachable` rather than green; set `QUEST_FRESH=1` to re-run them fresh.
-- **Per-record evidence and no false credit:** Per-record checks require matching `completed_acts` with a player action op for that record. Finishing via staging/setup ops alone — including a final setup item grant (`give`) with no player action — gets no credit (`unreachable`, flagged as limited bag-condition evidence only). Legacy journal rows missing `completed_acts` fail closed (`tool_fault`) rather than receiving credit.
+- **Per-record evidence and no false credit:** Per-record checks require matching `completed_acts` with a player action op for that record. Finishing via staging/setup ops alone â€” including a final setup item grant (`give`) with no player action â€” gets no credit (`unreachable`, flagged as limited bag-condition evidence only). Legacy journal rows missing `completed_acts` fail closed (`tool_fault`) rather than receiving credit.
 - **Evidence.** An `observed` journal entry records a measured outcome without a picture. A regression check must catch the original fault before the team can rely on it. Visual checks require a rendered client.
 - **Rebuild note for live checks:** Walking telemetry and live-held checks for meals and dolls require rebuilding the test-enabled server and client runtime DLLs (`NXRT_TESTTOOLS=ON`, `PKP_RT_DLL=ON`, `PKP_RELEASE=OFF`) and installing them into the game folder (`coop_run.py --runtimes <build folder>`).
 

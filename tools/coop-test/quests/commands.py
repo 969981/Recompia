@@ -209,6 +209,9 @@ class PlayerCommands(CommandChecks, PlayerActions):
     def move_to(self, speed, x, y, z, radius, walk):
         return self._move(speed, lambda: (x, y, z), radius, walk)
 
+    def follow_npc(self, chara):
+        return self.port.follow_npc(_int(chara, "chara", min_value=0))
+
     def approach_npc(self, chara):
         return self.port.approach_npc(_int(chara, "chara", min_value=1))
 
@@ -615,6 +618,8 @@ class PlayerCommands(CommandChecks, PlayerActions):
         }
         if self._choice_picker is not None:
             req_kwargs["choice_picker"] = self._choice_picker
+        if self.port.follow_target is not None:
+            req_kwargs["player_port"] = self.port
         res = request_talk._run_request(self.run, **req_kwargs)
         status = res.get("status")
         reason = str(res.get("reason") or "")

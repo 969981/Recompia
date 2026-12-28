@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 import json
 import os
 import re
@@ -38,6 +40,7 @@ SPECS: dict[str, tuple[str | None, tuple[tuple[int, int], ...]]] = {
     "stick": ("stick", ((-32767, 32767), (-32767, 32767), (1, 600))),
     "position": ("position", ()),
     "move-to": ("move_to", ((1, 100), *((-102400, 102400),) * 3, (1, 10000), (0, 1))),
+    "follow-npc": ("follow_npc", ((1, 65535),)),
     "approach-npc": ("approach_npc", ((1, 65535),)),
     "move-npc": ("move_npc", ((1, 100), (1, 65535), (1, 10000), (0, 1))),
     "at": ("at", ((-102400, 102400), (-102400, 102400), (-102400, 102400), (0, 10000))),
@@ -68,6 +71,8 @@ def _parse_command(parts: list[str], label: str) -> tuple[str, list[int]]:
     _, bounds = SPECS[name]
     if len(parts) - 1 != len(bounds):
         raise ValueError(f"{label}: '{name}' expects {len(bounds)} arg(s), got {len(parts) - 1}")
+    if name == "follow-npc" and parts[1].lower() == "off":
+        return name, [0]
     vals: list[int] = []
     for idx, (tok, (lo, hi)) in enumerate(zip(parts[1:], bounds), 1):
         if name == "press" and idx == 1 and tok.upper() in BUTTONS:
@@ -209,6 +214,8 @@ def ask_dialogue_choice(prompt: dict[str, Any]) -> int:
 
 
 def format_command(name: str, vals: list[int]) -> str:
+    if name == "follow-npc" and vals == [0]:
+        return "follow-npc off"
     if name == "press":
         return f"press {BUTTONS[vals[0]]} {vals[1]}"
     return f"{name} {' '.join(str(v) for v in vals)}" if vals else name
@@ -227,6 +234,8 @@ def stable_observation(name: str, res: Any) -> Any:
         return {"settled": bool(res.get("settled", True))}
     if name in ("at", "move-to", "move-npc", "expect-near"):
         return {"within_tolerance": True}
+    if name == "follow-npc":
+        return {"following": res["following"], "chara": res.get("chara")}
     if name == "approach-npc":
         return {"chara": res["chara"], "setup_only": True}
     if name == "npc-location":
@@ -353,7 +362,31 @@ def run_step(run: CoopRun, cmds: Any, common: Any, marks: dict[int, int], name: 
     return res
 
 
-def iter_commands(preset, interactive, marks):
+def read_command(port):
+    """Give the bridge to one worker only while the main thread waits on stdin."""
+    if port is None or port.follow_target is None:
+        return sys.stdin.readline()
+    stop = Event()
+
+    def maintain():
+        try:
+            while not stop.wait(0.5):
+                port.track_resident(stop=stop)
+        except Exception as exc:
+            emit({"follow_error": str(exc), "action": "send /quit or EOF"})
+            raise
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        pending = worker.submit(maintain)
+        try:
+            line = sys.stdin.readline()
+        finally:
+            stop.set()
+        pending.result()
+        return line
+
+
+def iter_commands(preset, interactive, marks, port=None):
     """Read one more action only after the previous result has been flushed."""
     yield from preset
     if not interactive:
@@ -361,7 +394,7 @@ def iter_commands(preset, interactive, marks):
     emitted = len(preset)
     while True:
         emit({"ready": True, "step": emitted + 1})
-        raw = sys.stdin.readline()
+        raw = read_command(port)
         if not raw or raw.strip().lower() == "/quit":
             if not emitted:
                 raise Failure("no commands executed")
@@ -420,10 +453,12 @@ def run_once(idx: int, args: argparse.Namespace, steps: list[tuple[str, list[int
                 ):
                     picker = unexpected_choice
                 cmds = PlayerCommands(run, choice_picker=picker)
-                commands = iter_commands(steps, args.interactive, marks)
+                commands = iter_commands(steps, args.interactive, marks, cmds.port)
                 for step_no, (name, vals) in enumerate(commands, 1):
                     t0 = time.monotonic()
                     try:
+                        if name != "follow-npc":
+                            cmds.port.track_resident()
                         res = run_step(run, cmds, common, marks, name, vals)
                         observations.append({
                             "step": step_no,
@@ -518,6 +553,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     a = ap.parse_args(argv)
     if a.list:
         for name, (_, bounds) in sorted(SPECS.items()):
+            if name == "follow-npc":
+                print(name, "1..65535 or off")
+                continue
             print(name, *("BUTTON" if name == "press" and i == 0 else f"{lo}..{hi}"
                           for i, (lo, hi) in enumerate(bounds)))
         ap.exit()
