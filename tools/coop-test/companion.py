@@ -35,7 +35,7 @@ BAG_WHOLE_SLOTS = HANDY_SLOT0 + HANDY_SLOTS
 _BAG_CURSOR_INTS = ("index", "page", "grid_first", "grid_last", "handy_first", "handy_last")
 _BAG_CURSOR_BOOLS = ("browsing", "input_off")
 _WORLD_CLEAR_FLAGS = ("menu_up", "loading", "fade_out", "fade_busy", "input_locked")
-K32 = ctypes.WinDLL("kernel32", use_last_error=True)
+K32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
 
 
 class Failure(RuntimeError):
@@ -66,6 +66,10 @@ class Process:
         if created is not None and self.created != created:
             self.handle = None
 
+    @classmethod
+    def of(cls, child: "subprocess.Popen[Any]") -> "Process":
+        return cls(child.pid)
+
     def _creation(self) -> int:
         t = [W.FILETIME() for _ in range(4)]
         K32.GetProcessTimes(W.HANDLE(self.handle), *[ctypes.byref(x) for x in t])
@@ -80,6 +84,15 @@ class Process:
 
     def kill(self) -> None:
         K32.TerminateProcess(W.HANDLE(self.handle), 1)
+
+
+def program(name: str) -> str:
+    """A program's or runtime's file name on this system, from the Windows one."""
+    return name
+
+
+if os.name != "nt":
+    from machine_posix import Process, available_gib as free_commit, program  # noqa: E402,F811
 
 
 def wait_for(what: str, seconds: float, test: Callable[[], Any], step: float = 0.1) -> Any:
@@ -179,9 +192,9 @@ class Companion:
         if free < FLOOR_GIB + CLIENT_GIB:
             raise Failure(f"only {free:.1f} GiB of commit is free; starting needs {FLOOR_GIB + CLIENT_GIB:.1f}")
         game = os.path.abspath(args.game or self.state.get("game", ""))
-        exe = os.path.join(game, "recompia-world.exe")
+        exe = os.path.join(game, program("recompia-world.exe"))
         if not os.path.isfile(exe):
-            raise Failure(f"no recompia-world.exe in '{game}' (--game: the installed game folder)")
+            raise Failure(f"no {os.path.basename(exe)} in '{game}' (--game: the installed game folder)")
         os.makedirs(self.home, exist_ok=True)
         self._identity(args.identity, getattr(args, "player", None))
         self._settings(game)
@@ -209,8 +222,9 @@ class Companion:
         })
         flags = 0x00000008 if os.name == "nt" else 0   # not tied to this console
         p = subprocess.Popen([exe, "--game", game, "--log", self.log], cwd=game, env=env, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
-        self.proc = Process(p.pid)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags,
+                             start_new_session=os.name != "nt")
+        self.proc = Process.of(p)
         self.state = {"pid": p.pid, "created": self.proc.created, "bridge": args.bridge, "game": game, "name": name, "uid": uid, "connect": connect}
         with open(self.state_path, "w", encoding="utf-8") as f:
             json.dump(self.state, f, indent=1)

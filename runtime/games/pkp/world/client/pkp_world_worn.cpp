@@ -3,8 +3,10 @@
 #include "world/client/pkp_world_worn.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <map>
+#include <string>
 #include <vector>
 
 #include "core/pkp_guest.h"
@@ -27,6 +29,16 @@ uint64_t g_base = 0;
 std::vector<uint8_t> g_rows;             // the records as last written
 std::map<uint32_t, double> g_waiting;    // chara -> since when its record is new and not drawn
 std::map<uint32_t, double> g_word;       // chara -> when the server's word came without a new record here
+
+std::string hex(const uint8_t* p) {
+    std::string s;
+    char b[4];
+    for (uint32_t i = 0; i < L::kWornSize; ++i) {
+        std::snprintf(b, sizeof b, "%02x", p[i]);
+        s += b;
+    }
+    return s;
+}
 
 double now_s() { return static_cast<double>(qpc::now_ns()) * 1e-9; }
 
@@ -74,6 +86,7 @@ void written(uint32_t at, size_t n, bool at_once) {
             uint8_t* was = g_rows.data() + size_t{i} * L::kWornSize;
             const uint8_t* is = rows + size_t{i} * L::kWornSize;
             if (std::memcmp(was, is, L::kWornSize) == 0) continue;
+            NXLOG_I(kTag, "worn: creature %u's record from the server: %s -> %s", i, hex(was).c_str(), hex(is).c_str());   // which thing (#1645)
             std::memcpy(was, is, L::kWornSize);
             const auto word = g_word.find(i);
             const bool told = word != g_word.end() && now - word->second < kEarlySeconds;

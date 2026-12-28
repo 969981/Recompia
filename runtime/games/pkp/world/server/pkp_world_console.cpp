@@ -28,6 +28,9 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#else
+#include <cerrno>
+#include <unistd.h>
 #endif
 
 namespace nxrt::games::pkp::world::server {
@@ -63,12 +66,27 @@ void read_lines(std::shared_ptr<Console::Queue> q) {
     // stdin of its own; read the console then. A pipe or a file given as stdin is used as it is.
     const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     if ((!in || in == INVALID_HANDLE_VALUE) && GetConsoleWindow()) std::freopen("CONIN$", "r", stdin);
-#endif
     char buf[1024];
     while (std::fgets(buf, sizeof buf, stdin)) {
         std::lock_guard<std::mutex> lk(q->mu);
         q->lines.emplace_back(buf);
     }
+#else
+    // Not through stdio: a blocked fgets holds stdin's lock, and the flush of all files at the end of the program waits for it, so the
+    // server saved and never closed (#1648).
+    std::string line;
+    char buf[1024];
+    for (;;) {
+        const ssize_t n = read(STDIN_FILENO, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n > 0) line.append(buf, static_cast<size_t>(n));
+        std::lock_guard<std::mutex> lk(q->mu);
+        for (size_t end; (end = line.find('\n')) != std::string::npos; line.erase(0, end + 1)) q->lines.emplace_back(line, 0, end + 1);
+        if (n > 0) continue;
+        if (!line.empty()) q->lines.emplace_back(std::move(line));   // a last line without its end
+        break;
+    }
+#endif
     std::lock_guard<std::mutex> lk(q->mu);
     q->closed = true;
 }
@@ -78,7 +96,7 @@ void read_lines(std::shared_ptr<Console::Queue> q) {
 Console::Console() : q_(std::make_shared<Queue>()) {
     std::signal(SIGINT, on_stop_signal);
     std::signal(SIGTERM, on_stop_signal);
-    std::thread(read_lines, q_).detach();   // blocked in fgets until a line comes; nothing joins it (see the header)
+    std::thread(read_lines, q_).detach();   // blocked until a line comes; nothing joins it (see the header)
     NXLOG_I(kTag, "console: reading commands from stdin (list, status, kick <name>, save, backup, gather-logs, setblock <x> <y> <z> <block>, say <text>, stop, help)");
 }
 

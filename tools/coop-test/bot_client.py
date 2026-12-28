@@ -15,6 +15,9 @@ from typing import Any, Sequence
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from companion import Failure, PerfInfo, wait_for  # noqa: E402
 from coop_run import REPO  # noqa: E402
+from companion import program  # noqa: E402
+if os.name != "nt":
+    import machine_posix  # noqa: E402
 
 MIN_PHYS_GIB = 8.0
 TH32CS_SNAPPROCESS = 0x00000002
@@ -57,6 +60,8 @@ class SlotMixupError(Failure):
 
 
 def avail_phys_gib() -> float:
+    if os.name != "nt":
+        return machine_posix.available_gib()
     info = PerfInfo(cb=ctypes.sizeof(PerfInfo))
     if not ctypes.WinDLL("psapi").GetPerformanceInfo(ctypes.byref(info), info.cb):
         raise Failure("could not query available physical RAM")
@@ -72,7 +77,7 @@ def _win32_error_detail(err: int) -> str:
 
 def running_game_exes() -> list[str]:
     if os.name != "nt":
-        return []
+        return machine_posix.running(GAME_EXES)
     if K32 is None:
         raise Failure(
             "preflight failed: kernel32 is unavailable; cannot verify running game/server processes"
@@ -129,9 +134,9 @@ def preflight(min_phys_gib: float = MIN_PHYS_GIB) -> float:
 
 def find_bot(explicit: str | None = None, game: str | None = None) -> str:
     paths = [p for p in (explicit, os.environ.get("COOP_TEST_BOT")) if p] + [
-        os.path.join(REPO, "game-build", "build", "coop300", "runtime", "games", "pkp", "pkp_world_bot.exe"),
-        os.path.join(REPO, "game-build", "build", "coop300", "pkp_world_bot.exe"),
-    ] + ([os.path.join(os.path.abspath(game), "pkp_world_bot.exe")] if game else [])
+        os.path.join(REPO, "game-build", "build", "coop300", "runtime", "games", "pkp", program("pkp_world_bot.exe")),
+        os.path.join(REPO, "game-build", "build", "coop300", program("pkp_world_bot.exe")),
+    ] + ([os.path.join(os.path.abspath(game), program("pkp_world_bot.exe"))] if game else [])
     for p in paths:
         if os.path.isfile(os.path.abspath(p)):
             return os.path.abspath(p)

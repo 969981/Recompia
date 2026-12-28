@@ -86,7 +86,9 @@ cmake -S game-build\world -B game-build\build\coop300 -G Ninja -DPKP_RT_DLL=ON -
 cmake --build game-build\build\coop300 --target recompia_server_rt recompia_world_rt pkp_world_bot
 ```
 
-- **Host environment:** Windows, Python 3, at least 8 GiB of available physical RAM (`--min-phys-gib`), and no other game, server, launcher, or bot process running.
+- **Host environment:** Windows or Linux, Python 3, at least 8 GiB of available physical RAM (`--min-phys-gib`), and no other game, server, launcher, or bot process running.
+
+- **Linux:** The same tools with the programs' names there (`recompia-server`, `librecompia_server_rt.so`, ...; `machine_posix.py`). Build the two runtime libraries as the release workflow does, with `-DNXRT_TESTTOOLS=ON` and without `PKP_RELEASE`. Start a run with `systemd-run --user`: there is no Windows job that ends the game's programs with it. `coop_programs.py` still needs Windows.
 
 ### Measurements vs. passes and current verification
 

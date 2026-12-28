@@ -35,6 +35,8 @@ struct BodyAnim {
     uint16_t form = 0, motion = 0, server_motion = 0, server_action = 0;
     double motion_s = 0, form_s = 0;
     bool changing = false, late = false;
+    uint16_t seen_motion = 0, seen_server = 0;
+    unsigned motion_logs = 0;
     unsigned action_logs = 0, carried_logs = 0, water_logs = 0;
     uint64_t plays = 0, refused = 0, overridden = 0;
     bool logged = false;
@@ -190,6 +192,17 @@ void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::
         if (++b.action_logs <= 60 || b.action_logs % 100 == 0)
             NXLOG_I(kTag, "remote anim: player member %u now does action %u with motion %u in form %u (change %u; the body: form %u, motion %u)",
                     member, want.action, want.motion, want.form, b.action_logs, form_now, anim::motion_index(c, g_base, ch));
+    }
+    // The motion this body shows next to the server's: how long a jump's or a fall's motion stays after the landing (#1646).
+    const uint16_t shown = anim::motion_index(c, g_base, ch);
+    if (shown != b.seen_motion || want.motion != b.seen_server) {
+        if (++b.motion_logs <= 400 || b.motion_logs % 100 == 0)
+            NXLOG_I(kTag, "remote anim: player member %u shows motion %u -> %u, server %u -> %u (form %u, in the air here %d, last one played from "
+                          "the server %u, %.2f s ago; change %u)",
+                    member, b.seen_motion, shown, b.seen_server, want.motion, form_now, int(players::airborne(ch)), b.motion,
+                    b.motion_s > 0 ? t - b.motion_s : -1.0, b.motion_logs);
+        b.seen_motion = shown;
+        b.seen_server = want.motion;
     }
     if (want.form && want.form != form_now) {
         if (want.form != b.form || !b.changing) {

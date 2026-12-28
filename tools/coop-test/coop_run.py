@@ -34,13 +34,13 @@ from ctypes import wintypes as W
 from typing import Any, Callable
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from companion import CLIENT_GIB, FLOOR_GIB, BridgeClient, BridgeError, Companion, Failure, Process, free_commit, wait_for  # noqa: E402
+from companion import CLIENT_GIB, FLOOR_GIB, BridgeClient, BridgeError, Companion, Failure, Process, free_commit, program, wait_for  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-RUNTIMES = ("recompia_server_rt.dll", "recompia_world_rt.dll")
+RUNTIMES = (program("recompia_server_rt.dll"), program("recompia_world_rt.dll"))
 SERVER_GIB = 4.5
 STUCK = 75   # the server's exit code for a scene that is stuck with nobody connected
-K32 = ctypes.WinDLL("kernel32", use_last_error=True)
+K32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
 
 
 # ---- the machine ----
@@ -191,6 +191,10 @@ def peak_gib(pid: int) -> float:
     return round(c.peak / 2**30, 1) if ok else 0.0
 
 
+if os.name != "nt":
+    from machine_posix import Job, peak_gib  # noqa: E402,F811
+
+
 _LOOPBACK = socket.inet_ntoa(socket.INADDR_LOOPBACK.to_bytes(4, "big"))
 
 
@@ -241,7 +245,7 @@ class Server:
             "NXRT_ACCOUNT_UID": world_account(world), "NXRT_NET_CLOUD_SERVER": "",
         })
         self.out: list[str] = []
-        self.p = subprocess.Popen([os.path.join(game, "recompia-server.exe"), "--game", game, "--world", world, "--log", self.log],
+        self.p = subprocess.Popen([os.path.join(game, program("recompia-server.exe")), "--game", game, "--world", world, "--log", self.log],
                                   cwd=game, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                   encoding="utf-8", errors="replace", bufsize=1)
         threading.Thread(target=self._read, daemon=True).start()
@@ -351,7 +355,7 @@ class CoopRun:
         self._reserve_out()
         if not os.path.isfile(os.path.join(self.seed, "server.toml")):
             raise Failure(f"no world in '{self.seed}' (--seed: the folder with server.toml)")
-        for f in ("recompia-server.exe", "recompia-world.exe", *RUNTIMES):
+        for f in (program("recompia-server.exe"), program("recompia-world.exe"), *RUNTIMES):
             if not os.path.isfile(os.path.join(self.game, f)):
                 raise Failure(f"no {f} in '{self.game}' (--game: an installation with co-op set up)")
         for f in RUNTIMES if self.runtimes else ():   # an update or the launcher may have put the release's own back
