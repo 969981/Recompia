@@ -2103,7 +2103,7 @@ constexpr uint64_t kGeneralState = 8, kGeneralProgress = 0xe, kGeneralType = 0xf
 constexpr uint64_t kGeneralReward = 0x14, kGeneralRewardCount = 0x16, kGeneralActive = 0x18;
 // The routine that offers ordinary requests (0x61fac0, every frame): *(main + kRequestManager) + kDailyMachine u32 its state (2 waits an
 // hour, 3..10 one step a frame, 11 re-arm), + kDailyPick the pick being built (u16 the creature first), + kDailyTimer f32 seconds left.
-constexpr uint64_t kRequestManager = M(0x36e8060), kDailyMachine = V300(0x34e8, 0x32d8), kDailyPick = V300(8, 8), kDailyTimer = V300(0x1c, 0x1c);
+constexpr uint64_t kRequestManager = M(0x36e8060), kDailyMachine = 0x32d8, kDailyPick = V300(8, 8), kDailyTimer = V300(0x1c, 0x1c);
 constexpr uint64_t kDailyRoutine = V300(0x698d40, 0x61fac0);
 constexpr uint64_t kUniqueManager = M(0x36e8060), kUniqueSlotSize = 0x10;
 // The bubble a creature shows for its requests. The game's two per-frame steps for one slot, (x0 MU, x1 slot): an
@@ -2359,6 +2359,12 @@ inline constexpr uint64_t kDexSetters[4] = {M(0xb7c084), M(0xb7c1a8), M(0xb7c2b8
 constexpr uint64_t kDexLevelReward = V300(0xb7b640, 0);
 constexpr uint16_t kDexEvent = 3710;   // the event kDexScene queues
 constexpr uint64_t kDexScene = M(0x3f5e60), kRecipeLearn = M(0x315e20), kWeatherTick = M(0x2127e4);
+// kWeatherEffects(W, s0 dt), every frame: while it rains (kRainNow) it wets the ground at random places around the player and, on the first
+// stage, turns the rock that is too hard to break into the breakable one, in a box around the player, a few cells a frame (0x213220). W +:
+// f32 kRainTimer until the next places, f32 kRainRamp the wet look, u32 kRainCursor the place in the box (verified static).
+constexpr uint64_t kWeatherEffects = V300(0x2129e0, 0x1fbe00);
+constexpr uint64_t kWeatherNow = 0xd, kRainTimer = 0x34, kRainRamp = 0x38, kRainCursor = 0x40;
+constexpr uint8_t kRainNow = 3;
 // Worker-thread habitat/weather countdown tick: writes R+0xa447e8..0xa447f8 / R+0xa447c8 without checking IsVisitor().
 constexpr uint64_t kHabitatCountdownTick = V300(0x2136c0, 0x1fca80);
 // m_Home (kSaveHome above, kHomeSize per chara): + kHomeHouse u16 the house id (HOME-RE.md). m_habitatHistory: save root +

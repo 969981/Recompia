@@ -39,7 +39,7 @@ constexpr uint32_t kAlsoSeen[] = {proto::kHoldsItem, proto::kDropsHeld,
                                   proto::kStartsMusic, proto::kStopsMusic, proto::kPartEffect, proto::kPlaysSound, proto::kStopsSound,
                                   proto::kMixesSound, proto::kClearsFace, proto::kShowsEffect, proto::kFadesOne, proto::kSceneLightPreset,
                                   proto::kSceneLightPresetOff, proto::kSceneLight, proto::kWorldEffect, proto::kFadesOthers, proto::kActorEffect};
-constexpr uint32_t kStatusPanel = 0x3a;
+constexpr uint32_t kStatusPanel = 0x3a;   // how a creature likes to live here (args: the creature, not 0 to close it)
 // 0x21 and 0x3c advance environment time on the server and skip host-only placement online; they do not travel to another area.
 constexpr uint32_t kTravels[] = {0x9b};
 
@@ -84,11 +84,7 @@ Run command_run(uint32_t id, uint32_t argc, const uint32_t* args) {
     if (id == kAsksVote && arg(argc, args, 0) < kDreamVotes) return Run::Server;
     if (closed_reason(id)) return Run::Closed;
     if (in(kWindow, id)) return Run::Window;
-    if (in(kPickers, id) || in(kCards, id) || in(kTownPc, id) || in(kView, id)) return Run::Screen;
-    if (id == kStatusPanel) {   // closing it needs no screen
-        const uint32_t open = arg(argc, args, 1);
-        return open == 0 || open == kUnread ? Run::Server : Run::Screen;
-    }
+    if (in(kPickers, id) || in(kCards, id) || in(kTownPc, id) || in(kView, id) || id == kStatusPanel) return Run::Screen;
     if (in(kPlaces, id) && arg(argc, args, 0) == kThePlayer) return Run::Screen;
     if (in(proto::kPlayerPoses, id) && arg(argc, args, 0) == kThePlayer) return Run::Screen;
     if (in(kPoses, id) && arg(argc, args, 0) == kThePlayer) return Run::Skip;

@@ -36,7 +36,7 @@ inline constexpr FrameStep kNormalSteps[] = {
     {kWindAndShader, StepBy::Game, "wind and shader time"},
     {kWorldDirtyReset, StepBy::Game, "world changed-marks"},
     {kWeatherTick, StepBy::Server, "rolls the weather"},
-    {V300(0x2129e0, 0x1fbe00), StepBy::Missing, "weather effects; can change blocks, so not before that part is known"},
+    {kWeatherEffects, StepBy::Server, "rain on the ground and the rock; the server runs it around every player"},
     {kClockTick, StepBy::Server, "clock"},
     {V300(0x1fc528, 0x1e5c48), StepBy::Server, "cells that change by themselves"},
     {V300(0x205aa0, 0x1ef1c0), StepBy::Server, "crops"},

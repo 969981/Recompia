@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.28.6
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- Asking a Pokémon "How's your comfort level?" shows its comfort panel again, for the player who asks (#1651).
+- Rain softens hard rock around the players, so the walls of Onix's cave can be broken after the rain (#1607). If it is still raining there, stand in the cave for about ten seconds. Rain also wets the ground around you again.
+- A finished demolition or moving kit goes away for the player who chooses **Put in bag** (#1650).
+- On Linux, the server closes after **Stop** (#1648), and a harmless warning no longer closes the game of a player.
+- Added logs for the wrong accessory (#1645) and for Pokémon that float before they land (#1646).
+
+**Known:** near the end of the Team Initiation challenge, several scenes in a row stand still for about half a minute each before they go on. Please wait and do not leave (#1654).
+
 ## 0.28.5
 
 **Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.

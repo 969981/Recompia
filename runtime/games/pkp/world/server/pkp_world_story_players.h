@@ -7,6 +7,7 @@
 // wait while the player is busy. The save keeps that place, so it goes on when a player is here, also after a restart.
 // Game thread only, but for seat.
 #pragma once
+#include <functional>
 #include <string>
 
 #include "core/pkp_hook_set.h"
@@ -21,6 +22,8 @@ void involved(unsigned slot, const char* how);
 int owner(std::string* how);
 // The player the story had to do with last, -1 when there is none or they are not here.
 int starter(std::string* how);
+// Runs f once for every player here, each time with that player as the one the game takes for "the player", standing where they stand.
+void for_everyone(const std::function<void(unsigned slot)>& f);
 // How often the story asked for players so far, for the log.
 std::string asked();
 // This seat's player is in the world and gets what the server sends.

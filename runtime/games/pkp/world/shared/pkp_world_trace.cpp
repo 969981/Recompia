@@ -128,7 +128,15 @@ void report(int slot, const char* reason) {
         NXLOG_E(proto::kTag, "incident %s: history busy", reason);
         return;
     }
-    const History h = ch->history;
+    // Not on the stack: outside Windows a wall fault runs on the small stack of a signal handler, and this copy went past its end.
+    static std::mutex copy_mutex;
+    static History h;
+    std::unique_lock<std::mutex> copy_lock(copy_mutex, std::try_to_lock);
+    if (!copy_lock) {
+        NXLOG_E(proto::kTag, "incident %s: another one is being written", reason);
+        return;
+    }
+    h = ch->history;
     lock.unlock();
     const double cutoff = nxrt::log_elapsed() - kSeconds;
     const size_t capacity = h.entries.size();

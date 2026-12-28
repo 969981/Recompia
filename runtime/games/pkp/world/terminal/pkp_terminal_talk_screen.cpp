@@ -28,6 +28,7 @@
 #include "world/terminal/pkp_terminal_pc.h"
 #include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_town_name.h"
+#include "world/terminal/pkp_terminal_wall.h"
 
 namespace nxrt::games::pkp::world::terminal::talk_screen {
 namespace {
@@ -38,7 +39,7 @@ static_assert(proto::kRunnerImage == L::kRunnerSize, "a command carries one whol
 
 constexpr size_t kPatchGap = 8;               // changed bytes closer than this go as one piece
 constexpr uint32_t kIdle = 0xffffffffu;       // the state words of a runner that runs nothing
-constexpr uint32_t kFadeOut = 0x1b, kDexCard = 0x25;
+constexpr uint32_t kFadeOut = 0x1b, kDexCard = 0x25, kStatusPanel = 0x3a;
 constexpr double kOwnFirstSeconds = 0.25;     // an own event that waits starts within a frame or two, or it cannot start yet
 constexpr uint32_t kSceneActorFrom = 1024;    // actor codes from here on name a part in the scene, those below it a creature
 
@@ -61,7 +62,7 @@ constexpr Screen kScreens[] = {
     {0x26, true, false, 0, 0, "a card"},
     {0x2a, true, false, 0, 0, "a card"},
     {0x39, true, false, L::kInfoCardClose, 0, "a card"},
-    {0x3a, false, false, 0, L::kStatusPanelClose, "the creature's status panel"},
+    {kStatusPanel, false, false, 0, L::kStatusPanelClose, "the creature's status panel"},
     {proto::kOpensStorage, true, true, L::kBagUiClose, 0, "a creature's storage", false, &item_requests::drop_box_edit},
     {0x42, true, true, L::kBagUiClose, 0, "the bag picker"},
     {0x43, true, true, 0, 0, "the number picker for a creature's work", true},
@@ -634,8 +635,11 @@ void step(::Ctx* c) {
                 g_run->place ? (*g_run->place)[1] : -1, g_run->place ? (*g_run->place)[2] : -1,
                 !g_run->place ? ": the server sent no place" : place ? "" : ": the creature is not here, no card");
     const pc::State pc_before = p.command == 0x4d && !g_run->frames ? pc::state() : pc::State{};
+    std::optional<wall::OwnerScope> owner;   // the status panel marks what it shows as seen in this game's copy of the creature's comfort
+    if (p.command == kStatusPanel) owner.emplace();
     keyboard::take_calls(p.command == proto::kNamesTown);
     const uint64_t result = guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, command}, sp) & 0xff;
+    owner.reset();
     keyboard::take_calls(false);
     if (place) std::memcpy(reinterpret_cast<void*>(place), own.data(), residents::kPlaceBytes);
     if (g_run->screen->playing) {

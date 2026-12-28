@@ -351,6 +351,8 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* ep) {
 #endif
 #elif defined(__aarch64__)
         host_rip = static_cast<uint64_t>(ep->ContextRecord->pc);
+#elif defined(__x86_64__)
+        host_rip = static_cast<uint64_t>(ep->ContextRecord->pc);
 #endif
     }
     bool ours = false;

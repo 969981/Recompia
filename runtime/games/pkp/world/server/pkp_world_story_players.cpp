@@ -616,6 +616,14 @@ void holds(unsigned slot, uint16_t item) {
 
 void involved(unsigned slot, const char* how) { set_owner(static_cast<int>(slot), how); }
 
+void for_everyone(const std::function<void(unsigned slot)>& f) {
+    if (!g_base) return;
+    first_who([&f](unsigned slot) {
+        if (g_here[slot]) f(slot);
+        return false;
+    });
+}
+
 std::string asked() {
     return "for the story's areas " + std::to_string(g_count[0]) + ", the quests' areas " + std::to_string(g_count[1]) + ", near a creature " +
            std::to_string(g_count[2]) + ", what a player does " + std::to_string(g_count[4]) + ", the others " + std::to_string(g_count[3]);

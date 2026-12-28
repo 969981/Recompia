@@ -4,6 +4,8 @@
 // (the WorldTime message, pkp_world_entities.h; a client's own roll is cut, pkp_world_logic_off.h). set() asks the game thread to set
 // it with the game's own setter (layout::kSetWeather(W, id, lock, 0 delay, -1 duration): the id at once; lock 1 stops the re-roll until
 // a script clears it). The change reaches the clients like a rolled one; the next autosave keeps it.
+// Rain: the game wets the ground and softens rock around "the player", which here is the server's own hidden body. game_frame() runs the
+// same function of the game's around every player who is here.
 // set() on any thread; game_frame() on the game thread.
 #pragma once
 #include <cstdint>
