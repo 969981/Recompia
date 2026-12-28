@@ -274,9 +274,11 @@ class GameActivity : SDLActivity() {
     private var sessionStarted = false
 
     override fun onDestroy() {
+        // First: SDL's onDestroy ends the game, and the runtime then ends the process before that call returns. A service still started at
+        // that moment comes back without a game when the player swiped the game away (GameService.onTaskRemoved).
+        GameService.stop(this)
         super.onDestroy()
         if (isFinishing) {
-            GameService.stop(this)
             if (!homeStarted && sessionStarted) org.recompia.pkp.ui.GameSession.ended(this)
             // ponytail: the ":game" process dies with the activity; SDL cannot re-create itself in a used process.
             Process.killProcess(Process.myPid())

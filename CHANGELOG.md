@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Android
+
+- Fixed the notification "Recompia is running" coming back and staying after you swiped the game away from the recent apps.
+
 ## 0.28.8
 
 **Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
