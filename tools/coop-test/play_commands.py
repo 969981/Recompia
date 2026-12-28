@@ -27,6 +27,7 @@ MIN_FREE_GIB = 12.0
 MAX_LINE_REPEAT = 100
 MAX_STEPS = 1000
 INT_RE = re.compile(r"-?\d+")
+DIALOGUE_COMMANDS = frozenset({"talk", "accept", "hand-in", "hand-in-all", "show-item"})
 
 # Allowlisted CLI commands: cli_name -> (PlayerCommands method or None, arg bounds)
 SPECS: dict[str, tuple[str | None, tuple[tuple[int, int], ...]]] = {
@@ -42,15 +43,18 @@ SPECS: dict[str, tuple[str | None, tuple[tuple[int, int], ...]]] = {
     "scan": ("scan", ((1, 4),)),
     "clear": ("clear", ((0, 1000),)),
     "stage": ("stage", ((1, 65535),)),
+    "setup-item": ("setup_item", ((1, 65535), (1, 99))),
     "break": ("break_block", ((1, 65535), (0, 1000), (1, 50))),
     "pickup": ("pickup", ((1, 65535), (1, 999))),
     "bag": ("bag", ((1, 65535),)),
     "nearby": ("nearby", ((1, 10000),)),
+    "choice": ("choice", ((0, 255),)),
     "talk": ("talk", ((1, 65535),)),
     "quest-start": ("quest_start", ((1, 65535),)),
     "quest": ("quest", ((1, 65535),)),
     "accept": ("accept", ((1, 65535),)),
     "hand-in": ("hand_in", ((1, 65535), (1, 65535), (1, 65535), (1, 999))),
+    "show-item": ("show_item", ((1, 65535), (1, 65535), (1, 65535))),
     "mark": (None, ((1, 65535),)),
     "gained": (None, ((1, 65535), (0, 999))),
 }
@@ -108,7 +112,11 @@ def parse_line(raw: str, loc: str | int) -> tuple[int, tuple[str, list[int]]] | 
     return 1, _parse_command(parts, label)
 
 
-def load_commands(sources: list[tuple[str, str]]) -> list[tuple[str, list[int]]]:
+def load_commands(
+    sources: list[tuple[str, str]],
+    *,
+    allow_trailing_choices: bool = False,
+) -> list[tuple[str, list[int]]]:
     steps: list[tuple[str, list[int]]] = []
     do_idx = 0
     for kind, value in sources:
@@ -135,16 +143,68 @@ def load_commands(sources: list[tuple[str, str]]) -> list[tuple[str, list[int]]]
     if not steps:
         raise ValueError("no commands to run")
     marked: set[int] = set()
+    pending_choices: list[int] = []
     for i, (op, args) in enumerate(steps, 1):
         if op == "mark":
             marked.add(args[0])
         if op == "gained" and args[0] not in marked:
             raise ValueError(f"step {i}: mark item {args[0]} before checking its gain")
+        if op == "choice":
+            pending_choices.append(args[0])
+        elif op in DIALOGUE_COMMANDS:
+            pending_choices.clear()
+    if pending_choices and not allow_trailing_choices:
+        raise ValueError(
+            f"unused dialogue choice(s) with no following dialogue command: {pending_choices}"
+        )
     return steps
 
 
 def emit(record: dict[str, Any]) -> None:
     print(json.dumps(record, default=str), flush=True)
+
+
+def parse_choice_reply(raw: str, count: int) -> int:
+    """Parse a 0-based index or `/choice N` reply for a dialogue prompt."""
+    text = raw.split("#", 1)[0].strip()
+    if not text:
+        raise ValueError(f"enter a choice index 0..{count - 1} or /choice N")
+    parts = text.split()
+    if len(parts) == 1 and INT_RE.fullmatch(parts[0]):
+        idx = int(parts[0], 10)
+    elif len(parts) == 2:
+        head = parts[0][1:] if parts[0].startswith("/") else parts[0]
+        if head.lower() != "choice" or not INT_RE.fullmatch(parts[1]):
+            raise ValueError(f"invalid choice '{text}': expected 0..{count - 1} or /choice N")
+        idx = int(parts[1], 10)
+    else:
+        raise ValueError(f"invalid choice '{text}': expected 0..{count - 1} or /choice N")
+    if not (0 <= idx < count):
+        raise ValueError(f"choice index {idx} out of range [0, {count - 1}]")
+    return idx
+
+
+def unexpected_choice(prompt: dict[str, Any]) -> int:
+    raise ValueError(f"unexpected dialogue choice during replay: {prompt}")
+
+
+def ask_dialogue_choice(prompt: dict[str, Any]) -> int:
+    """Emit flushed choice options JSON and read a validated pick synchronously from stdin."""
+    count = int(prompt["count"])
+    if count <= 0:
+        raise ValueError(f"dialogue prompt has no selectable options (count={count})")
+    emit({"choice_prompt": True, **prompt})
+    while True:
+        raw = sys.stdin.readline()
+        if not raw:
+            raise EOFError(
+                f"EOF waiting for dialogue choice (talk {prompt.get('talk_id')} "
+                f"choices {prompt.get('seq')})"
+            )
+        try:
+            return parse_choice_reply(raw, count)
+        except ValueError as exc:
+            emit({"rejected": str(exc)})
 
 
 def format_command(name: str, vals: list[int]) -> str:
@@ -193,14 +253,18 @@ def stable_observation(name: str, res: Any) -> Any:
         return {k: res.get(k) for k in ("target", "ability", "before", "after", "hits", "credits", "cleared")}
     if name == "stage":
         return {k: res.get(k) for k in ("target", "before", "block", "staged")}
+    if name == "setup-item":
+        return {k: res.get(k) for k in ("item", "count", "before", "after", "delta", "setup_only")}
     if name in ("break", "break-at"):
         return {k: res.get(k) for k in ("target", "block", "ability", "before", "after", "hits", "credits", "steps")}
     if name == "pickup":
         return {k: res.get(k) for k in ("item", "before", "after", "gained")}
     if name == "bag":
         return {k: res.get(k) for k in ("item", "count")}
+    if name == "choice":
+        return {k: res.get(k) for k in ("choice", "queued")}
     if name == "talk":
-        return {k: res.get(k) for k in ("chara", "event", "scene", "end", "answers", "by_default")}
+        return {k: res.get(k) for k in ("chara", "event", "scene", "end", "answers", "by_default", "choices")}
     if name == "quest-start":
         return {k: res.get(k) for k in ("quest", "before", "after", "list", "met", "started")}
     if name == "quest":
@@ -210,17 +274,17 @@ def stable_observation(name: str, res: Any) -> Any:
             k: res.get(k)
             for k in (
                 "request", "resident", "event", "scene", "end",
-                "answers", "by_default", "before", "after",
+                "answers", "by_default", "choices", "before", "after",
             )
         }
-    if name in ("hand-in", "hand-in-all"):
+    if name in ("hand-in", "hand-in-all", "show-item"):
         return {
             k: res.get(k)
             for k in (
-                "request", "chara", "item", "count",
+                "request", "chara", "item", "count", "consume",
                 "bag_before", "bag_after", "lost",
                 "before", "after",
-                "event", "scene", "end", "answers", "by_default",
+                "event", "scene", "end", "answers", "by_default", "choices",
             )
         }
     if name == "mark":
@@ -280,7 +344,10 @@ def run_step(run: CoopRun, cmds: Any, common: Any, marks: dict[int, int], name: 
         return cmds.player.call(READS[name])
     method = SPECS[name][0]
     assert method is not None
-    return getattr(cmds, method)(*vals)
+    res = getattr(cmds, method)(*vals)
+    if name == "setup-item" and vals[0] in marks:
+        marks[vals[0]] += int(res["delta"])
+    return res
 
 
 def iter_commands(preset, interactive, marks):
@@ -313,6 +380,23 @@ def iter_commands(preset, interactive, marks):
             yield name, vals
 
 
+def recorded_lines(observations: list[dict[str, Any]]) -> list[str]:
+    """Format a successful run's commands, recording actual dialogue choices made."""
+    lines: list[str] = []
+    for row in observations:
+        cmd = row["cmd"]
+        if cmd == "choice":
+            continue
+        if cmd in DIALOGUE_COMMANDS:
+            obs = row.get("obs")
+            choices = obs.get("choices") if isinstance(obs, dict) else None
+            if isinstance(choices, list):
+                for pick in choices:
+                    lines.append(format_command("choice", [int(pick)]))
+        lines.append(format_command(cmd, row["args"]))
+    return lines
+
+
 def run_once(idx: int, args: argparse.Namespace, steps: list[tuple[str, list[int]]]) -> dict[str, Any]:
     from quests.commands import PlayerCommands
     import common
@@ -327,7 +411,12 @@ def run_once(idx: int, args: argparse.Namespace, steps: list[tuple[str, list[int
         step_error: str | None = None
         try:
             with run:
-                cmds = PlayerCommands(run)
+                picker = ask_dialogue_choice if args.ask_choices else None
+                if not (args.ask_choices or args.record or args.interactive) and any(
+                    kind == "file" for kind, _ in args.sources
+                ):
+                    picker = unexpected_choice
+                cmds = PlayerCommands(run, choice_picker=picker)
                 commands = iter_commands(steps, args.interactive, marks)
                 for step_no, (name, vals) in enumerate(commands, 1):
                     t0 = time.monotonic()
@@ -348,6 +437,14 @@ def run_once(idx: int, args: argparse.Namespace, steps: list[tuple[str, list[int
                         emit({"run": idx, "step": step_no, "cmd": name, "args": vals, "ok": False,
                               "error": step_error, "seconds": round(time.monotonic() - t0, 2)})
                         break
+                if failed_step is None:
+                    unused = cmds.pending_choices()
+                    if unused:
+                        failed_step = len(observations)
+                        failed_cmd = "choice"
+                        step_error = f"unused dialogue choice(s): {unused}"
+                        emit({"run": idx, "step": failed_step, "cmd": "choice", "args": unused,
+                              "ok": False, "error": step_error, "seconds": 0.0})
         except (Failure, BridgeError, OSError) as e:
             error = str(e)
         except Exception as e:
@@ -405,6 +502,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--game", default=os.environ.get("COOP_TEST_GAME"), help="game folder (or COOP_TEST_GAME)")
     ap.add_argument("--seed", default=os.environ.get("COOP_TEST_SEED"), help="seed world folder (or COOP_TEST_SEED)")
     ap.add_argument("--interactive", action="store_true", help="read more commands until /quit or EOF")
+    ap.add_argument(
+        "--ask-choices",
+        action="store_true",
+        help=(
+            "prompt on stdout/stdin for unqueued dialogue choices (0-based index or /choice N; "
+            "fails on EOF; game talk timeout still applies while waiting)"
+        ),
+    )
     ap.add_argument("--record", help="save commands from a successful single run to a new script")
     ap.add_argument("--list", action="store_true", help="print commands and allowed argument ranges")
     a = ap.parse_args(argv)
@@ -413,8 +518,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             print(name, *("BUTTON" if name == "press" and i == 0 else f"{lo}..{hi}"
                           for i, (lo, hi) in enumerate(bounds)))
         ap.exit()
-    if (a.interactive or a.record) and (a.repeat != 1 or a.plan):
-        ap.error("--interactive and --record require a single live run")
+    if (a.interactive or a.record or a.ask_choices) and (a.repeat != 1 or a.plan):
+        ap.error("--interactive, --record, and --ask-choices require a single live run")
     if not (1 <= a.repeat <= 100):
         ap.error("--repeat must be between 1 and 100")
     if not (0 <= a.area <= 5):
@@ -428,7 +533,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def print_summary(results: list[dict[str, Any]], total: int, unsafe: str | None) -> None:
     passed = sum(1 for r in results if r["ok"])
-    print(f"SUMMARY: {passed}/{total} run(s) passed without a picture", flush=True)
+    setup_item_used = any(
+        obs.get("cmd") == "setup-item"
+        for r in results
+        for obs in r.get("observations", [])
+        if isinstance(obs, dict)
+    )
+    note = " (setup-only item grants used; not acquisition proof)" if setup_item_used else ""
+    print(f"SUMMARY: {passed}/{total} run(s) passed without a picture{note}", flush=True)
     for r in results:
         if r["ok"]:
             continue
@@ -462,7 +574,11 @@ def print_summary(results: list[dict[str, Any]], total: int, unsafe: str | None)
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
-        steps = load_commands(args.sources) if args.sources else []
+        steps = (
+            load_commands(args.sources, allow_trailing_choices=args.interactive)
+            if args.sources
+            else []
+        )
         if args.record and os.path.lexists(args.record):
             raise ValueError("recording needs a new file")
     except (OSError, ValueError) as e:
@@ -471,7 +587,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.plan:
         for step_no, (name, vals) in enumerate(steps, 1):
             emit({"plan": True, "step": step_no, "cmd": name, "args": vals})
-        print(f"PLAN: {len(steps)} step(s), repeat={args.repeat}, area={args.area} (no launch)", flush=True)
+        setup_note = "; setup-only item grants" if any(name == "setup-item" for name, _ in steps) else ""
+        print(
+            f"PLAN: {len(steps)} step(s), repeat={args.repeat}, area={args.area} (no launch{setup_note})",
+            flush=True,
+        )
         return 0
     results: list[dict[str, Any]] = []
     unsafe: str | None = None
@@ -503,8 +623,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.record and results and results[0]["ok"]:
         try:
             with open(args.record, "x", encoding="utf-8") as output:
-                for row in results[0]["observations"]:
-                    print(format_command(row["cmd"], row["args"]), file=output)
+                for line in recorded_lines(results[0]["observations"]):
+                    print(line, file=output)
         except OSError as exc:
             print(f"recording failed: {exc}", file=sys.stderr)
             return 2

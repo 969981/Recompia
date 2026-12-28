@@ -186,47 +186,51 @@ On a player with a picture, `camera.get` says where the camera stands and looks,
 
 ## Scripted player commands (`play_commands.py`)
 
-`play_commands.py` runs an allowlist of **62** typed commands against fresh 1-player `CoopRun` sessions without a picture (results report `passed without a picture` and earn no gate credit; no arbitrary code is executed).
+`play_commands.py` runs an allowlist of **65** typed commands against fresh 1-player `CoopRun` sessions without a picture (results report `passed without a picture` and earn no gate credit; no arbitrary code is executed).
 
 - **CLI modes & composition:**
   - `--file PATH` and `--do CMD` are repeatable and run in exact CLI order. Lines ignore `#` comments, strip an optional leading `/`, and support `repeat N CMD [ARGS...]` (`1..100`, no nesting, `1000` expanded steps max per session).
-  - `--list`: print all 62 allowlisted commands and allowed argument ranges (`BUTTON` for `press` arg 1) and exit without launching.
+  - `--list`: print all 65 allowlisted commands and allowed argument ranges (`BUTTON` for `press` arg 1) and exit without launching.
   - `--plan`: validate and print expanded steps without launching (`--game` and `--seed` not required).
   - `--repeat N` (`1..100`, default `1`): run `N` fresh seed copies; the first passing run becomes the baseline and later passing runs compare normalized per-step observations against it, failing with a `DIFF` summary on mismatch.
   - `--interactive`: after any preset `--file`/`--do` steps, emit `{"ready": true, "step": N}` and read one command per line from stdin until `/quit` or EOF (`{"rejected": ...}` on invalid input). Requires a single live run (incompatible with `--plan` or `--repeat != 1`).
-  - `--record PATH`: write executed commands from a successful single live run to a **new** file `PATH` (refuses if `PATH` exists; incompatible with `--plan` or `--repeat != 1`).
+  - `--ask-choices`: opt in to prompting on stdout/stdin whenever a dialogue (`talk`, `accept`, `hand-in`, `hand-in-all`, `show-item`) hits an unqueued choice with the client prompt ready. Emits flushed JSON (`{"choice_prompt": true, ..., "options": [{"index": 0, "label": ...}, ...]}`) from `parsed_choices`, accepts a 0-based index or `/choice N` on stdin (rejecting invalid/out-of-range replies and failing on EOF instead of silently picking option `0`), and runs the same controller selection, server confirmation, and `--record` replay capture. Queued `choice` commands still run first without prompting. Reads synchronously on the main thread — the game's own talk/choice timeout still applies while waiting for input. Requires a single live run (incompatible with `--plan` or `--repeat != 1`).
+  - `--record PATH`: write executed commands from a successful single live run to a **new** file `PATH` (refuses if `PATH` exists; incompatible with `--plan` or `--repeat != 1`). For dialogue commands (`talk`, `accept`, `hand-in`, `hand-in-all`, `show-item`), records explicit `choice INDEX` lines for every actual choice made (including implicit `0` picks) so replay validates matching choices and rejects unused choices.
   - `--area` (`0..5`, default `0`), `--game` (`COOP_TEST_GAME`), `--seed` (`COOP_TEST_SEED`).
 
 - **Units, facing, movement, and button names:**
   - **World units vs. cells:** `at`, `move-to`, `move-npc`, `nearby`, and `expect-near` take **world units** (`X Y Z` in `-102400..102400`, radius/tolerance in `0..10000` or `1..10000`; a cell is 100 world units, with `x` and `z` starting at `-102400`). `stand`, `block`, `expect-block`, `break-at`, and `scan` take **cell** coordinates (`X 0..4095`, `Y 0..511`, `Z 0..4095`, `break-at` `Z 1..4095`, `scan` radius `1..4`).
   - **Facing `+Z` (`+z` ahead):** `stand` (and `move-npc ... 0`) faces `+Z`. `clear`, `stage`, `break`, and `expect-ahead` always target the `+Z` cell `(cx, cy, cz + 1)`; `break-at X Y Z ...` stands at `(X, Y, Z - 1)` facing `+Z`.
-  - **Setup vs. NPC movement & direct walk:** `talk`, `accept`, `hand-in`, and `hand-in-all` include native server setup that brings the NPC in front of the player (`tpnpc`) before controller input. `move-npc` **leaves the NPC alone** and moves only the player (`WALK=0` teleports the player behind the NPC along `-Z` facing `+Z`; `WALK=1` walks toward the NPC's live coordinates). Walk mode (`WALK=1` on `move-to` and `move-npc`) walks straight by left stick with **no obstacle avoidance** (open ground only), where `SPEED` (`1..100`) scales stick push magnitude.
+  - **Setup vs. NPC movement & direct walk:** `talk`, `accept`, `hand-in`, `hand-in-all`, and `show-item` include native server setup that brings the NPC in front of the player (`tpnpc`) before controller input. `move-npc` **leaves the NPC alone** and moves only the player (`WALK=0` teleports the player behind the NPC along `-Z` facing `+Z`; `WALK=1` walks toward the NPC's live coordinates). Walk mode (`WALK=1` on `move-to` and `move-npc`) walks straight by left stick with **no obstacle avoidance** (open ground only), where `SPEED` (`1..100`) scales stick push magnitude.
   - **Fixed axes vs. speed:** `stick LX LY FRAMES` holds fixed raw left-stick axes (`-32767..32767`) for `FRAMES` (`1..600`), not a speed percentage or world heading.
   - **Button names:** `press BUTTON FRAMES` accepts a case-insensitive button name (`A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `PLUS`, `MINUS`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `LS`, `RS`) or its index `0..15`, held for `FRAMES` (`1..600`).
 
 - **Inputs vs. proof and verification scope:**
   - Raw controller/UI commands (`press`, `stick`, `choose`, `use`, `open-bag`, `close-bag`, `open-box`, `close`, `take`, `put`, `select-item`, `settle`) only deliver client input; pair them with observation/assertion commands (`expect-*`, `at`, `mark`/`gained`) to prove server or client outcomes.
-  - Native setup commands (`stand`, `stage`, `quest-start`, `travel`, `move-to`/`move-npc` with `WALK=0`, `break-at` positioning, and NPC bringing inside `talk`/`accept`/`hand-in`/`hand-in-all`) prepare state natively (never `quest.state` or item grants) and are not gameplay proof on their own.
-  - Full end-to-end `hand-in` / `hand-in-all` is currently **unverified** live.
+  - Native setup commands (`stand`, `stage`, `setup-item`, `quest-start`, `travel`, `move-to`/`move-npc` with `WALK=0`, `break-at` positioning, and NPC bringing inside `talk`/`accept`/`hand-in`/`hand-in-all`/`show-item`) prepare state natively (never `quest.state`) and are not gameplay proof on their own. `setup-item` uses native server `bag.give` with exact delta verification, marks its evidence `setup_only: true`, advances active `mark` baselines so setup grants are never counted as gameplay gains, and adds a setup-only note to the run summary.
+  - A normal `--file` replay stops on an unexpected choice. Use `--ask-choices` to guide a new conversation and `--record` to save the verified picks. A recording stores option indices, so review it when the game's menu order changes.
+  - A single-player `hand-in` with supplied items passed without a picture. This tests the exchange and quest completion. Growing or gathering the items requires separate evidence.
 
-### Command reference (62 commands)
+### Command reference (65 commands)
 
-**Setup & positioning (6)**
+**Setup & positioning (7)**
 
 | Command | Args / bounds | What it does |
 |---|---|---|
 | `stand X Y Z` | `0..4095`, `0..511`, `0..4095` (cells) | Setup (`tp`, facing `+Z`): place player in cell `(X, Y, Z)` and confirm |
 | `stage BLOCK` | `1..65535` | Setup (`setblock`): place `BLOCK` in empty `+Z` cell ahead `(cx, cy, cz + 1)` and wait for settle |
+| `setup-item ITEM COUNT` | `1..65535`, `1..99` | Supply items for setup through `bag.give`. Verify the exact gain and exclude it from existing collection checks. |
 | `quest-start QUEST` | `1..65535` | Open a quest for setup. An active quest stays open. A completed quest stops the script. |
 | `travel AREA` | `1..5` | Setup (server `travel`): move world to `AREA` and wait until server and client are placed |
 | `move-to SPEED X Y Z RADIUS WALK` | `1..100`, `-102400..102400` ×3, `1..10000` (world), `0\|1` | Move player within `RADIUS` of `(X, Y, Z)`: `WALK=0` setup `tp` (`SPEED` unused); `WALK=1` direct stick walk (`SPEED` caps push) |
 | `move-npc SPEED CHARA RADIUS WALK` | `1..100`, `1..65535`, `1..10000` (world), `0\|1` | Move **only the player** within `RADIUS` of live `CHARA` (leaves NPC alone); `WALK=0` `tp` at `z - min(100, RADIUS/2)` facing `+Z`, `WALK=1` direct stick walk |
 
-**Raw controller, ability & UI inputs (12 — inputs only; pair with checks for proof)**
+**Raw controller, ability & UI inputs (13 — inputs only; pair with checks for proof)**
 
 | Command | Args / bounds | What it does |
 |---|---|---|
 | `settle` | — | Press through open talks/cards until clear world gameplay |
+| `choice INDEX` | `0..255` | Queue an explicit 0-based dialogue choice for the next `talk`, `accept`, `hand-in`, `hand-in-all`, or `show-item`; replay validates matching server picks and rejects unused choices |
 | `press BUTTON FRAMES` | button name or `0..15`, `1..600` | Hold one controller button for `FRAMES` |
 | `stick LX LY FRAMES` | `-32767..32767` ×2, `1..600` | Hold fixed raw left-stick axes `(LX, LY)` for `FRAMES`; reports before/after position |
 | `choose ABILITY` | `0..1000` | Cycle wheel to select `ABILITY` via controller input |
@@ -236,7 +240,7 @@ On a player with a picture, `camera.get` says where the camera stands and looks,
 | `take SLOT`, `put SLOT` | `0..19` (box), `0..29` (bag) | Move a stack from open box `SLOT` to bag, or from bag `SLOT` to open box |
 | `select-item ITEM` | `1..65535` | Move bag cursor to `ITEM` via controller input |
 
-**Gameplay actions with server verification (9)**
+**Gameplay actions with server verification (10)**
 
 | Command | Args / bounds | What it does |
 |---|---|---|
@@ -245,10 +249,11 @@ On a player with a picture, `camera.get` says where the camera stands and looks,
 | `break-at X Y Z BLOCK ABILITY MAX_HITS` | `0..4095`, `0..511`, `1..4095` (cells), `1..65535`, `0..1000`, `1..50` | Setup (`stand X Y Z-1`, facing `+Z`), then `break BLOCK ABILITY MAX_HITS` on `(X, Y, Z)` |
 | `pickup ITEM COUNT` | `1..65535`, `1..999` | Hold `Y` (`100` frames) and assert server bag gains exactly `COUNT` of `ITEM` |
 | `eat ITEM` | `1..65535` | Eat `ITEM` via native client input and assert server bag count decreases |
-| `talk CHARA` | `1..65535` | Setup + play: brings `CHARA` (`tpnpc`), presses `A`/settles, verifies clean server talk (`>0` answers, `0` defaults) |
-| `accept REQUEST` | `1..65535` | Setup + play: brings bound resident, talks via controller input, verifies unique request `2 -> 3` cleanly (`0` defaults) |
-| `hand-in REQUEST CHARA ITEM COUNT` | `1..65535` ×3, `1..999` | Setup + play *(full end-to-end unverified)*: waits for state `4`, runs `talk CHARA` (brings NPC), verifies `4 -> 5` (unlisted) and exact bag loss `COUNT` (no item grant) |
+| `talk CHARA` | `1..65535` | Setup + play: brings `CHARA` (`tpnpc`), drives dialogue and queued `choice` picks via controller input, verifies clean server talk (`>0` answers, `0` defaults) and matching choices |
+| `accept REQUEST` | `1..65535` | Setup + play: brings bound resident, drives dialogue and queued `choice` picks via controller input, verifies unique request `2 -> 3` cleanly (`0` defaults) and matching choices |
+| `hand-in REQUEST CHARA ITEM COUNT` | `1..65535` ×3, `1..999` | Wait for state `4`, bring the NPC, talk, verify `4 -> 5` and check that the bag lost exactly `COUNT` items. |
 | `hand-in-all REQUEST CHARA ITEM` | `1..65535` ×3 | Setup + play *(full end-to-end unverified)*: runs `hand-in` requiring the entire current bag count of `ITEM` to be consumed |
+| `show-item REQUEST CHARA ITEM` | `1..65535` ×3 | Setup + play *(full end-to-end unverified)*: waits for state `4`, checks `>= 1` of `ITEM` before, runs `talk CHARA` (brings NPC, preserves `choice` replay), verifies `4 -> 5` (unlisted) and `ITEM` count unchanged after |
 
 **Read-only observations (19)**
 
@@ -280,7 +285,7 @@ On a player with a picture, `camera.get` says where the camera stands and looks,
 - **Example (illustrative synthetic coordinates and IDs):**
 
 ```powershell
-# List all 62 commands and bounds, or preview expanded steps without launching:
+# List all 65 commands and bounds, or preview expanded steps without launching:
 python tools\coop-test\play_commands.py --list
 python tools\coop-test\play_commands.py --plan `
   --do "settle" `

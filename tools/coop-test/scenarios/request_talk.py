@@ -14,7 +14,7 @@ import os
 import re
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -40,7 +40,7 @@ _TALK_RETRY_S = 2.0
 _POST_CLOSE_S = 10.0
 
 _RE_SRV_CHOICES = re.compile(
-    r"talks: talk (\d+) choices (\d+): (\d+) entries \[([^\]]*)\], cancel index (\d+)"
+    r"talks: talk (\d+) choices (\d+): (\d+) entries \[(.*)\], cancel index (\d+)"
 )
 _RE_SRV_ANSWER = re.compile(
     r"talks: talk (\d+) (\d+) answered after [0-9.]+ s: (entry (\d+)|advance)"
@@ -141,6 +141,7 @@ def _settle_until_idle(
     quiet_s: float,
     deadline: float,
     where: str,
+    sleep: Any = time.sleep,
 ) -> dict[str, Any] | None:
     """Drive real controller input until no talk is active on server and no screen is open on client."""
     player = port.me
@@ -160,7 +161,7 @@ def _settle_until_idle(
         if kind != "none":
             busy_at = time.monotonic()
             _press_for_screen(port, kind, cls, card_state, allow_talk_advance=True)
-            time.sleep(0.5)
+            sleep(0.5)
             continue
         now = time.monotonic()
         if not active and (now - t0) >= min_wait_s and (now - busy_at) >= quiet_s:
@@ -179,7 +180,7 @@ def _settle_until_idle(
                 f"screen {kind!r} stayed open before deadline {where}",
                 ev,
             )
-        time.sleep(bot_request.POLL_S)
+        sleep(bot_request.POLL_S)
 
 
 def _find_live_actor(server: Any, resident: int, actor_hex: str) -> dict[str, Any] | None:
@@ -207,7 +208,6 @@ def _collect_choices(
 ) -> tuple[list[dict[str, Any]], dict[int, int], set[int], set[int]]:
     """Parse server/client choice prompts and picks for `talk_id`."""
     by_seq: dict[int, dict[str, Any]] = {}
-    order: list[int] = []
     for m in _RE_SRV_CHOICES.finditer(srv_new):
         if int(m.group(1)) != talk_id:
             continue
@@ -223,7 +223,6 @@ def _collect_choices(
             "entries": entries,
             "picked": None,
         }
-        order.append(seq)
 
     cli_shown: dict[int, int] = {}
     for m in _RE_CLI_CHOICES.finditer(cli_new):
@@ -240,7 +239,6 @@ def _collect_choices(
                 "entries": [],
                 "picked": None,
             }
-            order.append(seq)
 
     answered: set[int] = set()
     for m in _RE_CLI_PICKED.finditer(cli_new):
@@ -258,11 +256,330 @@ def _collect_choices(
         seq = int(m.group(2))
         if m.group(4) is not None:
             answered.add(seq)
-            if seq in by_seq and by_seq[seq]["picked"] is None:
+            if seq in by_seq:
                 by_seq[seq]["picked"] = int(m.group(4))
 
     srv_pending = {seq for seq in by_seq if seq not in answered}
-    return [by_seq[s] for s in order], cli_shown, answered, srv_pending
+    return [by_seq[s] for s in sorted(by_seq)], cli_shown, answered, srv_pending
+
+
+def validate_choices(
+    talk_id: int,
+    parsed_choices: list[dict[str, Any]],
+    configured_choices: list[int],
+    *,
+    srv_log: str | None = None,
+) -> tuple[list[int], str | None]:
+    """Validate observed choice picks against configured (and implicit 0) choices."""
+    srv_picks: dict[int, int] | None = None
+    if srv_log is not None:
+        srv_picks = {}
+        for m in _RE_SRV_ANSWER.finditer(srv_log):
+            if int(m.group(1)) == talk_id and m.group(4) is not None:
+                srv_picks[int(m.group(2))] = int(m.group(4))
+        missing = set(srv_picks) - {c["seq"] for c in parsed_choices}
+        if missing:
+            return [], f"talk {talk_id} missing choice prompts for server answers {sorted(missing)}"
+
+    actual: list[int] = []
+    for entry in parsed_choices:
+        seq = entry.get("seq")
+        picked = srv_picks.get(seq) if srv_picks is not None else entry.get("picked")
+        count = entry.get("count", 0)
+        if (
+            not bot_cases.is_int(picked)
+            or picked < 0
+            or (bot_cases.is_int(count) and count > 0 and picked >= count)
+        ):
+            return actual, (
+                f"talk {talk_id} choices {seq} has unconfirmed or invalid server pick {picked!r}"
+            )
+        actual.append(int(picked))
+
+    if len(configured_choices) > len(actual):
+        unused = configured_choices[len(actual):]
+        return actual, (
+            f"unused dialogue choice(s) for talk {talk_id}: {unused} "
+            f"(configured {configured_choices}, observed {actual})"
+        )
+
+    for idx, got in enumerate(actual):
+        want = configured_choices[idx] if idx < len(configured_choices) else 0
+        if got != want:
+            return actual, (
+                f"dialogue choice {idx + 1} mismatch for talk {talk_id}: "
+                f"expected {want}, observed {got} "
+                f"(configured {configured_choices}, observed {actual})"
+            )
+
+    return actual, None
+
+
+def _choice_prompt_payload(
+    talk_id: int,
+    seq: int,
+    resident: int,
+    n_entries: int,
+    parsed_choices: list[dict[str, Any]],
+    *,
+    req_id: int | None = None,
+) -> dict[str, Any]:
+    """Build a JSON-safe prompt payload with options/labels from parsed_choices."""
+    info = next((c for c in parsed_choices if c.get("seq") == seq), None)
+    raw_entries = info.get("entries", []) if isinstance(info, dict) else []
+    options: list[dict[str, Any]] = []
+    for i in range(n_entries):
+        opt: dict[str, Any] = {"index": i, "label": ""}
+        if i < len(raw_entries) and isinstance(raw_entries[i], dict):
+            if "text" in raw_entries[i]:
+                opt["label"] = str(raw_entries[i]["text"])
+            if "id" in raw_entries[i]:
+                opt["id"] = raw_entries[i]["id"]
+        options.append(opt)
+    payload: dict[str, Any] = {
+        "talk_id": talk_id,
+        "seq": seq,
+        "resident": resident,
+        "count": n_entries,
+        "cancel": info.get("cancel") if isinstance(info, dict) else None,
+        "options": options,
+    }
+    if req_id is not None:
+        payload["request"] = req_id
+    return payload
+
+
+def wait_for_target(port: CoopPort, resident: int) -> None:
+    """Confirm the client selected this actor before sending any dialogue input."""
+    actor = port._creature(resident)
+    expected = actor.get("actor_id") if actor else None
+    if not bot_cases.is_int(expected) or expected <= 0:
+        raise SetupError(f"no live actor for resident {resident}")
+    for attempt in range(2):
+        if attempt:
+            # Repeat placement only. No A press has been sent yet.
+            port.bring(resident)
+        for _ in range(16):
+            selected = port.me.call("target").get("target_actor_id")
+            if selected == expected:
+                return
+            port.sleep(0.25)
+    raise SetupError(f"client selected actor {selected}, expected {expected} for resident {resident}")
+
+
+def drive_talk(
+    server: Any,
+    port: CoopPort,
+    *,
+    slot: int,
+    resident: int,
+    choices: list[int],
+    talk_s: float,
+    ev: dict[str, Any],
+    req_id: int | None = None,
+    strict_choices: bool = False,
+    choice_picker: Callable[[dict[str, Any]], int] | None = None,
+    sleep: Any = time.sleep,
+) -> dict[str, Any] | None:
+    """Drive a real-client conversation with explicit/implicit choice selection and server proof."""
+    player = port.me
+    ev.setdefault("screens_seen", [])
+    ev.setdefault("choices", [])
+    ev.setdefault("picked_choices", [])
+    ev["configured_choices"] = list(choices)
+
+    srv_mark = len(server.read_log())
+    cli_mark = len(player.read_log())
+    port.press("A", 6)
+    first_a_at = time.monotonic()
+    retried_a = False
+
+    talk_start = 0
+    talk_id: int | None = None
+    over_at: float | None = None
+    choice_cursor = 0
+    expected_choices = list(choices)
+    acted_choices: dict[int, float] = {}
+    card_state: dict[str, Any] = {"key": None, "count": 0}
+    talk_deadline = time.monotonic() + talk_s
+    where = "during request talk" if req_id is not None else "during talk"
+
+    while True:
+        if err := _alive_err(server, player, where, ev):
+            return err
+        srv_new = server.read_log()[srv_mark:]
+        cli_new = player.read_log()[cli_mark:]
+
+        for rm in bot_request._RE_TALK_REFUSE.finditer(srv_new):
+            if int(rm.group(2)) == slot and int(rm.group(3)) == resident:
+                return bot_cases._result(
+                    bot_cases.FAILED,
+                    f"talk refused for slot {slot} resident {resident}: {rm.group(4).strip()}",
+                    ev,
+                )
+
+        if talk_id is None:
+            for tm in bot_request._RE_TALK_START.finditer(srv_new):
+                if int(tm.group(2)) == slot and int(tm.group(3)) != resident:
+                    return bot_cases._result(
+                        bot_cases.FAILED,
+                        f"slot {slot} started talking to resident {tm.group(3)}, expected {resident}",
+                        ev,
+                    )
+                if int(tm.group(2)) == slot and int(tm.group(3)) == resident:
+                    talk_id = int(tm.group(1))
+                    talk_start = tm.start()
+                    ev.update({
+                        "talk_id": talk_id,
+                        "event": int(tm.group(4)),
+                        "scene": int(tm.group(5)),
+                    })
+                    break
+
+        parsed_choices: list[dict[str, Any]] = []
+        cli_shown: dict[int, int] = {}
+        answered: set[int] = set()
+        srv_pending: set[int] = set()
+        if talk_id is not None:
+            parsed_choices, cli_shown, answered, srv_pending = _collect_choices(talk_id, srv_new, cli_new)
+            ev["choices"] = parsed_choices
+            ev["picked_choices"] = [c["picked"] for c in parsed_choices if bot_cases.is_int(c.get("picked"))]
+
+            if any(int(m.group(1)) == talk_id for m in bot_request._RE_TALK_DEF.finditer(srv_new)):
+                return bot_cases._result(bot_cases.FAILED, f"talk {talk_id} answered by default", ev)
+
+            if over_at is None:
+                for om in bot_request._RE_TALK_OVER.finditer(srv_new):
+                    if (
+                        om.start() > talk_start
+                        and int(om.group(1)) == talk_id
+                        and int(om.group(2)) == slot
+                        and int(om.group(3)) == resident
+                    ):
+                        how = om.group(4).strip()
+                        ans = int(om.group(5))
+                        defs = int(om.group(6))
+                        ev.update({"talk_end": how, "answers": ans, "by_default": defs})
+                        if how != "done" or defs != 0 or not ans:
+                            return bot_cases._result(
+                                bot_cases.FAILED,
+                                f"talk {talk_id} ended uncleanly ({how}; {defs} defaulted)",
+                                ev,
+                            )
+                        over_at = time.monotonic()
+                        break
+
+            if req_id is None:
+                if over_at is not None:
+                    break
+            else:
+                activated = any(
+                    int(m.group(1)) == req_id and int(m.group(2)) == 2 and int(m.group(3)) == 3
+                    for m in bot_request._RE_REQ_CHG.finditer(srv_new, talk_start)
+                )
+                if over_at is not None and activated:
+                    break
+                if over_at is not None and time.monotonic() >= over_at + bot_request.POST_TALK_S:
+                    return bot_cases._result(
+                        bot_cases.FAILED,
+                        f"talk {talk_id} (event {ev['event']}) ended cleanly without activating "
+                        f"unique request {req_id} (2 -> 3)",
+                        ev,
+                    )
+
+        if time.monotonic() >= talk_deadline:
+            timeout_msg = (
+                f"timed out waiting for clean talk and unique request {req_id} activation"
+                if req_id is not None
+                else f"timed out waiting for clean server talk for slot {slot} creature {resident}"
+            )
+            return bot_cases._result(bot_cases.FAILED, timeout_msg, ev)
+
+        ui = player.call("ui.screen")
+        kind, cls = _record_screen(ui, ev)
+
+        open_choices = [seq for seq in sorted(cli_shown) if seq not in answered]
+        if talk_id is not None and open_choices:
+            seq = open_choices[0]
+            n_entries = cli_shown[seq]
+            now = time.monotonic()
+            if seq not in acted_choices:
+                sleep(_CHOICE_REVEAL_S)
+                if choice_cursor < len(choices):
+                    pick = choices[choice_cursor]
+                    choice_cursor += 1
+                    pick_source = "configured"
+                elif choice_picker is not None:
+                    if n_entries <= 0:
+                        return bot_cases._result(
+                            bot_cases.FAILED,
+                            f"talk {talk_id} choices {seq} has no selectable entries ({n_entries})",
+                            ev,
+                        )
+                    prompt = _choice_prompt_payload(
+                        talk_id, seq, resident, n_entries, parsed_choices, req_id=req_id
+                    )
+                    try:
+                        pick = choice_picker(prompt)
+                    except (EOFError, ValueError) as exc:
+                        return bot_cases._result(bot_cases.FAILED, str(exc), ev)
+                    if err := _alive_err(server, player, where, ev):
+                        return err
+                    pick_source = "interactive"
+                else:
+                    pick = 0
+                    pick_source = "configured"
+                if not bot_cases.is_int(pick) or pick < 0 or pick >= n_entries:
+                    return bot_cases._result(
+                        bot_cases.FAILED,
+                        f"{pick_source} choice index {pick} out of range for talk {talk_id} "
+                        f"choices {seq} ({n_entries} entries)",
+                        ev,
+                    )
+                if pick_source == "interactive":
+                    expected_choices.append(int(pick))
+                for _ in range(pick):
+                    port.press("DOWN", 4)
+                    sleep(0.25)
+                port.press("A", 6)
+                acted_choices[seq] = time.monotonic()
+            elif now - acted_choices[seq] >= _CHOICE_RETRY_S:
+                port.press("A", 6)
+                acted_choices[seq] = now
+            sleep(bot_request.POLL_S)
+            continue
+
+        if kind != "none":
+            # If the server already sent choices that are not yet shown on the client, wait instead of blind A.
+            waiting_for_choice_ui = talk_id is not None and kind == "talk" and bool(srv_pending)
+            if _press_for_screen(port, kind, cls, card_state, allow_talk_advance=not waiting_for_choice_ui):
+                sleep(0.45)
+            else:
+                sleep(bot_request.POLL_S)
+            continue
+
+        if talk_id is None and not retried_a and (time.monotonic() - first_a_at) >= _TALK_RETRY_S:
+            port.press("A", 6)
+            retried_a = True
+        sleep(bot_request.POLL_S)
+
+    assert talk_id is not None
+    srv_final = server.read_log()[srv_mark:]
+    cli_final = player.read_log()[cli_mark:]
+    parsed_choices, _, _, _ = _collect_choices(talk_id, srv_final, cli_final)
+    ev["choices"] = parsed_choices
+    if strict_choices:
+        picked, err_reason = validate_choices(
+            talk_id, parsed_choices, expected_choices, srv_log=srv_final
+        )
+        ev["picked_choices"] = picked
+        if err_reason is not None:
+            return bot_cases._result(bot_cases.FAILED, err_reason, ev)
+    else:
+        ev["picked_choices"] = [
+            int(c["picked"]) for c in parsed_choices if bot_cases.is_int(c.get("picked"))
+        ]
+    return None
 
 
 def _capture_after(server: Any, req_id: int, open_quests: list[int], ev: dict[str, Any]) -> None:
@@ -283,7 +600,14 @@ def _capture_after(server: Any, req_id: int, open_quests: list[int], ev: dict[st
                 pass
 
 
-def _run_request(run: Any, case: dict[str, Any] | None = None) -> dict[str, Any]:
+def _run_request(
+    run: Any,
+    case: dict[str, Any] | None = None,
+    *,
+    strict_choices: bool = False,
+    choice_picker: Callable[[dict[str, Any]], int] | None = None,
+    sleep: Any = time.sleep,
+) -> dict[str, Any]:
     ev: dict[str, Any] = {
         "slot": None,
         "area": None,
@@ -291,6 +615,7 @@ def _run_request(run: Any, case: dict[str, Any] | None = None) -> dict[str, Any]
         "requested_area": None,
         "open_quests": [],
         "configured_choices": [],
+        "picked_choices": [],
         "quests": {},
         "resident": None,
         "actor": None,
@@ -322,7 +647,7 @@ def _run_request(run: Any, case: dict[str, Any] | None = None) -> dict[str, Any]
             "configured_choices": list(choices),
         })
 
-        port = CoopPort(run)
+        port = CoopPort(run, sleep=sleep)
         player = port.me
         if err := _alive_err(server, player, "before start", ev):
             return err
@@ -341,6 +666,7 @@ def _run_request(run: Any, case: dict[str, Any] | None = None) -> dict[str, Any]
                 quiet_s=min(3.0, settle_s),
                 deadline=time.monotonic() + max(90.0, settle_s + 30.0),
                 where="during initial settle",
+                sleep=sleep,
             ):
                 return err
         else:
@@ -352,6 +678,7 @@ def _run_request(run: Any, case: dict[str, Any] | None = None) -> dict[str, Any]
                 quiet_s=0.5,
                 deadline=time.monotonic() + 30.0,
                 where="clearing open screens at start",
+                sleep=sleep,
             ):
                 return err
 
@@ -396,6 +723,7 @@ def _run_request(run: Any, case: dict[str, Any] | None = None) -> dict[str, Any]
             quiet_s=1.5,
             deadline=story_deadline,
             where="after quest staging",
+            sleep=sleep,
         ):
             return err
 
@@ -427,7 +755,7 @@ def _run_request(run: Any, case: dict[str, Any] | None = None) -> dict[str, Any]
                     f"unique request {req_id} not offered in state 2 with live bound resident and actor",
                     ev,
                 )
-            time.sleep(bot_request.POLL_S)
+            sleep(bot_request.POLL_S)
 
         if err := _settle_until_idle(
             server,
@@ -437,6 +765,7 @@ def _run_request(run: Any, case: dict[str, Any] | None = None) -> dict[str, Any]
             quiet_s=1.0,
             deadline=story_deadline,
             where="before bringing resident",
+            sleep=sleep,
         ):
             return err
 
@@ -446,6 +775,8 @@ def _run_request(run: Any, case: dict[str, Any] | None = None) -> dict[str, Any]
 
         port.bring(resident)
 
+        if strict_choices:
+            wait_for_target(port, resident)
         current, begun = bot_request._query_requests(server, req_id)
         ev.update({"offer_at_talk": current, "open_quests_before": begun})
         if (
@@ -460,148 +791,26 @@ def _run_request(run: Any, case: dict[str, Any] | None = None) -> dict[str, Any]
                 ev,
             )
 
-        srv_mark = len(server.read_log())
-        cli_mark = len(player.read_log())
-        port.press("A", 6)
-        first_a_at = time.monotonic()
-        retried_a = False
-
-        talk_start = 0
-        talk_id: int | None = None
-        over_at: float | None = None
-        activated = False
-        choice_cursor = 0
-        acted_choices: dict[int, float] = {}
-        card_state: dict[str, Any] = {"key": None, "count": 0}
-        talk_deadline = time.monotonic() + talk_s
-
-        while True:
-            if err := _alive_err(server, player, "during request talk", ev):
-                return err
-            srv_new = server.read_log()[srv_mark:]
-            cli_new = player.read_log()[cli_mark:]
-
-            for rm in bot_request._RE_TALK_REFUSE.finditer(srv_new):
-                if int(rm.group(2)) == slot and int(rm.group(3)) == resident:
-                    return bot_cases._result(
-                        bot_cases.FAILED,
-                        f"talk refused for slot {slot} resident {resident}: {rm.group(4).strip()}",
-                        ev,
-                    )
-
-            if talk_id is None:
-                for tm in bot_request._RE_TALK_START.finditer(srv_new):
-                    if int(tm.group(2)) == slot and int(tm.group(3)) == resident:
-                        talk_id = int(tm.group(1))
-                        talk_start = tm.start()
-                        ev.update({
-                            "talk_id": talk_id,
-                            "event": int(tm.group(4)),
-                            "scene": int(tm.group(5)),
-                        })
-                        break
-
-            cli_shown: dict[int, int] = {}
-            answered: set[int] = set()
-            srv_pending: set[int] = set()
-            if talk_id is not None:
-                parsed_choices, cli_shown, answered, srv_pending = _collect_choices(talk_id, srv_new, cli_new)
-                ev["choices"] = parsed_choices
-
-                if any(int(m.group(1)) == talk_id for m in bot_request._RE_TALK_DEF.finditer(srv_new)):
-                    return bot_cases._result(bot_cases.FAILED, f"talk {talk_id} answered by default", ev)
-
-                if over_at is None:
-                    for om in bot_request._RE_TALK_OVER.finditer(srv_new):
-                        if (
-                            om.start() > talk_start
-                            and int(om.group(1)) == talk_id
-                            and int(om.group(2)) == slot
-                            and int(om.group(3)) == resident
-                        ):
-                            how = om.group(4).strip()
-                            ans = int(om.group(5))
-                            defs = int(om.group(6))
-                            ev.update({"talk_end": how, "answers": ans, "by_default": defs})
-                            if how != "done" or defs != 0 or not ans:
-                                return bot_cases._result(
-                                    bot_cases.FAILED,
-                                    f"talk {talk_id} ended uncleanly ({how}; {defs} defaulted)",
-                                    ev,
-                                )
-                            over_at = time.monotonic()
-                            break
-
-                activated = any(
-                    int(m.group(1)) == req_id and int(m.group(2)) == 2 and int(m.group(3)) == 3
-                    for m in bot_request._RE_REQ_CHG.finditer(srv_new, talk_start)
-                )
-                if over_at is not None and activated:
-                    break
-                if over_at is not None and time.monotonic() >= over_at + bot_request.POST_TALK_S:
-                    return bot_cases._result(
-                        bot_cases.FAILED,
-                        f"talk {talk_id} (event {ev['event']}) ended cleanly without activating "
-                        f"unique request {req_id} (2 -> 3)",
-                        ev,
-                    )
-
-            if time.monotonic() >= talk_deadline:
-                return bot_cases._result(
-                    bot_cases.FAILED,
-                    f"timed out waiting for clean talk and unique request {req_id} activation",
-                    ev,
-                )
-
-            ui = player.call("ui.screen")
-            kind, cls = _record_screen(ui, ev)
-
-            open_choices = [seq for seq in sorted(cli_shown) if seq not in answered]
-            if talk_id is not None and open_choices:
-                seq = open_choices[0]
-                n_entries = cli_shown[seq]
-                now = time.monotonic()
-                if seq not in acted_choices:
-                    time.sleep(_CHOICE_REVEAL_S)
-                    pick = choices[choice_cursor] if choice_cursor < len(choices) else 0
-                    if choice_cursor < len(choices):
-                        choice_cursor += 1
-                    if pick < 0 or pick >= n_entries:
-                        return bot_cases._result(
-                            bot_cases.FAILED,
-                            f"configured choice index {pick} out of range for talk {talk_id} "
-                            f"choices {seq} ({n_entries} entries)",
-                            ev,
-                        )
-                    for _ in range(pick):
-                        port.press("DOWN", 4)
-                        time.sleep(0.25)
-                    port.press("A", 6)
-                    acted_choices[seq] = time.monotonic()
-                elif now - acted_choices[seq] >= _CHOICE_RETRY_S:
-                    port.press("A", 6)
-                    acted_choices[seq] = now
-                time.sleep(bot_request.POLL_S)
-                continue
-
-            if kind != "none":
-                # If the server already sent choices that are not yet shown on the client, wait instead of blind A.
-                waiting_for_choice_ui = talk_id is not None and kind == "talk" and bool(srv_pending)
-                if _press_for_screen(port, kind, cls, card_state, allow_talk_advance=not waiting_for_choice_ui):
-                    time.sleep(0.45)
-                else:
-                    time.sleep(bot_request.POLL_S)
-                continue
-
-            if talk_id is None and not retried_a and (time.monotonic() - first_a_at) >= _TALK_RETRY_S:
-                port.press("A", 6)
-                retried_a = True
-            time.sleep(bot_request.POLL_S)
+        if err := drive_talk(
+            server,
+            port,
+            slot=slot,
+            resident=resident,
+            choices=choices,
+            talk_s=talk_s,
+            ev=ev,
+            req_id=req_id,
+            strict_choices=strict_choices,
+            choice_picker=choice_picker,
+            sleep=sleep,
+        ):
+            return err
 
         # Let any trailing screen close cleanly after activation.
         if err := _settle_until_idle(
             server, port, ev, min_wait_s=0.0, quiet_s=1.0,
             deadline=time.monotonic() + _POST_CLOSE_S, where="after request activation",
+            sleep=sleep,
         ):
             return err
 
@@ -619,7 +828,7 @@ def _run_request(run: Any, case: dict[str, Any] | None = None) -> dict[str, Any]
             return bot_cases._result(bot_cases.FAILED, "alarms during request activation", ev)
         return bot_cases._result(
             bot_cases.OBSERVED,
-            f"unique request {req_id} activated (2 -> 3) via talk {talk_id} "
+            f"unique request {req_id} activated (2 -> 3) via talk {ev['talk_id']} "
             f"(event {ev['event']}) with resident {resident}",
             ev,
         )

@@ -36,7 +36,7 @@ _STAGE_SETTLE_S = 3.0
 _PICKUP_WAIT_S = 15.0
 _PICKUP_SETTLE_S = 1.0
 _TALK_IDLE_WAIT_S = 10.0
-_TALK_LOG_WAIT_S = 10.0
+_TALK_TIMEOUT_S = 60.0
 _HAND_IN_READY_WAIT_S = 10.0
 _HAND_IN_POST_TALK_S = 10.0
 _POLL_S = 0.25
@@ -58,7 +58,13 @@ def _int(value: Any, name: str, *, min_value: int | None = None) -> int:
 class PlayerCommands(CommandChecks, PlayerActions):
     """Reusable typed actions for one real joined client on a co-op server."""
 
-    def __init__(self, run: Any, *, sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(
+        self,
+        run: Any,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        choice_picker: Callable[[dict[str, Any]], int] | None = None,
+    ) -> None:
         players = getattr(run, "players", None)
         if not players:
             raise SetupError("run has no joined player")
@@ -66,7 +72,25 @@ class PlayerCommands(CommandChecks, PlayerActions):
         self.server = run.server
         self.player = players[0]
         self._sleep = sleep
+        self._choice_picker = choice_picker
         self.port = CoopPort(run, sleep=sleep)
+        self._pending_choices: list[int] = []
+
+    def choice(self, index: int) -> dict[str, Any]:
+        """Queue an explicit dialogue choice index for the next talk, accept, hand-in, or show-item."""
+        index = _int(index, "choice", min_value=0)
+        if index > 255:
+            raise ValueError(f"choice must be <= 255, got {index}")
+        self._pending_choices.append(index)
+        return {"choice": index, "queued": list(self._pending_choices)}
+
+    def pending_choices(self) -> list[int]:
+        return list(self._pending_choices)
+
+    def _take_choices(self) -> list[int]:
+        queued = list(self._pending_choices)
+        self._pending_choices.clear()
+        return queued
 
     def _check_alive(self) -> None:
         if hasattr(self.server, "alive") and not self.server.alive():
@@ -389,6 +413,31 @@ class PlayerCommands(CommandChecks, PlayerActions):
             "gained": after - before,
         }
 
+    def setup_item(self, item: int, count: int) -> dict[str, Any]:
+        """Setup only: grant items via native server bag.give and verify exact server delta."""
+        item = _int(item, "item", min_value=1)
+        count = _int(count, "count", min_value=1)
+        slot = self._slot()
+        before = int(common.bag_count(self.run, slot, item))
+        self.port.give(item, count)
+        self._check_alive()
+        after = int(common.bag_count(self.run, slot, item))
+        delta = after - before
+        if delta != count:
+            raise SetupError(
+                f"setup-item {item} {count} changed server bag by {delta}, "
+                f"expected exact {count} (before={before}, after={after})"
+            )
+        return {
+            "slot": slot,
+            "item": item,
+            "count": count,
+            "before": before,
+            "after": after,
+            "delta": delta,
+            "setup_only": True,
+        }
+
     def bag(self, item: int) -> dict[str, Any]:
         item = _int(item, "item", min_value=1)
         slot = self._slot()
@@ -439,6 +488,7 @@ class PlayerCommands(CommandChecks, PlayerActions):
     def talk(self, chara: int) -> dict[str, Any]:
         chara = _int(chara, "chara", min_value=1)
         slot = self._slot()
+        queued = self._take_choices()
 
         idle_deadline = time.monotonic() + _TALK_IDLE_WAIT_S
         while active := self._active_talks():
@@ -447,57 +497,57 @@ class PlayerCommands(CommandChecks, PlayerActions):
                 raise SetupError(f"prior talk(s) {active} still active before talking to {chara}")
             self._sleep(_POLL_S)
 
-        srv_mark = len(self.server.read_log())
-        self.port.talk(chara)
-
-        deadline = time.monotonic() + _TALK_LOG_WAIT_S
-        while True:
+        self.port.bring(chara)
+        request_talk.wait_for_target(self.port, chara)
+        ev: dict[str, Any] = {
+            "slot": slot,
+            "chara": chara,
+            "configured_choices": list(queued),
+            "picked_choices": [],
+            "choices": [],
+            "screens_seen": [],
+        }
+        drive_kwargs: dict[str, Any] = {
+            "slot": slot,
+            "resident": chara,
+            "choices": queued,
+            "talk_s": _TALK_TIMEOUT_S,
+            "ev": ev,
+            "strict_choices": True,
+            "sleep": self._sleep,
+        }
+        if self._choice_picker is not None:
+            drive_kwargs["choice_picker"] = self._choice_picker
+        err = request_talk.drive_talk(self.server, self.port, **drive_kwargs)
+        if err is not None:
             self._check_alive()
-            srv_new = self.server.read_log()[srv_mark:]
-            for rm in bot_request._RE_TALK_REFUSE.finditer(srv_new):
-                if int(rm.group(2)) == slot and int(rm.group(3)) == chara:
-                    raise ActError(
-                        f"talk refused for slot {slot} creature {chara}: {rm.group(4).strip()}"
-                    )
+            raise ActError(str(err.get("reason") or f"talk with creature {chara} failed"))
 
-            for tm in bot_request._RE_TALK_START.finditer(srv_new):
-                if int(tm.group(2)) != slot or int(tm.group(3)) != chara:
-                    continue
-                talk_id = int(tm.group(1))
-                talk_start = tm.start()
-                if any(int(m.group(1)) == talk_id for m in bot_request._RE_TALK_DEF.finditer(srv_new)):
-                    raise ActError(f"talk {talk_id} answered by default")
-                for om in bot_request._RE_TALK_OVER.finditer(srv_new):
-                    if (
-                        om.start() > talk_start
-                        and int(om.group(1)) == talk_id
-                        and int(om.group(2)) == slot
-                        and int(om.group(3)) == chara
-                    ):
-                        how = om.group(4).strip()
-                        answers = int(om.group(5))
-                        by_default = int(om.group(6))
-                        if how != "done" or by_default != 0 or answers <= 0:
-                            raise ActError(
-                                f"talk {talk_id} ended uncleanly "
-                                f"({how}; {answers} answers, {by_default} by default)"
-                            )
-                        return {
-                            "slot": slot,
-                            "chara": chara,
-                            "talk_id": talk_id,
-                            "event": int(tm.group(4)),
-                            "scene": int(tm.group(5)),
-                            "end": how,
-                            "answers": answers,
-                            "by_default": by_default,
-                        }
+        settle_err = request_talk._settle_until_idle(
+            self.server,
+            self.port,
+            ev,
+            min_wait_s=0.0,
+            quiet_s=0.5,
+            deadline=time.monotonic() + request_talk._POST_CLOSE_S,
+            where="after talk",
+            sleep=self._sleep,
+        )
+        if settle_err is not None:
+            self._check_alive()
+            raise ActError(str(settle_err.get("reason") or f"screen stayed open after talk with {chara}"))
 
-            if time.monotonic() >= deadline:
-                raise ActError(
-                    f"no fresh matching clean server talk for slot {slot} creature {chara}"
-                )
-            self._sleep(_POLL_S)
+        return {
+            "slot": slot,
+            "chara": chara,
+            "talk_id": ev["talk_id"],
+            "event": ev["event"],
+            "scene": ev["scene"],
+            "end": ev["talk_end"],
+            "answers": ev["answers"],
+            "by_default": ev["by_default"],
+            "choices": list(ev.get("picked_choices", [])),
+        }
 
     def quest(self, quest_id: int) -> dict[str, Any]:
         """Read a quest's current server record."""
@@ -551,8 +601,18 @@ class PlayerCommands(CommandChecks, PlayerActions):
         """Activate a unique request (2 -> 3) via scenarios/request_talk._run_request."""
         request_id = _int(request_id, "request", min_value=1)
         self._check_alive()
-        case = {"kind": "request", "request": request_id}
-        res = request_talk._run_request(self.run, case=case)
+        queued = self._take_choices()
+        case: dict[str, Any] = {"kind": "request", "request": request_id}
+        if queued:
+            case["choices"] = queued
+        req_kwargs: dict[str, Any] = {
+            "case": case,
+            "strict_choices": True,
+            "sleep": self._sleep,
+        }
+        if self._choice_picker is not None:
+            req_kwargs["choice_picker"] = self._choice_picker
+        res = request_talk._run_request(self.run, **req_kwargs)
         status = res.get("status")
         reason = str(res.get("reason") or "")
         ev = res.get("evidence") if isinstance(res.get("evidence"), dict) else {}
@@ -560,7 +620,7 @@ class PlayerCommands(CommandChecks, PlayerActions):
         if status != bot_cases.OBSERVED:
             self._check_alive()
             detail = {k: ev.get(k) for k in ("resident", "talk_id", "answers", "by_default",
-                                             "screens_seen", "request_after")}
+                                             "screens_seen", "request_after", "configured_choices", "picked_choices")}
             reason = f"{reason or status} ({detail})"
             if status in (bot_cases.NOT_REACHABLE, bot_cases.TOOL_FAULT):
                 raise SetupError(reason or f"request {request_id} accept failed ({status})")
@@ -594,16 +654,27 @@ class PlayerCommands(CommandChecks, PlayerActions):
             "end": ev.get("talk_end"),
             "answers": ev.get("answers"),
             "by_default": ev.get("by_default"),
+            "choices": list(ev.get("picked_choices", [])),
             "before": before.get("state") if isinstance(before, dict) else None,
             "after": after_state,
         }
 
-    def hand_in(self, request_id: int, chara: int, item: int, count: int) -> dict[str, Any]:
-        """Hand in a ready unique request via PlayerCommands.talk without granting items."""
+    def hand_in(
+        self,
+        request_id: int,
+        chara: int,
+        item: int,
+        count: int,
+        *,
+        consume: bool = True,
+    ) -> dict[str, Any]:
+        """Complete a ready unique request via PlayerCommands.talk without granting items."""
         request_id = _int(request_id, "request", min_value=1)
         chara = _int(chara, "chara", min_value=1)
         item = _int(item, "item", min_value=1)
         count = _int(count, "count", min_value=1)
+        action = "hand-in" if consume else "show-item"
+        expected_loss = count if consume else 0
         slot = self._slot()
 
         ready_deadline = time.monotonic() + _HAND_IN_READY_WAIT_S
@@ -620,13 +691,13 @@ class PlayerCommands(CommandChecks, PlayerActions):
                 if info["state"] < _REQ_STATE_ACCEPTED:
                     raise SetupError(
                         f"unique request {request_id} is in state {info['state']}, "
-                        f"expected ready ({_REQ_STATE_READY}) before hand-in"
+                        f"expected ready ({_REQ_STATE_READY}) before {action}"
                     )
             if time.monotonic() >= ready_deadline:
                 state_desc = last_info["state"] if last_info is not None else None
                 raise SetupError(
                     f"unique request {request_id} did not reach ready ({_REQ_STATE_READY}) "
-                    f"before hand-in (state={state_desc})"
+                    f"before {action} (state={state_desc})"
                 )
             self._sleep(_POLL_S)
 
@@ -646,7 +717,7 @@ class PlayerCommands(CommandChecks, PlayerActions):
         if bag_before < count:
             raise SetupError(
                 f"slot {slot} has {bag_before} of item {item}, need at least {count} "
-                f"to hand in request {request_id}"
+                f"for {action} on request {request_id}"
             )
 
         srv_mark = len(self.server.read_log())
@@ -672,7 +743,7 @@ class PlayerCommands(CommandChecks, PlayerActions):
             )
             after_info, _ = bot_request._query_requests(self.server, request_id)
             bag_after = int(common.bag_count(self.run, slot, item))
-            if saw_done and after_info is None and (bag_before - bag_after) == count:
+            if saw_done and after_info is None and (bag_before - bag_after) == expected_loss:
                 break
             if time.monotonic() >= done_deadline:
                 break
@@ -687,10 +758,15 @@ class PlayerCommands(CommandChecks, PlayerActions):
         if after_info is not None:
             raise ActError(
                 f"unique request {request_id} still listed in state {after_info['state']} "
-                f"after hand-in"
+                f"after {action}"
             )
         lost = bag_before - bag_after
-        if lost != count:
+        if lost != expected_loss:
+            if not consume:
+                raise ActError(
+                    f"item {item} count changed during show-item "
+                    f"(before={bag_before}, after={bag_after}, lost={lost})"
+                )
             raise ActError(
                 f"item {item} lost {lost}, expected exact {count} "
                 f"(before={bag_before}, after={bag_after})"
@@ -701,7 +777,8 @@ class PlayerCommands(CommandChecks, PlayerActions):
             "chara": chara,
             "actor": actor,
             "item": item,
-            "count": count,
+            "count": expected_loss,
+            "consume": consume,
             "bag_before": bag_before,
             "bag_after": bag_after,
             "lost": lost,
@@ -713,4 +790,9 @@ class PlayerCommands(CommandChecks, PlayerActions):
             "end": talk_res["end"],
             "answers": talk_res["answers"],
             "by_default": talk_res["by_default"],
+            "choices": list(talk_res.get("choices", [])),
         }
+
+    def show_item(self, request_id: int, chara: int, item: int) -> dict[str, Any]:
+        """Complete a ready unique request by showing an item (>=1 before, unchanged after)."""
+        return self.hand_in(request_id, chara, item, 1, consume=False)
