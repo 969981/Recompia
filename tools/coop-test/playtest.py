@@ -29,6 +29,8 @@ import traceback
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bot_request  # noqa: E402
+import bot_trip  # noqa: E402
 import bot_cases  # noqa: E402
 from bot_client import MIN_PHYS_GIB, BotProcess, find_bot, preflight  # noqa: E402
 import bot_probe  # noqa: E402
@@ -48,6 +50,8 @@ ALLOWED_CASE_KEYS: dict[str, frozenset[str]] = {
     "world": _SCHEDULE_CASE_KEYS | frozenset({"settle", "observe"}),
     "movement": _SCHEDULE_CASE_KEYS | frozenset({"seconds"}),
     "quest": _SCHEDULE_CASE_KEYS | frozenset({"quest", "settle", "why_timeout", "tp_timeout", "walk_timeout"}),
+    "trip": _SCHEDULE_CASE_KEYS | frozenset({"settle_s", "leg_timeout_s", "target", "doll"}),
+    "request": _SCHEDULE_CASE_KEYS | frozenset({"request", "open_quests", "choices", "settle", "story_timeout", "offer_timeout", "talk_timeout"}),
 }
 VALID_STATUSES = frozenset({"observed", "failed", "not reachable", "tool fault"})
 BOT_PATH, BOT_RADIUS, BOT_SPEED, BOT_INIT_CMDS = "line", 300.0, 150.0, ("still",)
@@ -217,14 +221,15 @@ def load_cases(
     area: int | None = None,
     *,
     crossings: bool = False,
+    trip: bool = False,
     census: str | None = None,
     rows: str | None = None,
     load_census_fn: Callable[[str, str | None], Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Build the validated list of cases from CLI arguments."""
     if cases_arg is not None:
-        if quest is not None or area is not None or crossings:
-            raise ValueError("--cases cannot be combined with --quest, --area, or --crossings")
+        if quest is not None or area is not None or crossings or trip:
+            raise ValueError("--cases cannot be combined with --quest, --area, --crossings, or --trip")
         if census is not None or rows is not None:
             raise ValueError("--census and --rows can only be used with --crossings")
         if os.path.isfile(cases_arg):
@@ -243,12 +248,21 @@ def load_cases(
         return validated
 
     if crossings:
-        if quest is not None:
-            raise ValueError("--crossings cannot be combined with --cases or --quest")
+        if quest is not None or trip:
+            raise ValueError("--crossings cannot be combined with --cases, --quest, or --trip")
         return discover_crossing_cases(census, rows, area=area, load_census_fn=load_census_fn)
 
     if census is not None or rows is not None:
         raise ValueError("--census and --rows can only be used with --crossings")
+
+    if trip:
+        if quest is not None:
+            raise ValueError("--trip cannot be combined with --cases, --quest, or --crossings")
+        cases = [validate_case({
+            "name": "trip", "kind": "trip", "area": 0 if area is None else area, "resources": [],
+        })]
+        _validate_case_options(cases)
+        return cases
 
     if quest is not None:
         cases = [validate_case({
@@ -266,11 +280,21 @@ def load_cases(
 
 
 def group_by_area(cases: Sequence[dict[str, Any]]) -> list[tuple[int, list[tuple[int, dict[str, Any]]]]]:
-    """Group indexed cases by compatible area while preserving first-seen area and case order."""
-    groups: dict[int, list[tuple[int, dict[str, Any]]]] = {}
+    """Group indexed cases by compatible area while isolating each trip or request in its own group."""
+    groups: list[tuple[int, list[tuple[int, dict[str, Any]]]]] = []
+    area_groups: dict[int, list[tuple[int, dict[str, Any]]]] = {}
     for idx, case in enumerate(cases):
-        groups.setdefault(case["area"], []).append((idx, case))
-    return list(groups.items())
+        area = case["area"]
+        if case.get("kind") in ("trip", "request"):
+            groups.append((area, [(idx, case)]))
+            continue
+        bucket = area_groups.get(area)
+        if bucket is None:
+            bucket = []
+            area_groups[area] = bucket
+            groups.append((area, bucket))
+        bucket.append((idx, case))
+    return groups
 
 
 def _schedule_waves(
@@ -294,6 +318,99 @@ def _schedule_waves(
         if len(wave) > 1 and any(c["kind"] not in playtest_schedule.PARALLEL_KINDS or not c.get("read_only", True) for c in wave):
             raise Failure("wave scheduler placed a non-parallel case in a concurrent wave")
     return waves
+
+
+def _group_bot_count(
+    area_cases: Sequence[dict[str, Any]],
+    waves: Sequence[Sequence[dict[str, Any]]],
+    players: int,
+) -> int:
+    """Compute bot count for one server group: full group for trips, peak wave size otherwise."""
+    if any(c["kind"] == "trip" for c in area_cases):
+        return players
+    return max(1, min(players, max((len(w) for w in waves), default=1)))
+
+
+def _plan_group(
+    area_cases: Sequence[dict[str, Any]],
+    players: int,
+    waves_fn: Callable[[Sequence[dict[str, Any]], int], list[list[dict[str, Any]]]] | None,
+    *,
+    allow_four: bool = False,
+) -> tuple[list[list[dict[str, Any]]], int, bool]:
+    """Schedule one server group and compute its bot count and 4-player opt-in flag."""
+    waves = _schedule_waves(area_cases, players, waves_fn, allow_four=allow_four)
+    bot_count = _group_bot_count(area_cases, waves, players)
+    use_four_players = allow_four and bot_count == playtest_schedule.MAX_OPT_IN_PLAYERS
+    return waves, bot_count, use_four_players
+
+
+def plan_suite(
+    cases: Sequence[dict[str, Any]],
+    *,
+    players: int = 1,
+    experimental_four_players: bool = False,
+    waves_fn: Callable[[Sequence[dict[str, Any]], int], list[list[dict[str, Any]]]] | None = None,
+) -> dict[str, Any]:
+    """Build an offline execution plan using live validation, grouping, wave, and bot-count logic."""
+    playtest_schedule.validate_players(players, allow_four=experimental_four_players)
+    validated = playtest_schedule.validate_cases(cases, allowed_kinds=VALID_KINDS, copy=True, allow_empty=False)
+    _validate_case_options(validated)
+
+    servers: list[dict[str, Any]] = []
+    for group_idx, (area, indexed_cases) in enumerate(group_by_area(validated), 1):
+        area_cases = [case for _, case in indexed_cases]
+        waves, bot_count, use_four_players = _plan_group(
+            area_cases, players, waves_fn, allow_four=experimental_four_players
+        )
+        entry: dict[str, Any] = {
+            "server": group_idx,
+            "label": f"group-{group_idx}",
+            "area": area,
+            "bots": bot_count,
+            "waves": [[case["name"] for case in wave] for wave in waves],
+        }
+        if any(c["kind"] == "trip" for c in area_cases):
+            entry["isolation"] = "trip"
+        elif any(c["kind"] == "request" for c in area_cases):
+            entry["isolation"] = "request"
+        if use_four_players:
+            entry["experimental_four_players"] = True
+        servers.append(entry)
+
+    return {
+        "mode": "plan",
+        "plan_only": True,
+        "tests_run": False,
+        "retries_included": False,
+        "scope": SCOPE,
+        "players": players,
+        "cases": len(validated),
+        "initial_server_starts": len(servers),
+        "servers": servers,
+    }
+
+
+def render_plan(plan: dict[str, Any]) -> str:
+    """Render a compact human-readable offline execution plan."""
+    starts = plan["initial_server_starts"]
+    cases = plan["cases"]
+    lines = [
+        "Co-op Playtest Plan - plan only, no tests run (initial server starts only; retries excluded)",
+        (
+            f"Summary: {starts} initial server {'start' if starts == 1 else 'starts'}, "
+            f"{cases} {'case' if cases == 1 else 'cases'}, players={plan['players']}"
+        ),
+    ]
+    for srv in plan["servers"]:
+        bot_note = f" ({srv['isolation']})" if "isolation" in srv else ""
+        four_note = " [4p]" if srv.get("experimental_four_players") else ""
+        waves_text = " -> ".join("[" + ", ".join(wave) + "]" for wave in srv["waves"])
+        lines.append(
+            f"{srv['server']}. {srv['label']} | area {srv['area']} | "
+            f"bots {srv['bots']}{bot_note}{four_note} | waves: {waves_text}"
+        )
+    return "\n".join(lines)
 
 
 class _LockedServer:
@@ -386,7 +503,22 @@ def _run_waves(
             pos = 0
             for wave in waves:
                 if len(wave) == 1:
-                    executed[pos] = (1, _exec_case(ctx.run_case_fn, locked, bots[0], slots[0], wave[0]))
+                    case = wave[0]
+                    if case["kind"] == "trip":
+                        executed[pos] = (
+                            1,
+                            _exec_case(
+                                lambda srv_arg, _bot, _slot, c: bot_trip.run_trip(srv_arg, bots, c),
+                                locked,
+                                bots[0],
+                                slots[0],
+                                case,
+                            ),
+                        )
+                    elif case["kind"] == "request":
+                        executed[pos] = (1, _exec_case(bot_request.case_request, locked, bots[0], slots[0], case))
+                    else:
+                        executed[pos] = (1, _exec_case(ctx.run_case_fn, locked, bots[0], slots[0], case))
                 else:
                     with ThreadPoolExecutor(max_workers=len(wave)) as pool:
                         futs = [(pos + i, i + 1, pool.submit(_exec_case, ctx.run_case_fn, locked, bots[i], slots[i], c))
@@ -419,15 +551,15 @@ def _run_group(
     """Preflight, start one CoopRun server for an area, run scheduled waves, and audit cleanup."""
     safe_label = _sanitize_label(run_label)
     try:
-        waves = _schedule_waves(area_cases, players, ctx.waves_fn, allow_four=ctx.experimental_four_players)
+        waves, bot_count, use_four_players = _plan_group(
+            area_cases, players, ctx.waves_fn, allow_four=ctx.experimental_four_players
+        )
         avail_gib = round(float(ctx.preflight_fn(ctx.min_phys_gib)), 2)
     except (Failure, ValueError, OSError) as exc:
         err = str(exc)
         rows = [{**c, "status": "tool fault", "reason": err, "evidence": {}, "player": 1} for c in area_cases]
         return rows, _make_meta(safe_label, area, area_cases, is_retry=is_retry, error=err)
 
-    bot_count = max(1, min(players, max((len(w) for w in waves), default=1)))
-    use_four_players = ctx.experimental_four_players and bot_count == playtest_schedule.MAX_OPT_IN_PLAYERS
     group_dir = tempfile.mkdtemp(prefix=f"{safe_label}-a{area}-", dir=ctx.suite_tmp)
     run_out = os.path.join(group_dir, "run")
 
@@ -762,16 +894,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="opt in to experimental 4th visitor slot for --players 4",
     )
     ap.add_argument("--quest", type=int, help="single quest ID to run instead of the default suite")
-    ap.add_argument("--area", type=int, help="area number for --quest, --crossings, or world+movement without --quest")
+    ap.add_argument("--area", type=int, help="area number for --quest, --trip, --crossings, or world+movement without --quest")
     ap.add_argument("--cases", help="JSON list of case objects (or path to a JSON file)")
     ap.add_argument(
         "--crossings", action="store_true",
         help="select possible crossing quests from --census/--rows (or QUEST_CENSUS/QUEST_ROWS) and check them in the game",
     )
+    ap.add_argument(
+        "--trip", action="store_true",
+        help="run a standalone trip case with --area and --players (advanced options via --cases)",
+    )
     ap.add_argument("--census", default=None, help="quest census reader .py or saved output for --crossings (or QUEST_CENSUS)")
     ap.add_argument("--rows", default=None, help="quest rows reader .py or saved CSV for --crossings (or QUEST_ROWS)")
     ap.add_argument("--out", help="optional folder to save logs, report.txt, and result.json (fresh subfolder)")
     ap.add_argument("--json", action="store_true", help="print only machine JSON to stdout")
+    ap.add_argument("--plan", action="store_true", help="print offline server/wave/bot plan only; no tests run")
     ap.add_argument("--join-timeout", type=float, default=45.0)
     ap.add_argument("--max-seconds", type=int, default=600)
     ap.add_argument("--min-phys-gib", type=float, default=MIN_PHYS_GIB)
@@ -782,15 +919,30 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
-    if not args.game or not args.seed:
+    if not args.plan and (not args.game or not args.seed):
         ap.error("--game and --seed are needed (or set COOP_TEST_GAME and COOP_TEST_SEED)")
     try:
         cases = load_cases(
             args.cases, args.quest, args.area,
-            crossings=args.crossings, census=args.census, rows=args.rows,
+            crossings=args.crossings, trip=args.trip, census=args.census, rows=args.rows,
         )
     except (ValueError, OSError, RuntimeError) as exc:
         ap.error(str(exc))
+
+    if args.plan:
+        try:
+            plan = plan_suite(
+                cases,
+                players=args.players,
+                experimental_four_players=args.experimental_four_players,
+            )
+        except (Failure, ValueError) as exc:
+            ap.error(str(exc))
+        if args.json:
+            print(json.dumps(plan, indent=1), flush=True)
+        else:
+            print(render_plan(plan), flush=True)
+        return 0
 
     payload, table_text, code = run_suite(
         args.game, args.seed, cases, players=args.players,

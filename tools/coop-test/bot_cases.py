@@ -241,7 +241,68 @@ def _parse_movement_case(case: dict[str, Any]) -> tuple[int, float]:
     )
 
 
-_CASE_PARSERS = {"world": _parse_world_case, "quest": _parse_quest_case, "movement": _parse_movement_case}
+def _parse_trip_case(case: dict[str, Any]) -> tuple[int, float | None, int | None, int | None]:
+    area = validate_area(case.get("area", 0))
+    if area > 5:
+        raise Failure(f"invalid trip area: {area!r} (expected int in [0, 5])")
+    settle_s = (
+        parse_duration(case["settle_s"], "trip settle_s", allow_zero=True, max_s=120.0)
+        if "settle_s" in case
+        else None
+    )
+    if "leg_timeout_s" in case:
+        parse_duration(case["leg_timeout_s"], "trip leg_timeout_s", max_s=600.0)
+    has_target = "target" in case
+    has_doll = "doll" in case
+    if has_target and has_doll:
+        raise Failure("trip case cannot set both 'target' and 'doll'")
+    target: int | None = None
+    if has_target:
+        raw_target = case["target"]
+        if not is_int(raw_target) or not (1 <= raw_target <= 5):
+            raise Failure(f"invalid trip target: {raw_target!r} (expected int in [1, 5])")
+        target = raw_target
+    doll: int | None = None
+    if has_doll:
+        raw_doll = case["doll"]
+        if not is_int(raw_doll) or not (1 <= raw_doll <= 65535):
+            raise Failure(f"invalid trip doll: {raw_doll!r} (expected int in [1, 65535])")
+        doll = raw_doll
+    return area, settle_s, target, doll
+
+
+def _parse_request_case(case: dict[str, Any]) -> tuple[int, int, list[int], list[int], float, float, float, float]:
+    req_id = case.get("request")
+    if not is_int(req_id) or not (1 <= req_id <= 65535):
+        raise Failure(f"invalid request id: {req_id!r} (expected int in [1, 65535])")
+    area = validate_area(case.get("area", 0))
+    if area > 5:
+        raise Failure(f"invalid request area: {area!r} (expected int in [0, 5])")
+    raw_q = case.get("open_quests", ())
+    if not isinstance(raw_q, (list, tuple)) or not all(is_int(q) and 1 <= q <= 65535 for q in raw_q):
+        raise Failure(f"invalid open_quests: {raw_q!r}")
+    raw_c = case.get("choices", ())
+    if not isinstance(raw_c, (list, tuple)) or not all(is_int(c) and 0 <= c <= 255 for c in raw_c):
+        raise Failure(f"invalid choices: {raw_c!r}")
+    return (
+        req_id,
+        area,
+        [int(q) for q in raw_q],
+        [int(c) for c in raw_c],
+        parse_duration(case.get("settle", 10.0), "request settle", allow_zero=True),
+        parse_duration(case.get("story_timeout", 90.0), "story_timeout", allow_zero=False),
+        parse_duration(case.get("offer_timeout", 15.0), "offer_timeout", allow_zero=False),
+        parse_duration(case.get("talk_timeout", 60.0), "talk_timeout", allow_zero=False),
+    )
+
+
+_CASE_PARSERS = {
+    "world": _parse_world_case,
+    "quest": _parse_quest_case,
+    "movement": _parse_movement_case,
+    "trip": _parse_trip_case,
+    "request": _parse_request_case,
+}
 
 
 def validate_case_args(case: dict[str, Any]) -> None:

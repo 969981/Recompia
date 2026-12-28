@@ -7,7 +7,7 @@ from collections.abc import Collection, Iterable
 from typing import Any
 
 PARALLEL_KINDS = frozenset({"world", "movement"})
-KNOWN_KINDS = frozenset({"world", "movement", "quest"})
+KNOWN_KINDS = frozenset({"world", "movement", "quest", "trip", "request"})
 RESERVED_CASE_FIELDS = frozenset({"status", "reason", "evidence", "player", "retry"})
 DEFAULT_MAX_PLAYERS = 3
 MAX_OPT_IN_PLAYERS = 4

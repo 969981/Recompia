@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-VALID_KINDS: tuple[str, ...] = ("world", "quest", "movement")
+VALID_KINDS: tuple[str, ...] = ("world", "quest", "movement", "trip", "request")
 VALID_STATUSES: tuple[str, ...] = ("observed", "failed", "not reachable", "tool fault")
 REACHED_STATUSES: frozenset[str] = frozenset({"observed", "failed"})
 

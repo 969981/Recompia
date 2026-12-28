@@ -32,25 +32,37 @@ python tools\coop-test\playtest.py --crossings --area 2 --census <census path> -
 python tools\coop-test\playtest.py --players 2
 python tools\coop-test\playtest.py --players 3
 
-# Experimental 4-bot wave (opt-in tested with read-only checks; requires 4 compatible cases — default suite never uses 4)
+# Experimental 4-bot wave (opt-in tested with read-only checks; requires 4 compatible cases or a full trip — default suite never uses 4)
 python tools\coop-test\playtest.py --players 4 --experimental-four-players --cases '[{"name":"w1","kind":"world","area":0},{"name":"m1","kind":"movement","area":0},{"name":"w2","kind":"world","area":0},{"name":"m2","kind":"movement","area":0}]'
+
+# Preview the offline server/wave/bot plan without starting a server (no --game or --seed needed)
+python tools\coop-test\playtest.py --plan --players 2
+
+# Standalone round-trip travel case (uses --area and --players; advanced options via --cases)
+python tools\coop-test\playtest.py --trip --area 2 --players 2
 
 # Save logs, report.txt, and result.json to a fresh subfolder and emit machine JSON only
 python tools\coop-test\playtest.py --out work\playtest --json
 
-# Custom case list (inline JSON or path to a JSON file; cannot be combined with --quest or --area)
+# Custom case list (inline JSON or path to a JSON file; cannot be combined with --quest, --area, --crossings, or --trip)
 python tools\coop-test\playtest.py --cases '[{"name":"world","kind":"world","area":0},{"name":"movement","kind":"movement","area":0},{"name":"quest-214","kind":"quest","area":2,"quest":214,"resources":["quest"]}]'
+# Pick one destination area (target) or a positive item number (doll). Omit both for a direct dream trip.
+python tools\coop-test\playtest.py --cases '[{"name":"trip","kind":"trip","area":1,"target":2,"leg_timeout_s":180}]'
+# Illustrative synthetic IDs only for request cases:
+python tools\coop-test\playtest.py --cases '[{"name":"req-example","kind":"request","area":0,"request":1,"open_quests":[10]}]'
 ```
 
 | Option | What it does |
 |---|---|
-| `--game`, `--seed`, `--bot` | Installed game folder, seed world folder (copied, never edited), and optional `pkp_world_bot.exe` path (or set `COOP_TEST_GAME`, `COOP_TEST_SEED`, `COOP_TEST_BOT`) |
-| `--players` | Maximum parallel bots per area wave (`1` by default; `1..3` supported, `4` requires `--experimental-four-players`). Only as many bots as an area's widest wave are started, so the default suite never uses four |
-| `--experimental-four-players` | Opt in to the experimental 4th visitor slot when `--players 4` runs a 4-bot wave (tested with read-only checks, stays off for smaller waves and solo retries) |
-| `--quest`, `--area` | Run one quest ID (`--quest`) or `world` + `movement` in one area (`--area`). Area `0` means the seed's current area without traveling. With `--crossings`, `--area` filters candidates to that single area instead of `1..5` |
-| `--crossings` | Derive gate-only type-5 box-quest crossing **candidates** on demand via `quests.census.load` using `--census`/`--rows` (or `QUEST_CENSUS`/`QUEST_ROWS`), filtering to areas `1..5` (or `--area`), close gate type `5`, and records with empty `('and', [])` conditions (including quests with no records). Mutually exclusive with `--cases` and `--quest`. Reuses one server start per area, runs quest cases serially (default settle for the first case per area, `2` s for subsequent cases in the same area), keeps all live checks intact, and reports `not reachable` / `failed` / `tool fault` honestly |
+| `--game`, `--seed`, `--bot` | Installed game folder, seed world folder (copied, never edited), and optional `pkp_world_bot.exe` path (or set `COOP_TEST_GAME`, `COOP_TEST_SEED`, `COOP_TEST_BOT`); not required with `--plan` |
+| `--players` | Maximum parallel bots per area wave (`1` by default; `1..3` supported, `4` requires `--experimental-four-players`). Only as many bots as an area's widest wave (or a `trip` case) needs are started, so the default suite never uses four |
+| `--experimental-four-players` | Opt in to the experimental 4th visitor slot when `--players 4` runs 4 compatible cases or a full `trip` (tested with read-only checks, stays off for smaller waves and solo retries) |
+| `--quest`, `--area` | Run one quest ID (`--quest`) or `world` + `movement` in one area (`--area`). Area `0` means the seed's current area without traveling. With `--crossings`, `--area` filters candidates to that single area instead of `1..5`; with `--trip`, `--area` sets the starting area |
+| `--crossings` | Derive gate-only type-5 box-quest crossing **candidates** on demand via `quests.census.load` using `--census`/`--rows` (or `QUEST_CENSUS`/`QUEST_ROWS`), filtering to areas `1..5` (or `--area`), close gate type `5`, and records with empty `('and', [])` conditions (including quests with no records). Mutually exclusive with `--cases`, `--quest`, and `--trip`. Reuses one server start per area, runs quest cases serially (default settle for the first case per area, `2` s for subsequent cases in the same area), keeps all live checks intact, and reports `not reachable` / `failed` / `tool fault` honestly |
+| `--trip` | Run a standalone `trip` case using `--area` (default `0`) and `--players`. Mutually exclusive with `--cases`, `--quest`, and `--crossings`; use `--cases` for optional `target`, `doll`, or `leg_timeout_s` |
 | `--census`, `--rows` | User-provided quest census reader `.py` (or saved `--map --records` output) and quest rows reader `.py` (or saved CSV) for `--crossings` (falls back to `QUEST_CENSUS` and `QUEST_ROWS`) |
-| `--cases` | Non-empty JSON list (or path to one) of case objects; cannot be combined with `--quest`, `--area`, or `--crossings`. Allowed `kind` values are `world`, `movement`, and `quest` (unknown kinds are rejected) |
+| `--cases` | Non-empty JSON list (or path to one) of case objects; cannot be combined with `--quest`, `--area`, `--crossings`, or `--trip`. Allowed `kind` values are `world`, `movement`, `quest`, `trip` (optional `target`, `doll`, `leg_timeout_s`), and `request` (illustrative synthetic IDs only in examples; unknown kinds are rejected) |
+| `--plan` | Print the offline server/wave/bot plan (text or `--json`) and exit without running any tests |
 | `--out`, `--json`, `--quick` | Save logs, `report.txt`, and `result.json` to a fresh subfolder; print only JSON to stdout; end servers without a final save |
 | `--min-phys-gib`, `--join-timeout`, `--max-seconds` | Preflight free-RAM floor (default `8.0` GiB), bot join timeout (`45` s), and per-server limit (`600` s) |
 
@@ -80,13 +92,15 @@ cmake --build game-build\build\coop300 --target recompia_server_rt recompia_worl
 
 - **Server side only, uncalibrated evidence:** `playtest.py` and `bot_probe.py` never render a client, earn no gate credit, and never report a pass.
 - **Statuses:** Each case reports `observed`, `failed`, `not reachable`, or `tool fault`. `observed` means the server-side measurement completed without log alarms or bad exits — it is **not** a pass. Exit code `0` means every case was `observed` with zero alarms, problems, or bad exits.
-- **Verified scope.** The one-command quest 214 test in area 2 detected a real visitor crossing regression. On the same starting world, the quest completed with visitor detection enabled, stayed open after verified entry with that fix removed, and completed again after restoration. This establishes sensitivity for that crossing only. The report retains the conservative `observed` label for successful measurements. Two, three and four bots shared one server in read-only trials. Creatures moved, but the trials did not verify arrival at a destination.
+- **Verified scope.** The one-command quest 214 test in area 2 detected a real visitor crossing regression. On the same starting world, the quest completed with visitor detection enabled, stayed open after verified entry with that fix removed, and completed again after restoration. This establishes sensitivity for that crossing only. The report retains the conservative `observed` label for successful measurements. Two, three and four bots shared one server in read-only trials. Creatures moved, but the trials did not verify arrival at a destination. Direct dream trips were observed with two, three and four bots (server side only). The server confirmed all arrivals and returns. Client placement and doll inspection are separate checks.
+- **Request scope.** Both the bot and a real client accepted an offered request with no default answers. This verifies acceptance only. The bot has no renderer, so it acknowledges selected camera and pose commands and one verified information card. Use the real client scenario below for interactive screens.
+- **Follower scope.** A real client invited a resident and walked away. The same resident closed the gap and stayed assigned to that player. This passed without a picture.
 - **When a result counts as passed:** Only verified real-client scenarios under `coop_run.py` with concrete assertions, zero alarms, and zero write/logic wall violations are reported as **passed without a picture**; visual/rendering checks still require the real rendered game.
 
 ### Shared areas, resource conflicts, and isolated retries
 
-- **Shared areas:** Cases are grouped by `area` (`0` = the seed's current area without traveling), preserving first-seen area and case order so compatible cases share one server startup per area.
-- **Waves and resource conflicts:** Within an area, read-only `world` and `movement` cases may run in parallel across up to `--players` bots when their `resources` lists do not overlap. Sharing a resource name serializes only against other cases that name the same resource; unrelated compatible cases can still run alongside either wave. Unknown `kind` values are rejected before any server starts, and any `quest` or `read_only: false` case runs alone in its own wave.
+- **Shared areas:** Cases are grouped by `area` (`0` = the seed's current area without traveling), preserving first-seen area and case order so compatible cases share one server startup per area. Each `trip` or `request` case is isolated in its own server group.
+- **Waves and resource conflicts:** Within an area, read-only `world` and `movement` cases may run in parallel across up to `--players` bots when their `resources` lists do not overlap. Sharing a resource name serializes only against other cases that name the same resource; unrelated compatible cases can still run alongside either wave. Unknown `kind` values are rejected before any server starts, and any `quest`, `trip`, `request`, or `read_only: false` case runs alone in its own wave (`trip` uses all `--players` bots together).
 - **Isolated retry preservation:** If a case reports `failed` inside a shared multi-case area run, `playtest.py` automatically retries that single case alone on a fresh 1-bot server. Both outcomes are preserved: the row keeps its original `status` and attaches the isolated retry under `retry` (and in the report's `Retry` column) so shared-run interference is never hidden.
 
 ### Limitations and real-client fallback
@@ -115,6 +129,10 @@ Useful flags: `--bot`, `--area`, `--quest`, `--movement` (`--movement-seconds`),
 $env:COOP_TEST_GAME = '<game folder>'; $env:COOP_TEST_SEED = '<world folder>'
 python tools\coop-test\coop_run.py --runtimes <build folder>
 python tools\coop-test\coop_run.py --players 2 --console "status" --scenario my_test.py
+python tools\coop-test\coop_run.py --scenario tools\coop-test\scenarios\follower_walk.py
+# Use one request object with your own IDs to exercise real controller input.
+$env:COOP_TEST_REQUEST = '{"kind":"request","area":1,"request":1,"open_quests":[10]}'
+python tools\coop-test\coop_run.py --scenario tools\coop-test\scenarios\request_talk.py
 ```
 
 | Option | What it does |

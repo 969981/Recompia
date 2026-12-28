@@ -122,7 +122,7 @@ def _validate_bucket(raw: Any, name: str, issues: list[str]) -> dict[str, Any]:
     return out
 
 
-def _parse_effective_timing(kind: str, case_settings: dict[str, Any]) -> dict[str, float]:
+def _parse_effective_timing(kind: str, case_settings: dict[str, Any]) -> dict[str, Any]:
     if kind == "world":
         _, settle, observe = bot_cases._parse_world_case(case_settings)
         return {"settle": settle, "observe": observe}
@@ -136,6 +136,28 @@ def _parse_effective_timing(kind: str, case_settings: dict[str, Any]) -> dict[st
             "why_timeout": why_timeout,
             "tp_timeout": tp_timeout,
             "walk_timeout": walk_timeout,
+        }
+    if kind == "trip":
+        _, settle_s, target, doll = bot_cases._parse_trip_case(case_settings)
+        leg_timeout_s = case_settings.get("leg_timeout_s")
+        return {
+            "settle_s": 10.0 if settle_s is None else settle_s,
+            "leg_timeout_s": 180.0 if leg_timeout_s is None else leg_timeout_s,
+            "target": 0 if target is None else target,
+            "doll": 0 if doll is None else doll,
+        }
+    if kind == "request":
+        req_id, _, open_quests, choices, settle, story_timeout, offer_timeout, talk_timeout = (
+            bot_cases._parse_request_case(case_settings)
+        )
+        return {
+            "request": req_id,
+            "open_quests": open_quests,
+            "choices": choices,
+            "settle": settle,
+            "story_timeout": story_timeout,
+            "offer_timeout": offer_timeout,
+            "talk_timeout": talk_timeout,
         }
     raise Failure(f"unknown case kind: {kind!r}")
 
@@ -184,7 +206,7 @@ def _inspect_row(raw: Any, index: int) -> dict[str, Any]:
         else:
             issues.append(f"invalid quest ({_clean(raw_quest, 'missing')})")
 
-    timing: dict[str, float] = {}
+    timing: dict[str, Any] = {}
     if kind is not None:
         allowed = playtest.ALLOWED_CASE_KEYS.get(kind)
         if allowed is not None:
@@ -586,11 +608,13 @@ def _definition_diffs(solo_row: Mapping[str, Any], batched_row: Mapping[str, Any
     if solo_row["kind"] == batched_row["kind"]:
         s_timing = solo_row["timing"]
         b_timing = batched_row["timing"]
-        for key, s_val in s_timing.items():
+        for key in sorted(set(s_timing) | set(b_timing)):
+            s_val = s_timing.get(key)
             b_val = b_timing.get(key)
             if s_val != b_val:
-                b_txt = f"{b_val:g}" if isinstance(b_val, (int, float)) else repr(b_val)
-                diffs.append(f"{key} {s_val:g}!={b_txt}")
+                s_txt = f"{s_val:g}" if isinstance(s_val, (int, float)) and not isinstance(s_val, bool) else repr(s_val)
+                b_txt = f"{b_val:g}" if isinstance(b_val, (int, float)) and not isinstance(b_val, bool) else repr(b_val)
+                diffs.append(f"{key} {s_txt}!={b_txt}")
     return diffs
 
 

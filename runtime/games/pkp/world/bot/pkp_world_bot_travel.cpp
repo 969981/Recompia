@@ -52,6 +52,32 @@ proto::Travel Traveller::dream_leave() const {
     return t;
 }
 
+void Traveller::reset() {
+    vote_due_ = false;
+    phase_ = Phase::Idle;
+    move_id_ = 0;
+    begin_s_ = 0;
+}
+
+bool Traveller::land(uint32_t move_id, double now_s, std::string* why) {
+    if (phase_ == Phase::Idle) {
+        if (why) *why = "no travel move is waiting to land";
+        return false;
+    }
+    if (phase_ == Phase::WaitingGo) {
+        if (why) *why = "travel move " + std::to_string(move_id_) + " has not received Go yet";
+        return false;
+    }
+    if (move_id == 0 || move_id != move_id_) {
+        if (why) *why = "move id " + std::to_string(move_id) + " does not match active move " + std::to_string(move_id_);
+        return false;
+    }
+    phase_ = Phase::Idle;
+    move_id_ = 0;
+    NXLOG_I(kTag, "%s: landing move %u (%.1f s after Begin)", name_.c_str(), move_id, now_s - begin_s_);
+    return true;
+}
+
 std::vector<proto::Travel> Traveller::on_message(const proto::Travel& t, double now_s, bool* began) {
     *began = false;
     NXLOG_I(kTag, "%s: travel %s for move %u (stage %u%s%s)", name_.c_str(), proto::travel_name(t.type), t.id, t.stage, t.text.empty() ? "" : ": ",
@@ -60,29 +86,25 @@ std::vector<proto::Travel> Traveller::on_message(const proto::Travel& t, double 
     switch (t.type) {
         case proto::TravelType::Notice: break;   // nothing to answer
         case proto::TravelType::Cancel:
-            vote_due_ = false;
-            holding_ = false;
+            reset();
             break;
         case proto::TravelType::Begin:
-            vote_due_ = false;
-            holding_ = true;
+            reset();
+            phase_ = Phase::WaitingGo;
+            move_id_ = t.id;
             begin_s_ = now_s;
             *began = true;
             break;
-        case proto::TravelType::Go: {
-            proto::Travel r = t;
-            r.type = proto::TravelType::Ready;
-            r.snapshot.clear();
-            r.text.clear();
-            NXLOG_I(kTag, "%s: Go for move %u (%zu snapshot bytes, %.1f s after Begin): Ready at once (a bot loads nothing)", name_.c_str(), t.id,
-                    t.snapshot.size(), now_s - begin_s_);
-            out.push_back(std::move(r));
+        case proto::TravelType::Go:
+            if (phase_ == Phase::WaitingGo && t.id != 0 && t.id == move_id_) {
+                phase_ = Phase::WaitingLand;
+                NXLOG_I(kTag, "%s: Go for move %u (%zu snapshot bytes, %.1f s after Begin): holding position until land %u <x> <y> <z>",
+                        name_.c_str(), t.id, t.snapshot.size(), now_s - begin_s_, t.id);
+            } else {
+                NXLOG_W(kTag, "%s: ignored unexpected Go for move %u (current move %u)", name_.c_str(), t.id, move_id_);
+            }
             break;
-        }
-        case proto::TravelType::Done:
-            holding_ = false;
-            NXLOG_I(kTag, "%s: move %u done %.1f s after Begin", name_.c_str(), t.id, now_s - begin_s_);
-            break;
+        case proto::TravelType::Done: break;   // no Done handshake on current server
         default: break;
     }
     return out;
