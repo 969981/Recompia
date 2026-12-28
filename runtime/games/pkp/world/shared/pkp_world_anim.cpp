@@ -51,6 +51,10 @@ proto::Anim read(::Ctx* c, uint64_t base, uint64_t actor, bool player) {
         if (player && guest::ok(actor + L::kPlayerWater, L::kWaterIn + 1))
             a.water = guest::rd<uint8_t>(actor + L::kPlayerWater + L::kWaterIn) != 0;
     }
+    if constexpr (L::kActorFace != 0) {
+        a.face = guest::rd<uint8_t>(actor + L::kActorFace);
+        a.face_holds = guest::rd<uint8_t>(actor + L::kActorFace + L::kFaceHolds) & 1;
+    }
     a.carried = carried(actor);
     if (player) a.held = held(actor);
     a.motion = motion_index(c, base, actor);
@@ -151,6 +155,13 @@ bool show_held(::Ctx* c, uint64_t base, uint64_t player, const proto::Held& want
             guest::call_n<7>(c, base + L::kHeldShowPart, {comp, want.id, want.extra[0], want.extra[1], want.extra[2], want.slot, 0});
         else if (want.kind == 2) guest::call(c, base + L::kHeldShowItem, comp, want.id, want.slot, 0);
     }
+    return true;
+}
+
+bool show_face(::Ctx* c, uint64_t base, uint64_t actor, const proto::Anim& want) {
+    if constexpr (L::kActorFace == 0) return false;
+    if (!guest::ok(actor + L::kActorFace, L::kFaceHolds + 1) || guest::rd<uint8_t>(actor + L::kActorFace) == want.face) return false;
+    guest::call(c, base + L::kFaceSet, actor, want.face, want.face_holds);
     return true;
 }
 

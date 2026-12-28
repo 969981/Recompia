@@ -228,6 +228,9 @@ constexpr uint64_t kHeldPartObj = 0x4b8, kHeldPartExtra = 0x5c, kHeldItemObj = 0
 constexpr uint64_t kHeldShowBlock = V300(0x2cf6f0ull, 0ull), kHeldShowPart = V300(0x2cfb30ull, 0ull);
 constexpr uint64_t kHeldShowItem = V300(0x2ce938ull, 0ull), kHeldClear = V300(0x2cefb0ull, 0ull);
 constexpr uint64_t kHeldItemClear = V300(0x43b1c0ull, 0ull);
+// An actor's face: actor + kActorFace, u8 which (0 none), + kFaceHolds u8. The game sets it when it starts a motion by its record, and the online
+// record carries it next to the motion, because kPlayMotionById does not set it. kFaceSet(actor, face, holds).
+constexpr uint64_t kActorFace = V300(0x1b58, 0), kFaceHolds = 0x14, kFaceSet = V300(0x2991b4, 0);
 // The part of a player that runs the air bubble around its head under water: u8 +kWaterIn, the player is in water (its own game works it
 // out each frame), u8 +kWaterBubble, the bubble's state (0 none, 1 appearing, 2 there, 3 popping). kPlayerBubbleStep(part, s0 = dt) is the
 // state's per-frame step; it reads +kWaterIn.

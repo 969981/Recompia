@@ -7,7 +7,7 @@
 namespace nxrt::games::pkp::world::proto {
 namespace {
 
-constexpr size_t kRowBytes = 33;   // without a Carried and without talks
+constexpr size_t kRowBytes = 35;   // without a Carried and without talks
 constexpr size_t kMaxLook = 64;
 
 void put(Writer& w, const Carried& c) {
@@ -73,7 +73,7 @@ std::vector<uint8_t> encode(const EntityState& s) {
         const bool holds = e.anim.held.any();
         w.u8(static_cast<uint8_t>(e.motion)).u8(static_cast<uint8_t>((e.flags & ~(kEntityCarries | kEntityInWater | kEntityHolds)) |
                                                         (carries ? kEntityCarries : 0) | (e.anim.water ? kEntityInWater : 0) | (holds ? kEntityHolds : 0)));
-        w.u16(e.anim.form).u16(e.anim.motion).u16(e.anim.action).u8(e.activity.kind).u8(e.activity.mode).u8(e.photo_pose).u16(e.photo_partner).u8(e.offers.n);
+        w.u16(e.anim.form).u16(e.anim.motion).u16(e.anim.action).u8(e.anim.face).u8(e.anim.face_holds).u8(e.activity.kind).u8(e.activity.mode).u8(e.photo_pose).u16(e.photo_partner).u8(e.offers.n);
         for (uint8_t i = 0; i < e.offers.n; ++i) w.u16(e.offers.at[i].talk).u8(static_cast<uint8_t>(e.offers.at[i].kind));
         if (carries) put(w, e.anim.carried);
         if (holds) put(w, e.anim.held);
@@ -106,6 +106,8 @@ bool decode(const uint8_t* body, size_t n, EntityState* s, std::string* why) {
         e.anim.form = r.u16();
         e.anim.motion = r.u16();
         e.anim.action = r.u16();
+        e.anim.face = r.u8();
+        e.anim.face_holds = r.u8();
         e.activity.kind = r.u8();
         e.activity.mode = r.u8();
         e.photo_pose = r.u8();
@@ -199,7 +201,7 @@ std::vector<uint8_t> encode(const Position& p) {
     w.u32(p.seq).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.heading);
     const bool carries = p.anim.carried.any();
     w.u8(static_cast<uint8_t>((p.flags & ~(kPosCarries | kPosHolds)) | (carries ? kPosCarries : 0) | (p.hand_item ? kPosHolds : 0)));
-    w.u16(p.anim.form).u16(p.anim.motion).u16(p.anim.action).u8(p.anim.water);
+    w.u16(p.anim.form).u16(p.anim.motion).u16(p.anim.action).u8(p.anim.face).u8(p.anim.face_holds).u8(p.anim.water);
     put(w, p.anim.held);
     if (carries) put(w, p.anim.carried);
     if (p.hand_item) w.u16(p.hand_item);
@@ -219,6 +221,8 @@ bool decode(const uint8_t* body, size_t n, Position* p, std::string* why) {
     p->anim.form = r.u16();
     p->anim.motion = r.u16();
     p->anim.action = r.u16();
+    p->anim.face = r.u8();
+    p->anim.face_holds = r.u8();
     p->anim.water = r.u8();
     take(r, &p->anim.held);
     if (p->flags & kPosCarries) take(r, &p->anim.carried);
