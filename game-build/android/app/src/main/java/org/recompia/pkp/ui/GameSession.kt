@@ -28,14 +28,34 @@ object GameSession {
 
     /** GameActivity.onCreate (game process). */
     fun started(ctx: Context) {
+        runCatching { noteExit(ctx) }   // before the runtime moves the last log to pkp.log.prev
         val old = read(ctx)
-        write(ctx, JSONObject().put("start", System.currentTimeMillis()).put("failed", old?.optInt("failed") ?: 0)
+        write(ctx, JSONObject().put("start", System.currentTimeMillis()).put("pid", android.os.Process.myPid()).put("failed", old?.optInt("failed") ?: 0)
             .put("driver", runCatching { GpuDriver.current() != null }.getOrDefault(false)))
     }
 
     /** GameActivity.onDestroy when finishing (game process). */
     fun ended(ctx: Context) {
         read(ctx)?.let { write(ctx, it.put("end", System.currentTimeMillis())) }
+    }
+
+    /**
+     * Android's record of how the last game process ended (low memory, a signal, not responding), as one more line at the end of that
+     * session's log: a process the system kills cannot write a last line itself (#1680). Once per session; call it only when that
+     * process is gone. No tombstone text: the runtime's own signal handler writes the crash report, so Android has none to give.
+     */
+    @Synchronized
+    fun noteExit(ctx: Context) {
+        val j = read(ctx) ?: return
+        val pid = j.optInt("pid")
+        val start = j.optLong("start")
+        val done = File(ctx.filesDir, "exit-noted")   // its own file: session.json may already be the next session's
+        if (pid == 0 || runCatching { done.readText() }.getOrNull() == "$start") return
+        val exit = ctx.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(ctx.packageName, pid, 0)
+            .firstOrNull { it.processName == ctx.packageName + ":game" && it.timestamp >= start } ?: return
+        val log = logFile() ?: return
+        log.appendText("android: how the game process ended: " + exit.toString().replace('\n', ' ') + "\n")
+        done.writeText("$start")
     }
 
     fun gameRunning(ctx: Context): Boolean = ctx.getSystemService(ActivityManager::class.java).runningAppProcesses

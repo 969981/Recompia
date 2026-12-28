@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Android
+
+- The end of a game log now says how the game ended, for example that Android closed it because of low memory (#1680). The Logs page also lists the logs of earlier starts.
+
 ## 0.28.9
 
 **Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.

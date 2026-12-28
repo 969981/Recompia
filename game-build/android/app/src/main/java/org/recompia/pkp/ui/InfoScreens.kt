@@ -64,10 +64,13 @@ private fun flightFiles(): List<File> {
     return out
 }
 
+/** A log, or the runtime's log of an earlier start (pkp.log.prev, .prev2 ...: log.cpp launch_log). */
+private val LOG_NAME = Regex("""\.log(\.prev\d*)?$""")
+
 /** Every log of the runtime and of the app's jobs, newest first, then the flight recordings. */
 private fun logFiles(ctx: android.content.Context): List<File> =
     listOf(Paths.logsDir, File(ctx.filesDir, "logs"), Paths.dataRoot)
-        .flatMap { d -> d.listFiles()?.filter { it.isFile && (it.name.endsWith(".log") || it.name.endsWith(".txt") && it.name.contains("crash")) }.orEmpty() }
+        .flatMap { d -> d.listFiles()?.filter { it.isFile && (LOG_NAME.containsMatchIn(it.name) || it.name.endsWith(".txt") && it.name.contains("crash")) }.orEmpty() }
         .sortedByDescending { it.lastModified() }
         .take(12) + flightFiles()
 
