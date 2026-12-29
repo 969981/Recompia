@@ -11,15 +11,15 @@ import java.io.File
 object DeviceFacts {
     fun read(ctx: Context): PhoneDefaults.Facts {
         val kb = runCatching {
-            File("/proc/meminfo").readLines().filter { it.startsWith("MemTotal:") || it.startsWith("SwapTotal:") }
-                .sumOf { it.split(Regex("\\s+"))[1].toLong() }
-        }.getOrDefault(0L)
+            File("/proc/meminfo").readLines().map { it.split(Regex("\\s+")) }
+                .filter { it[0] == "MemTotal:" || it[0] == "SwapTotal:" }.associate { it[0] to it[1].toLong() }
+        }.getOrDefault(emptyMap())
         val turnip = GpuDriver.isAdreno() && (GpuDriver.hasIncluded(ctx) || runCatching { GpuDriver.current() }.getOrNull() != null)
         // the screen the app runs on, landscape (the game is landscape only): a foldable's inner or cover screen, whichever is open now
         val b = runCatching { ctx.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds }.getOrNull()
-        return PhoneDefaults.Facts(kb * 1024, glRenderer(), turnip,
+        return PhoneDefaults.Facts(kb.values.sum() * 1024, glRenderer(), turnip,
             ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE), ctx.cacheDir.absolutePath,
-            b?.let { maxOf(it.width(), it.height()) } ?: 0, b?.let { minOf(it.width(), it.height()) } ?: 0)
+            b?.let { maxOf(it.width(), it.height()) } ?: 0, b?.let { minOf(it.width(), it.height()) } ?: 0, (kb["MemTotal:"] ?: 0L) * 1024)
     }
 
     /**

@@ -6,6 +6,7 @@
 
 - **ZL** and **ZR** work on controllers whose triggers are plain buttons, such as a Pro Controller connected to an AYN Thor (#1675).
 - The end of a game log now says how the game ended, for example that Android closed it because of low memory (#1680). The Logs page also lists the logs of earlier starts.
+- Some tablets and phones with a Mali GPU, 12 GB of memory and a large swap file now get the smaller textures and shadows other 12 GB Mali phones already had, which save memory (#1680). Your own shadow choice in Settings stays.
 
 ## 0.28.9
 
