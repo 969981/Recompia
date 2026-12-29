@@ -17,6 +17,7 @@
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_followers.h"
+#include "world/server/pkp_world_room_count.h"
 #include "world/server/pkp_world_strength.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_players.h"
@@ -42,6 +43,7 @@ struct Seat {
     bool look_new = false;       // seating.look changed while the player sits here
     float target[3] = {}, heading = 0;
     bool idle = false;           // the player's own game counts it as standing idle
+    uint8_t emote = 0;           // active emote id reported by the player's game
     // game thread
     uint32_t applied_gen = 0;    // the seating whose look / place / UUID were applied (slot 0) or whose body was made (1..3)
     unsigned uuid_stage = 0;     // the stage load and seating the UUID was written in
@@ -262,13 +264,14 @@ void on_travel() {
     NXLOG_I(kTag, "bodies: area travel: %u bodies' targets and every seating's place forgotten (they name the old area)", n);
 }
 
-void drive(unsigned pm_slot, const float pos[3], float heading, bool idle) {
+void drive(unsigned pm_slot, const float pos[3], float heading, bool idle, uint8_t emote) {
     if (pm_slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
     Seat& s = g_seats[pm_slot];
     std::memcpy(s.target, pos, sizeof s.target);
     s.heading = heading;
     s.idle = idle;
+    s.emote = emote;
     s.have_target = s.target_new = true;
 }
 
@@ -303,23 +306,49 @@ void check_held(unsigned slot, Seat& s, uint64_t ch, const float next[3]) {
     std::memcpy(s.put, next, sizeof s.put);
 }
 
+// Game thread: mirror a seated player's current room into its body's native room-state block so follower AI sees when its leader goes indoors.
+void sync_room(::Ctx* c, unsigned slot, uint64_t ch, const float pos[3]) {
+    if constexpr (!L::kPlayerRoomState || !L::kPlayerRoomSet) return;
+    if (!guest::ok(ch + L::kPlayerRoomState, L::kPlayerRoomId + 1)) return;
+    uint32_t room = 0;
+    if (pos[0] >= L::kRoomBandX && pos[2] >= L::kRoomBandZ) {
+        for (uint32_t r = 1; r <= L::kRoomCountRooms; ++r) {
+            if (room_count::counted(g_base, r, slot)) {
+                room = r;
+                break;
+            }
+        }
+    }
+    const uint8_t cur = guest::rd<uint8_t>(ch + L::kPlayerRoomState + L::kPlayerRoomId);
+    if (cur == room) return;
+    guest::call(c, g_base + L::kPlayerRoomSet, ch + L::kPlayerRoomState, room, 0, 0, 0, guest::scratch(c));
+    NXLOG_I(kTag, "bodies: PM slot %u room state %u -> %u", slot, unsigned(cur), room);
+}
+
 // Game thread: each seated body to its player's newest position.
 void apply_targets(::Ctx* c) {
     for (unsigned i = 0; i < players::kSlots; ++i) {
         Seat& s = g_seats[i];
         float t[3], h;
         bool fresh, idle;
+        uint8_t emote = 0;
         {
             std::lock_guard<std::mutex> lk(g_mu);
             if (!s.have_target || !s.want || s.applied_gen != s.gen) continue;
             std::memcpy(t, s.target, sizeof t);
             h = s.heading;
             idle = s.idle;
+            emote = s.emote;
             fresh = s.target_new;
             s.target_new = false;
         }
         const uint64_t ch = players::in_slot(g_base, i);
         if (!ch) continue;
+        if (players::emote(ch) != emote) {
+            NXLOG_I(kTag, "bodies: PM slot %u emote %u -> %u", i, players::emote(ch), emote);
+            players::set_emote(ch, emote);
+        }
+        sync_room(c, i, ch, t);
         if (i == 0) {   // the server's own body has a movement controller: warp on a new position, and watch for server-logic drift
             float p[4] = {};
             players::position(ch, p);

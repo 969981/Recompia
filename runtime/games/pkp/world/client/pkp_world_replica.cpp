@@ -85,6 +85,7 @@ float g_own[3] = {}, g_own_head = 0;
 bool g_own_ok = false, g_own_air = false, g_own_idle = false;
 proto::Anim g_own_anim;                  // g_mu
 uint16_t g_own_hand = 0;                 // g_mu: the liquid it holds
+uint8_t g_own_emote = 0;                 // g_mu: active emote id
 constexpr double kLateRowSeconds = 2.0;  // rows for a despawned player that come this soon after its despawn are dropped
 std::map<uint32_t, double> g_despawned_s;   // g_mu: player entity id -> when its despawn came
 uint64_t g_rx_late_rows = 0;                // g_mu
@@ -747,7 +748,7 @@ void on_time(const proto::WorldTime& t) {
     g_time_new = true;
 }
 
-bool own_position(float pos[3], float* heading, bool* airborne, bool* idle, proto::Anim* anim, uint16_t* hand_item) {
+bool own_position(float pos[3], float* heading, bool* airborne, bool* idle, proto::Anim* anim, uint16_t* hand_item, uint8_t* emote) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_own_ok) return false;
     std::memcpy(pos, g_own, sizeof g_own);
@@ -756,6 +757,7 @@ bool own_position(float pos[3], float* heading, bool* airborne, bool* idle, prot
     *idle = g_own_idle;
     *anim = g_own_anim;
     *hand_item = g_own_hand;
+    if (emote) *emote = g_own_emote;
     return true;
 }
 
@@ -827,6 +829,9 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         g_own_anim = a;
         const players::Hand hand = players::hand(own);
         g_own_hand = hand.ok && hand.state == L::kHandHolds ? hand.item : 0;
+        const uint8_t em = players::emote(own);
+        if (em != g_own_emote) NXLOG_I(kTag, "replica: own player emote %u -> %u (action %u)", g_own_emote, em, a.action);
+        g_own_emote = em;
         g_own_ok = true;
     }
     if (!logic_off) return;   // the game's own logic still places this stage (the settle): nothing is driven yet

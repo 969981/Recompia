@@ -499,7 +499,7 @@ void TerminalClient::send_position(double now_s) {
     if (now_s - pos_s_ < 1.0 / kPositionHz) return;
     proto::Position p;
     bool air = false, idle = false;
-    if (!wc::replica::own_position(p.pos, &p.heading, &air, &idle, &p.anim, &p.hand_item)) return;
+    if (!wc::replica::own_position(p.pos, &p.heading, &air, &idle, &p.anim, &p.hand_item, &p.emote)) return;
     pos_s_ = now_s;
     p.seq = ++pos_seq_;
     const bool placed = wc::own_player::placed() && !wc::own_player::hazard_active();

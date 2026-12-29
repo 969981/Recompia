@@ -1010,6 +1010,7 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
         case proto::IntentType::TreeHit:
         case proto::IntentType::DailyFind:
         case proto::IntentType::TakeOut:
+        case proto::IntentType::RotomCd:
         case proto::IntentType::StoryNotice: break;   // logged where it runs
         case proto::IntentType::Talk: return talks::push(static_cast<unsigned>(slot), in);
         case proto::IntentType::Drop:
@@ -1174,7 +1175,7 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
     if (s.absent) {
         renew_ability_stream(s, "seat is back", !s.placed);   // not placed: it was put down elsewhere while it was silent
         s.absent = false;
-        bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle);
+        bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle, p.emote);
         entities::seat(static_cast<unsigned>(slot), true);
         followers::seat(static_cast<unsigned>(slot), s.uuid, s.name + " " + short_uuid(s.uuid));   // the restore gives its followers back
         NXLOG_I(kTag, "server: %s (slot %d) is back after %.1f s with no position: shown again at %.1f %.1f %.1f", s.name.c_str(), slot,
@@ -1184,7 +1185,7 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
         s.placed = true;
         if (s.travelling) travel_arrived(s);
         entities::seat(static_cast<unsigned>(slot), true);
-        bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle);
+        bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle, p.emote);
         followers::seat(static_cast<unsigned>(slot), s.uuid, s.name + " " + short_uuid(s.uuid));
         NXLOG_I(kTag, "server: %s (slot %d) is placed at %.1f %.1f %.1f heading %.2f (after %llu unplaced positions, %.1f s after its join); its body "
                       "and record follow it now",
@@ -1207,7 +1208,7 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
                 indoors ? "inside" : "outside", p.pos[0], p.pos[1], p.pos[2], indoors ? "stays at the door" : "follows it again");
     }
     if (!indoors && !dream::active(main_base_)) records::set_position(s.uuid, p.pos, p.heading);
-    bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle);
+    bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle, p.emote);
 }
 
 std::string Server::kick(const std::string& who) {

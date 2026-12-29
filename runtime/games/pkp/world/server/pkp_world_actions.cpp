@@ -257,6 +257,7 @@ Part intent_part(proto::IntentType t) {
         case proto::IntentType::TakeOut:
         case proto::IntentType::TreeHit: return Part::Items;
         case proto::IntentType::DailyFind: return Part::Quests;
+        case proto::IntentType::RotomCd:
         case proto::IntentType::StoryNotice: return Part::Talks;
         default: return Part::Base;
     }

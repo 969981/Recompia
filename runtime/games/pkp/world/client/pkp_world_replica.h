@@ -39,7 +39,7 @@ void game_frame(::Ctx* c, bool stage_up, bool logic_off, int member);
 void resident_gone(uint16_t chara, uint64_t actor);
 // Main thread: the own player's newest position, whether it is in the air and whether the game counts it as standing idle (false before the
 // stage is up).
-bool own_position(float pos[3], float* heading, bool* airborne, bool* idle, proto::Anim* anim, uint16_t* hand_item);
+bool own_position(float pos[3], float* heading, bool* airborne, bool* idle, proto::Anim* anim, uint16_t* hand_item, uint8_t* emote = nullptr);
 // H13: sorted alive (kind, key, actor_id) snapshot and wholesale replace for EntityState digest/resync.
 struct EntitySummary {
     proto::EntityKind kind = proto::EntityKind::Resident;

@@ -82,6 +82,16 @@ void stop() {
     g_moves.clear();
 }
 
+void push(unsigned slot, const float pos[3], float heading) {
+    if (!tunnel::active()) return;
+    Move m;
+    m.slot = slot;
+    for (int i = 0; i < 3; ++i) m.pos[i] = pos[i];
+    m.heading = heading;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_moves.push_back(m);
+}
+
 std::vector<Move> take() {
     std::lock_guard<std::mutex> lk(g_mu);
     return std::exchange(g_moves, {});

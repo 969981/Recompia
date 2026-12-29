@@ -35,7 +35,7 @@ void set_look(unsigned pm_slot, const std::vector<uint8_t>& look);   // main thr
 // has a movement controller that undoes SetPosition, G0.7) by the warp when the position moved more than kWarpUnits, then SetHeading.
 inline constexpr float kWarpUnits = 1.0f;
 // idle: the player's own game counts it as standing idle. The body of slots 1..3 carries that mark, as the game's own online record does it.
-void drive(unsigned pm_slot, const float pos[3], float heading, bool idle);
+void drive(unsigned pm_slot, const float pos[3], float heading, bool idle, uint8_t emote = 0);
 // Where that player's own game says the player stands, as last driven. false: not known (yet) in this area.
 bool driven_position(unsigned pm_slot, float out[3]);
 // P7: an area travel began: every body's target and every seating's place are forgotten (main thread).

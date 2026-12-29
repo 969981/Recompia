@@ -34,7 +34,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 92;   // 92: what a creature does at its machine. 91: what a player holds in its hand, and faces. 90: each creature's whole list of talks it offers, not one of them.
+inline constexpr uint16_t kProtocolVersion = 93;   // 93: a player's emote on Position, and Rotom's CD menu (IntentType::RotomCd). 92: what a creature does at its machine. 91: what a player holds in its hand, and faces. 90: each creature's whole list of talks it offers, not one of them.
                                                    // 89: a meal can ask the server to learn its move (story notice 101).
                                                    // 87: talk messages and choices can be written in each player's own language.
                                                    // 84: Hello includes shared mod versions and settings.
@@ -368,6 +368,7 @@ struct Position {        // client -> server, unreliable: u32 seq, 3 x f32 pos, 
     float heading = 0;
     uint8_t flags = 0;
     Anim anim;            // the sender's own player
+    uint8_t emote = 0;    // the player's active emote id (0 none)
     uint16_t hand_item = 0;   // the liquid it holds, 0: none
     float cam_pos[3] = {};
     float cam_dir[3] = {};
@@ -426,6 +427,8 @@ enum class IntentType : uint8_t {
     DailyFind = 23,     // this player took a daily find: menu = {its row, the item it saw in it, 0, 0}. The answer is the find's own event
     TakeOut = 24,       // a button of the PC's Get Items page: menu = {TakeOut | list << 8, index among the list's filled slots, the page's bag
                         // cell, the item word the player saw there (0: TakeOut::All)}. The answer's value: result | bag cell << 8 | pieces << 16
+    RotomCd = 25,       // Rotom's CD menu (0x86): menu[0] = op (1 SetSlot, 2 PlayCd) | slot << 8 | actor_id << 16,
+                        // menu[1] = 4-byte CD record (SetSlot) or cd_id | playing << 16 (PlayCd)
 };
 // StoryNotice's menu[0], the game's own numbers, and what the other values are.
 enum class StoryNoticeKind : uint32_t {

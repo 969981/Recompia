@@ -26,6 +26,7 @@
 #include "world/server/pkp_world_reservations.h"
 #include "world/server/pkp_world_scene_limits.h"
 #include "world/server/pkp_world_snapshot.h"
+#include "world/server/pkp_world_story_moves.h"
 #include "world/server/pkp_world_story_notices.h"
 #include "world/server/pkp_world_story_players.h"
 #include "world/server/pkp_world_talk_commands.h"
@@ -33,6 +34,7 @@
 #include "world/server/pkp_world_talk_photo.h"
 #include "world/server/pkp_world_talk_screen.h"
 #include "world/server/pkp_world_talk_window.h"
+#include "world/shared/pkp_world_party.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
 #include "world/shared/pkp_world_search.h"
@@ -635,9 +637,25 @@ int on_script(::Ctx* c, uint64_t, void*) {
     const uint32_t step = guest::rd<uint32_t>(track + L::kTrackStep);
     if (run == Run::Server || run == Run::Window) talk_screen::also_show(track, cmd);
     g_in_script = true;
+    const bool talk_warp = run == Run::Server && id == L::kTalkWarpCommand;
+    std::optional<party::AsOwnList> warp_party;
+    if (talk_warp) warp_party.emplace(g_base, t.slot);
     const uint64_t ret = run == Run::Screen ? talk_screen::run(c, track, cmd) : guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, cmd});
+    warp_party.reset();
     g_in_script = false;
     if (run == Run::Server && (ret & 0xff) != 1 && t.force.empty() && talk_commands::also_seen(id)) talk_screen::also_seen(track, cmd);
+    if (talk_warp && step > 0 && (ret & 0xff) == 0 && t.force.empty() && L::kTalkWarpState) {
+        const uint64_t ws = guest::deref(guest::deref(g_base + L::kTalkWarpState));
+        float pos[3]{}, yaw = 0;
+        if (ws && guest::read(ws + L::kTalkWarpPos, pos, sizeof pos) && guest::read(ws + L::kTalkWarpYaw, yaw)) {
+            story_moves::push(t.slot, pos, yaw);
+            NXLOG_I(kTag, "talks: talk %u command 0xa5 warped slot %u to %.0f %.0f %.0f, heading %.2f",
+                    t.id, t.slot, pos[0], pos[1], pos[2], yaw);
+        } else {
+            NXLOG_W(kTag, "talks: talk %u command 0xa5 finished without a readable warp target (ws=0x%llx)",
+                    t.id, static_cast<unsigned long long>(ws));
+        }
+    }
     if ((ret & 0xff) == 1 && std::find(std::begin(kSlowCommands), std::end(kSlowCommands), id) != std::end(kSlowCommands)) t.slow_s = now_s();
     const uint32_t to = guest::rd<uint32_t>(track + L::kTrackStep);
     const uint64_t trace = (track - r.at) << 40 ^ uint64_t{id} << 16 ^ uint64_t{to & 0xff} << 8 ^ (ret & 0xff) ^ (cmd & 0xffff) << 24;
