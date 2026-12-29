@@ -206,10 +206,12 @@ int spirv_limit_count(const std::vector<uint32_t>& in, const SpvCountLimit& limi
 // Compute variants (nvn_spirv_compute.cpp, game::ComputeVariant). spirv_retile: the workgroup made tx x ty when the module derives its
 // cell only as WorkgroupId * LocalSize + LocalInvocationId (x and y), with no other built-in, shared memory, barrier or subgroup
 // operation; *fx / *fy are the factors the dispatch's group counts grow by. spirv_vote_all_false: the module's one OpGroupNonUniformAll
-// becomes false (valid only where the caller knows the vote never holds for two lanes). Both: false and `out` untouched when the module
-// is not of that shape.
+// becomes false (valid only where the caller knows the vote never holds for two lanes). spirv_atomic_nonzero_guard: wraps relaxed global
+// Uniform/StorageBuffer 32-bit OpAtomicIAdd whose result is unused (or written only to a dead Function variable) in `if (val != 0)`,
+// bit-exact and avoiding redundant global atomic traffic when the addend is zero. False and `out` untouched when not of that shape.
 bool spirv_retile(const std::vector<uint32_t>& in, uint32_t tx, uint32_t ty, std::vector<uint32_t>& out, uint32_t* fx, uint32_t* fy);
 bool spirv_vote_all_false(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+bool spirv_atomic_nonzero_guard(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 
 // Uniform block reads at a computed offset (nvn_spirv_ubo_vec4.cpp). A vertex module's data[b >> 4][(b >> 2) & 3] gets its component as a
 // constant where the arithmetic proves it, and the words of one vec4 read in one block become one vec4 load: same values, fewer loads and no

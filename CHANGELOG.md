@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Android
+
+- Adreno phones: less GPU work for shadows, lighting and terrain, with the same picture. The first session after the update can stutter a little while shaders are prepared again.
+
 ## 0.28.10
 
 **Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.

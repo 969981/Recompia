@@ -35,10 +35,17 @@ struct ComputeEntry {
     int state = 0;                                   // 0 queued for an async thread, 1 being built, 2 done (pipe null: the build failed)
     VkPipeline pipe = VK_NULL_HANDLE;
 };
+struct ComputeVariantEntry {
+    int state = 0;                                   // 0 not started, 1 being built, 2 done
+    VkPipeline pipe = VK_NULL_HANDLE;
+    uint32_t fx = 1, fy = 1;
+};
 using ComputeKey = std::pair<uint64_t, VkPipelineLayout>;
+using ComputeVariantKey = std::tuple<uint64_t, VkPipelineLayout, int, uint32_t, uint32_t>;
 std::mutex g_compute_mu;
 std::condition_variable g_compute_cv;
 std::map<ComputeKey, ComputeEntry> g_compute;      // node based: an entry stays where it is while others are added
+std::map<ComputeVariantKey, ComputeVariantEntry> g_compute_variants;   // guarded by g_compute_mu, signalled via g_compute_cv
 std::atomic<uint64_t> g_cs_skipped{0}, g_cs_at_dispatch{0}, g_cs_prewarmed{0}, g_cs_background{0};
 nxrt::GaugeCounter g_compute_keys{"nvn.compute_pipeline_keys"};  // entries in g_compute
 
@@ -87,6 +94,26 @@ ComputeEntry& compute_entry_locked(const ShaderInfo* cs, const ProgLayout& layou
     return it->second;
 }
 
+bool cs_vote_on() {
+    static const bool on = config_get_bool("nvn", "cs_vote", device().limits_ext().subgroup_size >= 32);
+    return on;
+}
+
+// Build a VoteAllFalse compute variant ahead of play so the first dispatch never stalls.
+void compute_build_variant_ahead(const ShaderInfo* cs, const ProgLayout& layout) {
+    if (!cs || !cs_vote_on()) return;
+    const game::Render* gr = game::info().render;
+    if (!gr) return;
+    for (uint32_t i = 0; i < gr->cs_variant_count; ++i) {
+        if (cs->hash == gr->cs_variants[i].shader &&
+            gr->cs_variants[i].kind == game::ComputeVariantKind::VoteAllFalse) {
+            uint32_t fx = 1, fy = 1;
+            compute_variant_pipeline(cs, layout, static_cast<int>(game::ComputeVariantKind::VoteAllFalse), 0, 0, &fx, &fy);
+            return;
+        }
+    }
+}
+
 }  // namespace
 
 // A background build (async thread or prewarm worker): only when nobody built it or is building it. True: this call built it.
@@ -102,6 +129,7 @@ bool compute_build_bg(const ShaderInfo* cs, const ProgLayout& layout, bool prewa
     {
         NXFT("cs.build");
         p = create_compute(cs, layout);
+        if (p) compute_build_variant_ahead(cs, layout);
     }
     {
         std::lock_guard<std::mutex> lk(g_compute_mu);
@@ -121,6 +149,9 @@ void compute_shutdown() {
         for (auto& [k, e] : g_compute)
             if (e.pipe) vkDestroyPipeline(d, e.pipe, nullptr);
         g_compute.clear();
+        for (auto& [k, e] : g_compute_variants)
+            if (e.pipe) vkDestroyPipeline(d, e.pipe, nullptr);
+        g_compute_variants.clear();
     }
     g_compute_keys.sub(g_compute_keys.get());
 }
@@ -167,37 +198,83 @@ VkPipeline compute_pipeline(const ShaderInfo* cs, const ProgLayout& layout) {
 }
 
 VkPipeline compute_variant_pipeline(const ShaderInfo* cs, const ProgLayout& layout, int kind, uint32_t tx, uint32_t ty, uint32_t* fx, uint32_t* fy) {
-    struct Variant { VkPipeline pipe = VK_NULL_HANDLE; uint32_t fx = 1, fy = 1; };
-    static std::map<std::tuple<const ShaderInfo*, VkPipelineLayout, int, uint32_t, uint32_t>, Variant> variants;   // render thread only
-    const auto key = std::make_tuple(cs, layout.layout, kind, tx, ty);
-    auto it = variants.find(key);
-    if (it == variants.end()) {
-        Variant v;
-        const SpirvWords w = shader_words(cs);
-        std::vector<uint32_t> patched;
-        const bool ok = w && (kind == static_cast<int>(game::ComputeVariantKind::Retile) ? spirv_retile(*w, tx, ty, patched, &v.fx, &v.fy)
-                                                                                         : spirv_vote_all_false(*w, patched));
-        VkShaderModule m = ok ? pipeline_create_module(patched, cs->hash.c_str()) : VK_NULL_HANDLE;
-        if (m) {
-            const VkPipelineCache cache = pipeline_cache_handle();
-            VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-            ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-            ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-            ci.stage.pNext = subgroup32_info(VK_SHADER_STAGE_COMPUTE_BIT, kind == static_cast<int>(game::ComputeVariantKind::Retile)
-                                                                             ? uint64_t{tx} * ty : uint64_t{cs->local_size[0]} * cs->local_size[1] * cs->local_size[2]);
-            ci.stage.module = m;
-            ci.stage.pName = "main";
-            ci.layout = layout.layout;
-            if (vkCreateComputePipelines(vkdev(), cache, 1, &ci, nullptr, &v.pipe) != VK_SUCCESS) v.pipe = VK_NULL_HANDLE;
-            else pipeline_note_compute_created(false);
-        }
-        NXLOG_I(kTag, "compute variant %s of %s (%ux%u): %s", kind == static_cast<int>(game::ComputeVariantKind::Retile) ? "retile" : "vote",
-                cs->hash.c_str(), tx, ty, v.pipe ? "built" : ok ? "pipeline failed" : "module not of the expected shape");
-        it = variants.emplace(key, v).first;
+    if (!cs) {
+        if (fx) *fx = 1;
+        if (fy) *fy = 1;
+        return VK_NULL_HANDLE;
     }
-    *fx = it->second.fx;
-    *fy = it->second.fy;
-    return it->second.pipe;
+    const ComputeVariantKey key = std::make_tuple(compute_code_id(cs), layout.layout, kind, tx, ty);
+    ComputeVariantEntry* e = nullptr;
+    {
+        std::unique_lock<std::mutex> lk(g_compute_mu);
+        e = &g_compute_variants[key];
+        if (e->state == 2) {
+            if (fx) *fx = e->fx;
+            if (fy) *fy = e->fy;
+            return e->pipe;
+        }
+        if (e->state == 1) {
+            NXFT("cs.wait");
+            g_compute_cv.wait(lk, [&] { return e->state == 2; });
+            if (fx) *fx = e->fx;
+            if (fy) *fy = e->fy;
+            return e->pipe;
+        }
+        e->state = 1;
+    }
+    VkPipeline pipe = VK_NULL_HANDLE;
+    uint32_t vfx = 1, vfy = 1;
+    const SpirvWords w = shader_words(cs);
+    std::vector<uint32_t> patched, nz_words;
+    bool ok = false;
+    const char* label = "vote";
+    if (w) {
+        if (kind == static_cast<int>(game::ComputeVariantKind::Retile)) {
+            label = "retile";
+            ok = spirv_retile(*w, tx, ty, patched, &vfx, &vfy);
+        } else {
+            const bool vote_ok = spirv_vote_all_false(*w, patched);
+            const std::vector<uint32_t>& src = vote_ok ? patched : *w;
+            const bool nz_ok = device().properties().vendorID == 0x5143 && spirv_atomic_nonzero_guard(src, nz_words);
+            if (nz_ok) {
+                patched = std::move(nz_words);
+                label = "vote_nz";
+            }
+            ok = vote_ok || nz_ok;
+        }
+    }
+    VkShaderModule m = ok ? pipeline_create_module(patched, cs->hash.c_str()) : VK_NULL_HANDLE;
+    if (m) {
+        const VkPipelineCache cache = pipeline_cache_handle();
+        VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+        ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        ci.stage.pNext = subgroup32_info(VK_SHADER_STAGE_COMPUTE_BIT, kind == static_cast<int>(game::ComputeVariantKind::Retile)
+                                                                         ? uint64_t{tx} * ty : uint64_t{cs->local_size[0]} * cs->local_size[1] * cs->local_size[2]);
+        ci.stage.module = m;
+        ci.stage.pName = "main";
+        ci.layout = layout.layout;
+        const uint64_t tp0 = nxrt::hitch_ticks();
+        const VkResult cr = vkCreateComputePipelines(vkdev(), cache, 1, &ci, nullptr, &pipe);
+        if (nxrt::hitch_on_render_thread()) nxrt::hitch_phase_add(nxrt::kHpRenderPipeline, nxrt::hitch_ticks() - tp0);
+        pipeline_forget_module_id(m);
+        vkDestroyShaderModule(vkdev(), m, nullptr);
+        if (cr != VK_SUCCESS) pipe = VK_NULL_HANDLE;
+        else pipeline_note_compute_created(true);
+    }
+    NXLOG_I(kTag, "compute variant %s of %s (%ux%u): %s", label, cs->hash.c_str(), tx, ty,
+            pipe ? "built" : ok ? "pipeline failed" : "module not of the expected shape");
+    {
+        std::lock_guard<std::mutex> lk(g_compute_mu);
+        e->pipe = pipe;
+        e->fx = vfx;
+        e->fy = vfy;
+        e->state = 2;
+    }
+    g_compute_cv.notify_all();
+    if (fx) *fx = vfx;
+    if (fy) *fy = vfy;
+    return pipe;
 }
 
 bool compute_pipeline_done(const ShaderInfo* cs, const ProgLayout& layout) {
@@ -232,6 +309,7 @@ bool compute_build_ahead(const ShaderInfo* cs, uint64_t layout_key) {
     const ProgLayout* pl = cs ? prog_layout(st6) : nullptr;
     if (!pl || compute_layout_key(*pl) != layout_key) return false;    // the shader's descriptors changed since it was recorded
     compute_build_bg(cs, *pl, true);
+    compute_build_variant_ahead(cs, *pl);
     return true;
 }
 
