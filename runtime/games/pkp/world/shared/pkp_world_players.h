@@ -48,6 +48,8 @@ bool catch_up(::Ctx* c, uint64_t base, uint64_t actor, const float pos[3]);
 void set_transform(::Ctx* c, uint64_t base, uint64_t player, const float pos[3], float heading);
 // Any player, also one with input (its movement controller follows the warp, G0.7): moved to pos at once.
 void warp_to(::Ctx* c, uint64_t base, uint64_t player, const float pos[3]);
+// The same for a creature. Its walking plan in the save stays.
+void warp_creature(::Ctx* c, uint64_t base, uint64_t actor, const float pos[3]);
 // The heading only (the vtable's SetHeading).
 void set_heading(::Ctx* c, uint64_t player, float heading);
 // The body's per-frame step (kSetMovementStep): what the player's animation reads as "moving this much this frame" (P3-NOTES).
@@ -59,6 +61,7 @@ bool standing_idle(uint64_t player);
 void set_standing_idle(uint64_t player, bool idle);
 // The player's active emote id (0 none): copied to the server body so nearby creatures react and copy it.
 uint8_t emote(uint64_t player);
+uint8_t emote(::Ctx* c, uint64_t base, uint64_t player);
 void set_emote(uint64_t player, uint8_t id);
 // Its look: the kLookBytes of the look record its appearance component reads (empty when unreadable), and the same bytes written
 // there and loaded and built (kLookLoad(A, 0) + kLookApply). Records index = the component's kLookIndex.

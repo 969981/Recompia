@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.28.10
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- Buying from Alcremie and other sellers no longer stops in the middle of the talk. Version 0.28.9 caused this (#1705).
+- The Pokédex marks the right Pokémon as befriended. Version 0.28.9 marked wrong ones. The server takes the mark away again from Pokémon you have not seen yet (#1709, #1701).
+- Eevee's quest ends after the last of its friends is found, also in worlds where it was stuck (#1713).
+- Magnet Rise breaks and picks up blocks again (#1704).
+- Smearguru's step about going under water can be completed in co-op (#1699).
+- Pokémon that follow you home from a Dream Island arrive next to you, so they no longer lose their way and leave you (#1707).
+- Pokémon notice the player who is nearest to them. This is a part of what they need to bring you a thank-you gift (#1711). Please say in the issue whether the gifts come now.
+- The orange bubble over a Pokémon you have not met yet stays until you talk to it (#1710).
+- Pokémon and your character make their gestures in talks (#1706).
+- Pokémon near you copy your emotes. The change for this in 0.28.9 did not work (#1700).
+- The eyes of sleeping Pokémon close, and those of Pokémon that are awake open and blink (#1712, #1714, #1689).
+- The server log says what a player who joins is waiting for (#1708).
 
 ### Android
 

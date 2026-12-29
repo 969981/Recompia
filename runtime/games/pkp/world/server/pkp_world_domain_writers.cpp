@@ -14,6 +14,7 @@
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_domains.h"
 #include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_residents.h"
 #include "world/shared/pkp_world_trip.h"
 
 namespace nxrt::games::pkp::world::server::domain_writers {
@@ -156,10 +157,12 @@ void watch_town(double now_s) {
 }
 
 // Worlds that lost a creature's befriended dex bit stay grey in the Pokedex because the game only sets bit 0 during the meet talk.
-// Fill any missing bit 0 through the game's own setter (force=0 skips charas without a dex number, entries already set, and suppressed rows,
-// and never raises a popup or stamp). Only when an area is up: during a meeting the game sets the bit itself and shows the new entry.
+// Fill any missing bit 0 (and bit 1, seen, so the native bit0=>bit1 invariant holds) through the game's own setters (force=0 skips entries
+// without a dex number, entries already set, and suppressed rows, and never raises a popup or stamp). Only off Cloud Island when an area is up.
+// m_FriendOwn is indexed by chara = data_id + kSpawnCharaBias (4), whereas kCharaCreature (0x2ac7ec) takes data_id (1..1023).
 void sync_befriended_dex(::Ctx* c) {
     if (!L::kCharaCreature || !L::kDexSetters[0] || !g_base) return;
+    if (guest::call(c, g_base + L::kCloudIsland, 0) & 1) return;
     const uint64_t r = root();
     if (!r || !guest::ok(r + L::kFriendOwn, uint64_t{L::kFriendCount} * L::kFriendSize)) return;
     using UserId = std::array<uint64_t, 2>;
@@ -168,14 +171,16 @@ void sync_befriended_dex(::Ctx* c) {
     constexpr unsigned kSampleMax = 8;
     unsigned filled = 0;
     std::string sample;
-    for (uint32_t chara = 1; chara < L::kFriendCount; ++chara) {
+    for (uint32_t data_id = 1; data_id < 1024 && data_id + L::kSpawnCharaBias < L::kFriendCount; ++data_id) {
+        const uint32_t chara = data_id + L::kSpawnCharaBias;
         UserId parents{};
         if (!guest::read(r + L::kFriendOwn + uint64_t{chara} * L::kFriendSize + L::kFriendParents, parents) || parents == null_id) continue;
-        const uint32_t creature = static_cast<uint32_t>(guest::call(c, g_base + L::kCharaCreature, chara) & 0xffff);
+        const uint32_t creature = static_cast<uint32_t>(guest::call(c, g_base + L::kCharaCreature, data_id) & 0xffff);
         if (!creature || creature >= tried.size() || tried[creature]) continue;
         tried[creature] = true;
         const bool set = (guest::call(c, g_base + L::kDexSetters[0], creature, 0) & 1) != 0;
         if (!set) continue;
+        if (L::kDexSetters[1]) guest::call(c, g_base + L::kDexSetters[1], creature, 0);
         if (filled < kSampleMax) {
             if (!sample.empty()) sample += ", ";
             char buf[16];
@@ -187,6 +192,79 @@ void sync_befriended_dex(::Ctx* c) {
     if (filled)
         NXLOG_I(kTag, "domains: dex: set the missing befriended bit for %u creatures (%s%s)", filled, sample.c_str(),
                 filled > kSampleMax ? ", ..." : "");
+}
+
+// Clear bogus bit-0 (befriended) marks written by 0.28.9's off-by-4 sync_befriended_dex (#1709).
+// Provably safe: every native caller of kDexSetters[0] (0x3f5614 and 0x4d2e28) sets bit 1 (seen) alongside bit 0, whereas 0.28.9 called
+// only kDexSetters[0]. Thus (byte & 0x03) == 0x01 cannot come from native play. Runs right before sync_befriended_dex so any real friend
+// that somehow lacked bit 1 is immediately restored with both bits. Preserves bit 3 (hinted) and leaves (byte & 0x03) == 0x03 untouched.
+void clear_unseen_befriended_dex(::Ctx* c) {
+    if (!L::kDexHistory || !g_base) return;
+    if (guest::call(c, g_base + L::kCloudIsland, 0) & 1) return;
+    const uint64_t r = root();
+    if (!r || !guest::ok(r + L::kDexHistory, L::kDexHistoryCount)) return;
+    constexpr unsigned kSampleMax = 8;
+    unsigned cleared = 0;
+    std::string sample;
+    for (uint32_t dex = 1; dex < L::kDexHistoryCount; ++dex) {
+        const uint64_t addr = r + L::kDexHistory + dex;
+        const uint8_t b = guest::rd<uint8_t>(addr);
+        if ((b & 0x03u) != 0x01u) continue;
+        guest::wr<uint8_t>(addr, static_cast<uint8_t>(b & ~0x01u));
+        if (cleared < kSampleMax) {
+            if (!sample.empty()) sample += ", ";
+            char buf[16];
+            std::snprintf(buf, sizeof buf, "%u", dex);
+            sample += buf;
+        }
+        ++cleared;
+    }
+    if (cleared)
+        NXLOG_I(kTag, "domains: dex: cleared %u unseen befriended bit-0 marks from 0.28.9 (%s%s)", cleared, sample.c_str(),
+                cleared > kSampleMax ? ", ..." : "");
+}
+
+// Worlds stuck before patch 173 have all 8 Eeveelutions befriended, save+0x75f7d0 cleared to 0, and finale 3975 (0xf87) never run
+// (save+0x6ed4b9 bit 2 still 0). Restore save+0x75f7d0 to 0xf86 (3974, Sylveon) and queue it on live Eevee (chara 27) via the game's
+// own kBubbleClear + kTalkBubbleAdd (callback 0x76 -> 0x4f91a0, kind 3), just like 0x51dc40 does. Talking to Eevee then runs 0x4f91a0
+// (with patch 173), which queues finale 3975; completing 3975 runs 0x4f951c and sets 0x6ed4b9 bit 2 so nothing repeats.
+void recover_eevee_friends(::Ctx* c) {
+    if (!L::kEeveeFinaleFlag || !L::kEeveePendingTalk || !L::kBubbleClear || !L::kTalkBubbleAdd || !g_base) return;
+    if (guest::call(c, g_base + L::kCloudIsland, 0) & 1) return;
+    const uint64_t r = root();
+    if (!r || !guest::ok(r + L::kFriendOwn, uint64_t{L::kFriendCount} * L::kFriendSize)) return;
+    if (!guest::ok(r + L::kEeveeFinaleFlag, 1) || !guest::ok(r + L::kEeveePendingTalk, 2)) return;
+    if ((guest::rd<uint8_t>(r + L::kEeveeFinaleFlag) & 0x04u) != 0) return;   // finale 3975 already completed (0x4f951c)
+    if (guest::rd<uint16_t>(r + L::kEeveePendingTalk) != 0) return;          // a thank-you talk is already pending
+    using UserId = std::array<uint64_t, 2>;
+    const UserId null_id = guest::rd<UserId>(g_base + L::kNullUserId);
+    constexpr uint32_t kEeveeChara = 27;                                      // data_id 23 + kSpawnCharaBias (4)
+    constexpr uint32_t kEeveelutions[] = {79, 80, 81, 88, 89, 104, 105, 109}; // Vaporeon..Sylveon chara ids
+    auto befriended = [&](uint32_t chara) {
+        UserId parents{};
+        return guest::read(r + L::kFriendOwn + uint64_t{chara} * L::kFriendSize + L::kFriendParents, parents) && parents != null_id;
+    };
+    if (!befriended(kEeveeChara)) return;
+    for (uint32_t chara : kEeveelutions)
+        if (!befriended(chara)) return;
+    constexpr uint16_t kLastThanksTalk = 0x0f86u;   // 3974 (Sylveon), last of 0xf7f..0xf86
+    constexpr uint16_t kFinaleTalk = 0x0f87u;       // 3975, queued by 0x4f91a0 at end of 3967..3974
+    constexpr uint32_t kEeveeCallback = 0x76u;      // 118 -> 0x4f91a0
+    constexpr uint32_t kEeveeBubbleKind = 3u;
+    const uint64_t actor = residents::actor_of(g_base, kEeveeChara);
+    const uint64_t part = actor ? residents::talk_part(c, actor) : 0;
+    if (part && residents::offers_talk(part, kFinaleTalk)) return;            // 3975 already offered, wait for player
+    guest::wr<uint16_t>(r + L::kEeveePendingTalk, kLastThanksTalk);
+    bool queued_live = false;
+    if (part) {
+        guest::call(c, g_base + L::kBubbleClear, part, kEeveeBubbleKind);
+        const uint64_t sp = guest::scratch(c), sender = sp + 0x10;
+        guest::wr<uint16_t>(sender, 0xffffu);
+        guest::call_n<7>(c, g_base + L::kTalkBubbleAdd, {part, kLastThanksTalk, kEeveeCallback, kEeveeBubbleKind, 0, sender, 0}, sp);
+        queued_live = residents::offers_talk(part, kLastThanksTalk);
+    }
+    NXLOG_I(kTag, "domains: eevee: recovered stuck friends chain (all 8 befriended, finale unset, pending was 0): wrote 0x75f7d0=%u%s",
+            unsigned(kLastThanksTalk), part ? (queued_live ? ", queued on live Eevee" : ", NOT taken by live Eevee") : " (Eevee not in area)");
 }
 
 }  // namespace
@@ -228,7 +306,9 @@ void game_frame(::Ctx* c, bool stage_up, double now_s) {
     watch_town(now_s);
     if (g_dex_load != trip::area_loads()) {
         g_dex_load = trip::area_loads();
+        clear_unseen_befriended_dex(c);
         sync_befriended_dex(c);
+        recover_eevee_friends(c);
     }
 }
 

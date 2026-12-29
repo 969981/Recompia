@@ -29,6 +29,8 @@ proto::Held held(uint64_t player);
 bool show_held(::Ctx* c, uint64_t base, uint64_t player, const proto::Held& want);
 // The face of the actor's motion, set with the game's own function. True when it had another one.
 bool show_face(::Ctx* c, uint64_t base, uint64_t actor, const proto::Anim& want);
+// Eyelid mode (0 normal blink, 1 forced open, 2 forced closed), set with kActorEyeSet. True when changed.
+bool show_eye_mode(::Ctx* c, uint64_t base, uint64_t actor, uint8_t want_mode);
 // Whether another player is in water, as its own client's game has it. The body's bubble step reads it (terminal puppets). True when the
 // body had something else before.
 bool show_water(uint64_t player, bool in);

@@ -3,6 +3,7 @@
 # here fails the link of recompia-server; one the library no longer has fails the library's own link.
 pkp_challenge_own_record
 pkp_request_near
+pkp_resident_player
 pkp_server_bag_owner
 pkp_server_dug_find
 pkp_server_keep_storage_holder

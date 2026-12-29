@@ -101,6 +101,10 @@ unsigned g_cancel = 0;
 // The one window this module opened (its talk), 0 when none is up. The same slot also shows windows this player's own game opens (the undo
 // question of an ability); a Close or End from the server never closes one of those.
 uint32_t g_window = 0;
+uint64_t g_base = 0;
+std::vector<uint8_t> g_msg_image;          // server runner register image for the open message window (inline tag actor resolution)
+bool g_in_tag_actor = false;
+uint32_t g_tag_actor_logs = 0;
 std::optional<int32_t> g_before_use;       // the talk answers this player's use of an object: the last window's number before that use
 uint64_t g_held_body = 0;                  // the body whose busy byte and lock this module set
 bool g_set_busy = false, g_set_lock = false;
@@ -280,6 +284,23 @@ int expand_ours(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+// Resolves inline dialogue tag actor slots (<$motion>, <$comeff>, <$facial>, <$voicel>) against the server's runner registers while a
+// server talk window is open on an otherwise idle client lane 0 runner (#1706).
+int resolve_tag_actor(::Ctx* c, uint64_t, void*) {
+    if (g_in_tag_actor || !g_base || !g_window || g_msg_image.empty() || (c->x[0] & 0xff) != 0) return 0;
+    const uint64_t er = guest::deref(g_base + L::kEventRunners);
+    if (!er || !guest::ok(er, L::kRunnerNext + 4)) return 0;
+    if (guest::rd<uint32_t>(er + L::kRunnerNow) < L::kRunnerIdleFrom || guest::rd<uint32_t>(er + L::kRunnerNext) < L::kRunnerIdleFrom) return 0;
+    RunnerRegsScope regs(g_base, g_msg_image);
+    if (!regs.active) return 0;
+    g_in_tag_actor = true;
+    guest::call_n<2>(c, g_base + L::kTalkTagActor, {c->x[0], c->x[1]});
+    g_in_tag_actor = false;
+    if (++g_tag_actor_logs <= 40 && guest::ok(c->x[8], 2))
+        NXLOG_I(kTag, "talk: tag actor slot %u -> 0x%x (#%u)", static_cast<unsigned>(c->x[1]), guest::rd<uint16_t>(c->x[8]), g_tag_actor_logs);
+    return 1;
+}
+
 void close_window(::Ctx* c, uint64_t base, uint8_t mode, const char* why);
 
 // Which of the game's locks on the buttons of all screens are set.
@@ -376,6 +397,7 @@ bool show_message(::Ctx* c, uint64_t base, const proto::Present& p) {
         close_window(c, base, 0, "the window cannot take the next text");
         return false;
     }
+    g_msg_image = p.image;
     uint64_t win_ret = 0;
     if (up) win_ret = guest::call(c, base + L::kWinNext, 0, m, 0, 0, 0, sp);
     else if (p.mode == 2) win_ret = guest::call_nf<4, 1>(c, base + L::kWinOpenTimed, {0, m, 1, 1}, {L::kWinTimedSeconds}, nullptr, sp);
@@ -506,6 +528,7 @@ void close_window(::Ctx* c, uint64_t base, uint8_t mode, const char* why) {
     if (win(c, base, L::kWinUp)) guest::call(c, base + (mode ? L::kWinCloseStyle : L::kWinClose), 0);
     NXLOG_I(kTag, "talk: talk %u window closed (%s)", g_window, why);
     g_window = 0;
+    g_msg_image.clear();
 }
 
 // The lock of a running script by the game's own setter, which also hides the item bar, the ability wheel and the button hints.
@@ -582,6 +605,7 @@ void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why, bool keep_l
     }
     if (stage_up) close_window(c, base, 0, why);
     g_window = 0;   // an area that is gone took its windows along
+    g_msg_image.clear();
     if (keep_lock && body && body == g_held_body) {
         g_hud_until = 0;
     } else {
@@ -844,7 +868,11 @@ void send_ask(uint64_t base, uint16_t actor, proto::Intent in) {
 }
 }  // namespace
 
-void install(HookSet& hooks, uint64_t base) { hooks.add_entry(base + L::kTextExpand, &expand_ours); }
+void install(HookSet& hooks, uint64_t base) {
+    g_base = base;
+    hooks.add_entry(base + L::kTextExpand, &expand_ours);
+    if constexpr (L::kTalkTagActor != 0) hooks.add_entry(base + L::kTalkTagActor, &resolve_tag_actor);
+}
 
 void clear(const char* why) {
     std::lock_guard<std::mutex> lk(g_mu);

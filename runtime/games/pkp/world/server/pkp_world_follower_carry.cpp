@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "world/server/pkp_world_tunnel.h"
 #include "world/shared/pkp_world_party.h"
 #include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_residents.h"
 #include "world/shared/pkp_world_trip.h"
 
 namespace nxrt::games::pkp::world::server::follower_carry {
@@ -25,6 +27,7 @@ using proto::kTag;
 namespace L = layout;
 constexpr double kPlayerSeconds = 600.0;   // longer than any player may take to arrive
 constexpr double kInviteSeconds = 30.0;    // from the player's arrival to the creature following
+constexpr float kFollowsFrom = 500.f;          // world units (5 blocks): nearer than this it walks to its player by itself
 constexpr double kAskAgainSeconds = 1.0;   // the game's test may say no while the creature is busy
 constexpr unsigned kEveryFrames = 10;
 
@@ -161,6 +164,17 @@ bool hand_over(::Ctx* c, Carried& k, double t) {
         }
         const uint16_t leader = party::leader_of(c, g_base, creature);
         if (leader && (leader != own || (leader == player && listed))) {
+            // The arrival put it next to the server's own body. From far away it loses its way to the player and leaves it (#1707).
+            const uint64_t it = player == own ? 0 : residents::actor_by_id(g_base, creature), body = players::in_slot(g_base, k.slot);
+            float to[4] = {}, from[4] = {};
+            if (leader == player && it && players::position(body, to) && (to[0] || to[1] || to[2]) && players::position(it, from)) {
+                const float away = std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+                if (away > kFollowsFrom) {
+                    players::warp_creature(c, g_base, it, to);
+                    NXLOG_I(kTag, "followers: creature 0x%x (data %u) was %.1f blocks from the player of slot %u: put next to them at %.0f %.0f %.0f", creature,
+                            k.data, away / 100.f, k.slot, to[0], to[1], to[2]);
+                }
+            }
             NXLOG_I(kTag, "followers: creature 0x%x (data %u) of slot %u has the leader 0x%x now (before: 0x%x, on the player's list: %d), %.1f s after "
                           "the player's arrival, asked %u times", creature, k.data, k.slot, leader, before,
                     listed ? 1 : 0, t - k.here_s, k.asked);

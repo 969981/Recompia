@@ -40,7 +40,8 @@ EDITS = {
                         'server_event_visitor_300.py', 'server_bag_owner_300.py', 'server_talk_storage_300.py', 'server_why_300.py',
                         'server_story_warp_300.py', 'server_story_camera_300.py',
                         'server_dig_find_300.py', 'server_moments_300.py', 'server_request_near_300.py',
-                        'server_story_points_300.py'],
+                        'server_story_points_300.py', 'server_eevee_friends_300.py',
+                        'server_resident_player_300.py', 'coop_underwater_unlock_300.py'],
     'recompia-world': [
         'visitor_break_201.py', 'visitor_mode_store_diag_201.py', 'client_pc_ui_stores_201.py',
         'client_bag_remove_stores_201.py', 'client_tunnel_stores_201.py', 'client_ability_use_201.py', 'client_talk_offer_201.py',
@@ -51,7 +52,8 @@ EDITS = {
         'client_arrival_201.py', 'client_rain_start_201.py', 'client_gate_road_201.py', 'client_daily_find_201.py',
         'client_creature_models_300.py', 'client_event_ownership_300.py', 'client_move_learn_300.py',
         'client_host_questions_300.py', 'client_choice_marker_300.py', 'client_building_preview_300.py',
-        'client_rotom_cd_300.py', 'client_pc_link_play_300.py'],
+        'client_rotom_cd_300.py', 'client_pc_link_play_300.py',
+        'client_talk_tag_actor_300.py', 'coop_underwater_unlock_300.py'],
 }
 GAME_DIR = 'games/pkp/'
 RECORD = 'coop.json'

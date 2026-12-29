@@ -55,6 +55,13 @@ proto::Anim read(::Ctx* c, uint64_t base, uint64_t actor, bool player) {
         a.face = guest::rd<uint8_t>(actor + L::kActorFace);
         a.face_holds = guest::rd<uint8_t>(actor + L::kActorFace + L::kFaceHolds) & 1;
     }
+    if constexpr (L::kActorEyeClosure != 0) {
+        if (guest::ok(actor + L::kActorEyeClosure, 4) && guest::ok(actor + L::kActorBlinkTimer, 4)) {
+            const float timer = guest::rd<float>(actor + L::kActorBlinkTimer);
+            const float closure = guest::rd<float>(actor + L::kActorEyeClosure);
+            a.eye_mode = timer < 0.0f ? (closure > 0.5f ? 2 : 1) : 0;
+        }
+    }
     a.carried = carried(actor);
     a.held = held(actor);
     a.motion = motion_index(c, base, actor);
@@ -160,8 +167,22 @@ bool show_held(::Ctx* c, uint64_t base, uint64_t player, const proto::Held& want
 
 bool show_face(::Ctx* c, uint64_t base, uint64_t actor, const proto::Anim& want) {
     if constexpr (L::kActorFace == 0) return false;
-    if (!guest::ok(actor + L::kActorFace, L::kFaceHolds + 1) || guest::rd<uint8_t>(actor + L::kActorFace) == want.face) return false;
+    if (!guest::ok(actor + L::kActorFace, L::kFaceHolds + 1)) return false;
+    const uint8_t have = guest::rd<uint8_t>(actor + L::kActorFace);
+    const uint8_t have_holds = guest::rd<uint8_t>(actor + L::kActorFace + L::kFaceHolds) & 1;
+    if (have == want.face && have_holds == (want.face_holds & 1)) return false;
     guest::call(c, base + L::kFaceSet, actor, want.face, want.face_holds);
+    return true;
+}
+
+bool show_eye_mode(::Ctx* c, uint64_t base, uint64_t actor, uint8_t want_mode) {
+    if constexpr (L::kActorEyeSet == 0) return false;
+    if (want_mode > 2 || !guest::ok(actor + L::kActorEyeClosure, 4) || !guest::ok(actor + L::kActorBlinkTimer, 4)) return false;
+    const float timer = guest::rd<float>(actor + L::kActorBlinkTimer);
+    const float closure = guest::rd<float>(actor + L::kActorEyeClosure);
+    const uint8_t have_mode = timer < 0.0f ? (closure > 0.5f ? 2 : 1) : 0;
+    if (have_mode == want_mode) return false;
+    guest::call(c, base + L::kActorEyeSet, actor + L::kActorOffAnimPlay, actor, want_mode);
     return true;
 }
 

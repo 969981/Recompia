@@ -22,6 +22,7 @@ namespace L = layout;
 // The last face asked for. A body that has another one all the same (from a motion of this game's own) is asked once a second.
 struct Face {
     int last = -1;
+    int eye_last = -1;
     double at = 0;
 };
 struct ResAnim {
@@ -61,12 +62,18 @@ uint64_t g_res_motion_plays = 0, g_res_motion_refused = 0;
 
 // A motion played by its index leaves the face of the one before: creatures slept with open eyes or stood with closed ones (#1640, #1664).
 void face(::Ctx* c, const char* who, unsigned number, uint64_t actor, Face& f, const proto::Anim& want, double t) {
+    static uint32_t eye_lines = 0;   // game thread
+    if (want.eye_mode != f.eye_last || t - f.at >= kFaceRetrySeconds) {
+        f.eye_last = want.eye_mode;
+        if (anim::show_eye_mode(c, g_base, actor, want.eye_mode) && (++eye_lines <= 200 || eye_lines % 100 == 0))
+            NXLOG_I(kTag, "remote anim: %s %u eye_mode -> %u with motion %u (face %u, line %u)", who, number, want.eye_mode, want.motion, want.face, eye_lines);
+    }
     if (want.face == f.last && t - f.at < kFaceRetrySeconds) return;
     f.last = want.face;
     f.at = t;
     static uint32_t lines = 0;   // game thread
     if (anim::show_face(c, g_base, actor, want) && (++lines <= 200 || lines % 100 == 0))
-        NXLOG_I(kTag, "remote anim: %s %u has face %u with motion %u (holds %u, line %u)", who, number, want.face, want.motion, want.face_holds, lines);
+        NXLOG_I(kTag, "remote anim: %s %u has face %u with motion %u (holds %u, eye %u, line %u)", who, number, want.face, want.motion, want.face_holds, want.eye_mode, lines);
 }
 
 // Lines about creatures in a talk have their own limit: the general one is used up long before the first talk.
@@ -129,6 +136,7 @@ void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, boo
         return;
     }
     const bool fresh = want.motion != r.motion;
+    if (talks && !fresh) return;   // keep client-triggered inline talk gestures (<$motion>) instead of replaying the server's unchanged idle
     if (!fresh && t - r.motion_s < kMotionReplaySeconds) return;
     r.motion = want.motion;
     r.motion_s = t;
