@@ -505,6 +505,13 @@ static VkShaderModule create_module(const std::vector<uint32_t>& words, const ch
         code = &unlooped;
         NXLOG_D(kTag, "unloop_two_stage: shader %s", what ? what : "?");
     }
+    // Vertex shader integer division chains and 8/16-byte aligned uniform reads (spirv_vs_gbuf_passes), on Adreno only (vendor 0x5143).
+    // Every other GPU keeps its words, and with them its driver cache.
+    std::vector<uint32_t> vs_gbuf;
+    if (device().properties().vendorID == 0x5143 && spirv_vs_gbuf_passes(*code, vs_gbuf)) {
+        code = &vs_gbuf;
+        NXLOG_D(kTag, "vs_gbuf_passes: shader %s: %zu words", what ? what : "?", vs_gbuf.size());
+    }
     // [nvn] ballot_fix: NVN's warp-aggregated atomic counters made per lane (spirv_ballot_per_lane). After some lanes have returned,
     // their ballot(true) can stop NVIDIA GPUs for good (device lost; the parent project #12, #21, #22 on RTX 50, D-1 on an RTX 3050 Laptop).
     // auto (default): NVIDIA (vendor 0x10de) only, as the parent project; the rewrite assumes 32-lane subgroups. on: any GPU. off: never.
@@ -673,6 +680,12 @@ static bool adreno_fragment_words(const ShaderInfo& s, const std::vector<uint32_
     return true;
 }
 
+static void discard_module(VkShaderModule m) {
+    if (!m) return;
+    pipeline_forget_module_id(m);
+    vkDestroyShaderModule(vkdev(), m, nullptr);
+}
+
 VkShaderModule shader_module(const ShaderInfo* s) {
     if (!s) return VK_NULL_HANDLE;
     {
@@ -680,20 +693,24 @@ VkShaderModule shader_module(const ShaderInfo* s) {
         auto it = g_modules.find(s);
         if (it != g_modules.end()) return it->second;
     }
-    const SpirvWords w = shader_words(s);      // read and rewritten outside the lock: a large shader takes milliseconds, and draws look up modules
+    const SpirvWords w = shader_words(s);      // read, rewritten, and compiled outside g_module_mu so draws never wait on shader passes
     std::vector<uint32_t> cheaper;
     const bool rewritten = w && adreno_fragment_words(*s, *w, cheaper);
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (auto it = g_modules.find(s); it != g_modules.end()) return it->second;      // another thread was faster
     VkShaderModule m = w ? create_module(rewritten ? cheaper : *w, s->hash.c_str()) : VK_NULL_HANDLE;
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_modules.find(s); it != g_modules.end()) {
+        discard_module(m);
+        return it->second;
+    }
     g_modules[s] = m;
     return m;
 }
 
-static const std::pair<VkShaderModule, uint32_t>& xfb_variant(const ShaderInfo* vs) {
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    auto it = g_xfb_mod.find(vs);
-    if (it != g_xfb_mod.end()) return it->second;
+static std::pair<VkShaderModule, uint32_t> xfb_variant(const ShaderInfo* vs) {
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (auto it = g_xfb_mod.find(vs); it != g_xfb_mod.end()) return it->second;
+    }
     std::vector<uint32_t> patched;
     std::vector<SpvXfbOutput> lay;
     uint32_t stride = 0;
@@ -706,6 +723,11 @@ static const std::pair<VkShaderModule, uint32_t>& xfb_variant(const ShaderInfo* 
         NXLOG_I(kTag, "%s: transform feedback variant, %u bytes per vertex:%s", vs->hash.c_str(), stride, desc.c_str());
     } else {
         NXLOG_W(kTag, "%s: no transform feedback variant could be made (no Location outputs?)", vs->hash.c_str());
+    }
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_xfb_mod.find(vs); it != g_xfb_mod.end()) {
+        discard_module(m);
+        return it->second;
     }
     return g_xfb_mod.emplace(vs, std::make_pair(m, stride)).first->second;
 }
@@ -731,10 +753,12 @@ static VkShaderModule no_shadow_blur_module(const ShaderInfo* fs) {
     const bool variant = w && has_shadow_dref(*w);
     std::vector<uint32_t> cheaper;
     const bool rewritten = variant && adreno_fragment_words(*fs, *w, cheaper);
-    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : shader_module(fs);
+    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : *w, fs->hash.c_str(), false) : shader_module(fs);
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (const auto it = g_no_shadow_blur.find(fs); it != g_no_shadow_blur.end()) return it->second.first;
-    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : *w, fs->hash.c_str(), false) : fallback;
+    if (const auto it = g_no_shadow_blur.find(fs); it != g_no_shadow_blur.end()) {
+        if (variant) discard_module(m);
+        return it->second.first;
+    }
     g_no_shadow_blur[fs] = {m, variant};
     return m;
 }
@@ -749,13 +773,15 @@ static VkShaderModule no_output_module(const ShaderInfo* fs, bool no_blur) {
     const SpirvWords w = shader_words(fs);
     const bool variant = w && spirv_outputs_to_private(*w, patched);
     const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
-    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : (no_blur ? no_shadow_blur_module(fs) : shader_module(fs));
+    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur)
+                                     : (no_blur ? no_shadow_blur_module(fs) : shader_module(fs));
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (auto it = g_no_out.find(key); it != g_no_out.end()) return it->second.first;
-    const std::pair<VkShaderModule, bool> e = variant ? std::make_pair(create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur), true)
-                                                      : std::make_pair(fallback, false);
-    g_no_out[key] = e;
-    return e.first;
+    if (auto it = g_no_out.find(key); it != g_no_out.end()) {
+        if (variant) discard_module(m);
+        return it->second.first;
+    }
+    g_no_out[key] = {m, variant};
+    return m;
 }
 
 bool texture_scales_are_one() { return render_scale() == 1.0f && shadow_map_scale_now() == 1.0f; }
@@ -786,9 +812,12 @@ static VkShaderModule unscaled_module(const ShaderInfo* fs, VkShaderModule base,
     const SpirvWords w = fs->refl.uses_support_buffer ? shader_words(fs) : SpirvWords{};
     const bool variant = w && spirv_unscaled_fetch(*w, patched);
     const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (const auto it = g_unscaled.find(key); it != g_unscaled.end()) return it->second ? it->second : base;
     const VkShaderModule m = variant ? create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur) : VK_NULL_HANDLE;
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (const auto it = g_unscaled.find(key); it != g_unscaled.end()) {
+        discard_module(m);
+        return it->second ? it->second : base;
+    }
     g_unscaled[key] = m;
     return m ? m : base;
 }
@@ -805,9 +834,12 @@ static VkShaderModule hdr_fragment_module(const ShaderInfo* fs, VkShaderModule b
     const SpirvWords w = shader_words(fs);
     const bool variant = w && extras::hdr_tonemap_variant(*w, fs->hash, patched);
     const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (auto it = g_hdr_frag.find(key); it != g_hdr_frag.end()) return it->second ? it->second : base;
     const VkShaderModule m = variant ? create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur) : VK_NULL_HANDLE;
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_hdr_frag.find(key); it != g_hdr_frag.end()) {
+        discard_module(m);
+        return it->second ? it->second : base;
+    }
     g_hdr_frag[key] = m;
     return m ? m : base;
 }
@@ -828,15 +860,17 @@ static VkShaderModule dual_source_module(const ShaderInfo* fs, bool no_blur) {
     const SpirvWords w = shader_words(fs);
     const bool variant = w && spirv_dual_source_output(*w, patched);
     const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
-    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : (no_blur ? no_shadow_blur_module(fs) : shader_module(fs));
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (auto it = g_dual_src.find(key); it != g_dual_src.end()) return it->second.first;
     VkShaderModule m = VK_NULL_HANDLE;
     if (variant) {
         m = create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur);
     } else {
         NXLOG_W(kTag, "%s: dual-source blending is on but the fragment shader has no second output; the unpatched module is used", fs->hash.c_str());
-        m = fallback;
+        m = no_blur ? no_shadow_blur_module(fs) : shader_module(fs);
+    }
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_dual_src.find(key); it != g_dual_src.end()) {
+        if (variant) discard_module(m);
+        return it->second.first;
     }
     g_dual_src[key] = {m, variant};
     return m;
@@ -872,40 +906,47 @@ static VkShaderModule producer_module(const ShaderInfo* producer, const ShaderIn
     std::vector<uint32_t> id;
     for (const SpvOutputSlot& m : missing) id.push_back(m.location * 4 + static_cast<uint32_t>(m.type));
     for (const SpvIntSlot& n : ints) id.push_back(0x80000000u | (n.location * 2 + (n.is_signed ? 1u : 0u)));
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    auto it = g_variants.find({producer, id});
-    if (it != g_variants.end()) return it->second;
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (auto it = g_variants.find({producer, id}); it != g_variants.end()) return it->second;
+    }
     VkShaderModule m = VK_NULL_HANDLE;
+    bool owned = false;
     const SpirvWords own = shader_words(producer);
-    if (!own) {
-        g_variants[{producer, id}] = VK_NULL_HANDLE;
-        return VK_NULL_HANDLE;
-    }
-    std::vector<uint32_t> base_words;
-    const std::vector<uint32_t>* words = own.get();
-    if (!ints.empty()) {
-        // integer vertex attributes: the shader gets the raw bits the console delivers (nvn_spirv_patch.h)
-        if (!spirv_int_attributes(*own, ints, base_words)) {
-            NXLOG_E(kTag, "%s: the integer vertex attributes could not be patched in; draws with this shader are skipped", producer->hash.c_str());
-            g_variants[{producer, id}] = VK_NULL_HANDLE;
-            return VK_NULL_HANDLE;
+    if (own) {
+        std::vector<uint32_t> base_words;
+        const std::vector<uint32_t>* words = own.get();
+        bool ok = true;
+        if (!ints.empty()) {
+            // integer vertex attributes: the shader gets the raw bits the console delivers (nvn_spirv_patch.h)
+            if (!spirv_int_attributes(*own, ints, base_words)) {
+                NXLOG_E(kTag, "%s: the integer vertex attributes could not be patched in; draws with this shader are skipped", producer->hash.c_str());
+                ok = false;
+            } else {
+                words = &base_words;
+            }
         }
-        words = &base_words;
-        if (missing.empty()) {
-            m = create_module(base_words, producer->hash.c_str());
-            g_variants[{producer, id}] = m;
-            return m;
+        if (ok && missing.empty()) {
+            m = create_module(*words, producer->hash.c_str());
+            owned = true;
+        } else if (ok) {
+            std::vector<uint32_t> patched;
+            // a passthrough geometry shader: the hardware forwards the attributes of the input vertices, the translation has no code for it
+            const bool pass = producer->stage == ShaderStage::Geometry && spirv_gs_passthrough(*words, missing, patched);
+            if (pass || spirv_add_outputs(*words, missing, patched)) {
+                m = create_module(patched, producer->hash.c_str());
+                owned = true;
+                NXLOG_D(kTag, "%s: %zu outputs added for the next stage%s", producer->hash.c_str(), missing.size(), pass ? " (copied from the input vertices)" : "");
+            } else {
+                NXLOG_W(kTag, "%s: the %zu varyings the next stage reads could not be added; the unpatched module is used", producer->hash.c_str(), missing.size());
+                m = shader_module(producer);
+            }
         }
     }
-    std::vector<uint32_t> patched;
-    // a passthrough geometry shader: the hardware forwards the attributes of the input vertices, the translation has no code for it
-    const bool pass = producer->stage == ShaderStage::Geometry && spirv_gs_passthrough(*words, missing, patched);
-    if (pass || spirv_add_outputs(*words, missing, patched)) {
-        m = create_module(patched, producer->hash.c_str());
-        NXLOG_D(kTag, "%s: %zu outputs added for the next stage%s", producer->hash.c_str(), missing.size(), pass ? " (copied from the input vertices)" : "");
-    } else {
-        NXLOG_W(kTag, "%s: the %zu varyings the next stage reads could not be added; the unpatched module is used", producer->hash.c_str(), missing.size());
-        m = shader_module(producer);
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_variants.find({producer, id}); it != g_variants.end()) {
+        if (owned) discard_module(m);
+        return it->second;
     }
     g_variants[{producer, id}] = m;
     return m;

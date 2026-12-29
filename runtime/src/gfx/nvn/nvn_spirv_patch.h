@@ -226,6 +226,11 @@ bool spirv_ubo_bounds(const std::vector<uint32_t>& in, std::vector<uint32_t>& ou
 // where any part of that is not proven.
 bool spirv_unloop_two_stage(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 
+// Vertex shader passes for Adreno (nvn_spirv_vs_gbuf.cpp): fuses branch diamonds as prep, collapses reciprocal integer division chains,
+// and widens 8/16-byte aligned uniform block reads into whole vec4 loads. Commits only when division collapse or UBO widening fires,
+// leaving diamond-only modules untouched. False (out untouched) for another stage or when neither pass fires.
+bool spirv_vs_gbuf_passes(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+
 // The translator's texelFetch and textureSize helpers without the render scale (nvn_spirv_unscaled.cpp), for draws whose texture scales are all 1:
 // the same results, and the driver drops the scale's load and the scaled paths. False (out untouched) when the module has no such helper.
 bool spirv_unscaled_fetch(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
