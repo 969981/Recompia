@@ -18,6 +18,7 @@
 #include "nxrt/log.h"
 #include "ui/pkp_screens.h"
 #include "world/client/pkp_world_apply.h"
+#include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_container.h"
 #include "world/shared/pkp_world_players.h"
@@ -97,6 +98,7 @@ constexpr Screen kScreens[] = {
     {0x60, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x61, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x62, false, false, 0, L::kEventCamRestore, "the event camera"},
+    {0x63, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x64, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0xb9, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0xdf, false, false, 0, L::kEventCamRestore, "the event camera"},   // looks itself whether its creature is here
@@ -878,6 +880,16 @@ void see(::Ctx* c, const proto::Present& p) {
     g_seen_event = event_of(p);
     NXLOG_I(kTag, "talk screen: command 0x%x of talk %u, event %u: run at once, first argument 0x%x, returned %llu%s", p.command, p.talk, g_seen_event,
             first, static_cast<unsigned long long>(result), result == 1 ? " (it wants more calls and gets none)" : "");
+    if (p.command == proto::kHoldsItem || p.command == proto::kDropsHeld) {
+        if (const uint64_t own = players::in_slot(g_base, 0)) {
+            const uint64_t comp = own + L::kActorOffModelPostB;
+            const unsigned ready = (L::kHeldReady && guest::ok(comp + L::kHeldReady, 1)) ? guest::rd<uint8_t>(comp + L::kHeldReady) : 0xffu;
+            const unsigned mode = guest::ok(own + L::kPlayerPickupStateOff, 1) ? guest::rd<uint8_t>(own + L::kPlayerPickupStateOff) : 0xffu;
+            const proto::Held h = anim::held(own);
+            NXLOG_I(kTag, "talk screen: held diag (cmd 0x%x): own motion=%u action=%u mode=%u ready=%u held=(kind %u slot %u id %u)",
+                    p.command, anim::motion_index(c, g_base, own), anim::action(own), mode, ready, h.kind, h.slot, h.id);
+        }
+    }
 }
 
 // What the game itself puts back when an event ends: who faded away is seen again, the script's sound mix is let go, its light goes off and

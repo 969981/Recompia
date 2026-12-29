@@ -286,6 +286,10 @@ void apply(::Ctx* c, const proto::IntentAnswer& a) {
     }
     if (a.type == proto::IntentType::Buy && a.seq == g_late.seq) return late_buy(a);
     if (a.type == proto::IntentType::TakeOut && a.seq == g_take.seq) return answer_take_out(c, a);
+    if (a.type == proto::IntentType::RotomCd) {
+        NXLOG_I(kTag, "menu: rotom-cd %u %s: %s", a.seq, a.ok ? "done" : "refused", a.why.c_str());
+        return;
+    }
     if (a.type == proto::IntentType::Stamp) {
         const bool pressed = g_stamp.seq && a.seq == g_stamp.seq;
         NXLOG_I(kTag, "menu: stamp card: %u %s%s: %s", a.seq, a.ok ? "done" : "refused", pressed ? "" : " (no screen waits for it)", a.why.c_str());
@@ -431,8 +435,36 @@ bool take_out(::Ctx* c, proto::TakeOut button) {
     return false;
 }
 
+bool rotom_cd(const ::Ctx* c, uint32_t op) {
+    if (!tunnel::active() || op < 1 || op > 2) return false;
+    const uint64_t part = c->x[0];
+    const uint32_t slot = static_cast<uint32_t>(c->x[1]) & 0xffu;
+    if (!part || !guest::ok(part, 16) || slot >= 4) return false;
+    const uint16_t actor_id = guest::rd<uint16_t>(part + 8);
+    if (!actor_id) return false;
+    uint32_t payload = 0;
+    if (op == 1) {
+        const uint64_t src = c->x[2];
+        if (!src || !guest::ok(src, 4)) return false;
+        payload = guest::rd<uint32_t>(src);
+    } else if (op == 2) {
+        payload = (static_cast<uint32_t>(c->x[2]) & 0xffffu) | ((static_cast<uint32_t>(c->x[3]) & 1u) << 16);
+    }
+    proto::Intent in;
+    in.type = proto::IntentType::RotomCd;
+    in.menu[0] = op | (slot << 8) | (uint32_t{actor_id} << 16);
+    in.menu[1] = payload;
+    const uint32_t seq = input::queue_intent(in);
+    NXLOG_I(kTag, "menu: rotom-cd %u asked of the server (op=%u actor=0x%x slot=%u payload=0x%x)", seq, op, actor_id, slot, payload);
+    return true;
+}
+
 }  // namespace nxrt::games::pkp::world::terminal::menu
 
 extern "C" bool pkp_take_out(Ctx* c, uint32_t button) {
     return nxrt::games::pkp::world::terminal::menu::take_out(c, static_cast<nxrt::games::pkp::world::proto::TakeOut>(button));
+}
+
+extern "C" bool pkp_client_rotom_cd(const Ctx* c, uint32_t op) {
+    return nxrt::games::pkp::world::terminal::menu::rotom_cd(c, op);
 }

@@ -55,6 +55,25 @@ uint8_t open_request(uint64_t manager, uint16_t actor_id, const States& now) {
 
 uint16_t scene(uint64_t part) { return guest::rd<uint16_t>(part + L::kTalkBubbleScene); }
 
+// The game's offer step only changes the bubble of a request that has a second one, which most do not: it expects the one the start of the
+// offer put there. That start also moves the record and tells the game's lists, which is the server's part, so here only its bubble.
+void show_offer(::Ctx* c, uint64_t part, uint8_t id) {
+    if (!L::kBubbleShow) return;
+    const uint64_t tables = guest::deref(g_base + L::kTables), root = guest::deref(g_base + L::kSaveRoot);
+    const uint64_t none = guest::deref(g_base + L::kNoCreature);
+    const uint64_t row = tables ? guest::table_lookup<2>(c, guest::rd<uint64_t>(tables + L::kUniqueRows), id) : 0;
+    const uint64_t data = row ? guest::rd<uint64_t>(row + L::kUniqueRowData) : 0;
+    if (!data || !root || !none) return;
+    const auto valid = [](uint16_t s) { return s && s <= L::kTalkSceneMax; };
+    uint16_t offer = guest::rd<uint16_t>(data + L::kUniqueRowOffer);
+    const uint16_t other = guest::rd<uint16_t>(data + L::kUniqueRowOtherOffer);
+    if (valid(other) && (guest::rd<uint8_t>(root + L::kSaveUniqueRequests + id * 4u + 3) & L::kUniqueOtherOffer)) offer = other;
+    if (!valid(offer)) return;
+    const uint64_t sp = guest::scratch(c), about = sp + 0x10;
+    guest::wr<uint16_t>(about, guest::rd<uint16_t>(none));
+    guest::call_n<6>(c, g_base + L::kBubbleShow, {part, offer, 0, L::kBubbleKindRequest, about, 0}, sp);
+}
+
 // The creature's bubble as its requests' records say now.
 void refresh(::Ctx* c, uint64_t manager, uint16_t actor_id, const States& now) {
     const uint64_t own = parts(c, actor_id), part = own + L::kTalkPart;
@@ -79,6 +98,7 @@ void refresh(::Ctx* c, uint64_t manager, uint16_t actor_id, const States& now) {
     const uint8_t open = open_request(manager, actor_id, now), had = guest::rd<uint8_t>(own + L::kRequestPartId);
     *reinterpret_cast<uint8_t*>(own + L::kRequestPartId) = open;   // the offer step shows nothing for a creature without one
     if (open) guest::call(c, g_base + (now[open] == kOffered ? L::kRequestOfferBubble : L::kRequestTakenBubble), manager, manager + open * L::kUniqueSlotSize);
+    if (open && now[open] == kOffered && !scene(part)) show_offer(c, part, open);
     NXLOG_I(kTag, "request bubbles: creature 0x%x: open request %u -> %u, scene %u -> %u, %u others cleared", actor_id, had, open, was, scene(part), others);
 }
 

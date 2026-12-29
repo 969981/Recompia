@@ -202,7 +202,7 @@ std::vector<uint8_t> encode(const Position& p) {
     w.u32(p.seq).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.heading);
     const bool carries = p.anim.carried.any();
     w.u8(static_cast<uint8_t>((p.flags & ~(kPosCarries | kPosHolds)) | (carries ? kPosCarries : 0) | (p.hand_item ? kPosHolds : 0)));
-    w.u16(p.anim.form).u16(p.anim.motion).u16(p.anim.action).u8(p.anim.face).u8(p.anim.face_holds).u8(p.anim.water);
+    w.u16(p.anim.form).u16(p.anim.motion).u16(p.anim.action).u8(p.anim.face).u8(p.anim.face_holds).u8(p.anim.water).u8(p.emote);
     put(w, p.anim.held);
     if (carries) put(w, p.anim.carried);
     if (p.hand_item) w.u16(p.hand_item);
@@ -225,6 +225,7 @@ bool decode(const uint8_t* body, size_t n, Position* p, std::string* why) {
     p->anim.face = r.u8();
     p->anim.face_holds = r.u8();
     p->anim.water = r.u8();
+    p->emote = r.u8();
     take(r, &p->anim.held);
     if (p->flags & kPosCarries) take(r, &p->anim.carried);
     if (p->flags & kPosHolds) p->hand_item = r.u16();

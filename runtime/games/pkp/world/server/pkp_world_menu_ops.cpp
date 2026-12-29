@@ -337,9 +337,36 @@ void mark(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in) {
 
 }  // namespace
 
+// A button of Rotom's CD menu: the game's own call, on this server's Rotom.
+static bool rotom_cd(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* why) {
+    const uint32_t op = in.menu[0] & 0xffu, slot = (in.menu[0] >> 8) & 0xffu;
+    const uint16_t actor_id = static_cast<uint16_t>(in.menu[0] >> 16);
+    if (op < 1 || op > 2 || slot >= 4 || !actor_id || !L::kRotomCdPartOf) {
+        *why = "invalid Rotom CD arguments";
+        return false;
+    }
+    const uint64_t sp = guest::scratch(c, 0x200);
+    guest::wr<uint16_t>(sp + 0x10, actor_id);
+    const uint64_t part = guest::call_n<1>(c, base + L::kRotomCdPartOf, {sp + 0x10}, sp);
+    if (!part || !guest::ok(part, 16) || guest::rd<uint16_t>(part + 8) != actor_id) {
+        *why = "Rotom actor not found";
+        return false;
+    }
+    if (op == 1) {
+        guest::wr<uint32_t>(sp + 0x20, in.menu[1]);
+        guest::call_n<3>(c, base + L::kRotomCdSetSlot, {part, slot, sp + 0x20}, sp);
+    } else {
+        guest::call_n<4>(c, base + L::kRotomCdPlayCd, {part, slot, in.menu[1] & 0xffffu, (in.menu[1] >> 16) & 1u}, sp);
+    }
+    char t[96];
+    std::snprintf(t, sizeof t, "op=%u actor=0x%x slot=%u payload=0x%x", op, actor_id, slot, in.menu[1]);
+    *why = t;
+    return true;
+}
+
 bool handles(proto::IntentType t) {
     return t == proto::IntentType::Buy || t == proto::IntentType::Claim || t == proto::IntentType::Stamp ||
-           t == proto::IntentType::Mark || t == proto::IntentType::TakeOut;
+           t == proto::IntentType::Mark || t == proto::IntentType::TakeOut || t == proto::IntentType::RotomCd;
 }
 
 void run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in) {
@@ -351,6 +378,7 @@ void run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in) {
         ok = in.type == proto::IntentType::Claim   ? claim(c, base, in, &why)
              : in.type == proto::IntentType::Stamp ? stamp(c, base, in, &why, &value)
              : in.type == proto::IntentType::TakeOut ? take_out(c, base, in, &why, &value)
+             : in.type == proto::IntentType::RotomCd ? rotom_cd(c, base, in, &why)
                                                    : buy(c, base, slot, in, &why);
     };
     if (!actions::act(c, slot, 0, proto::intent_name(in.type), body, &scope)) why = scope;

@@ -17,6 +17,8 @@
 
 #include "core/pkp_hook_set.h"
 
+struct Ctx;
+
 namespace nxrt::games::pkp::world::server::domain_writers {
 
 inline constexpr uint64_t kLogFirst = 200;
@@ -24,6 +26,6 @@ inline constexpr uint64_t kLogEvery = 100;
 
 void install(HookSet& hooks, uint64_t base);
 void stop();
-void game_frame(bool stage_up, double now_s);
+void game_frame(::Ctx* c, bool stage_up, double now_s);
 
 }  // namespace nxrt::games::pkp::world::server::domain_writers

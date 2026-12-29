@@ -147,7 +147,26 @@ uint64_t drop_panel(uint64_t base) {
     return state && state != layout::kDropPanelDone ? panel : 0;
 }
 
+uint64_t fuel_panel(uint64_t base) {
+    if (!base || !layout::kClassFuel || !layout::kFuelPanelClass) return 0;
+    bool up = false;
+    for (int d = 0; d < 4; ++d) {
+        const Top t = top(base, 0, d);
+        if (t.kind == Kind::None) break;
+        if (t.cls == layout::kClassFuel) { up = true; break; }
+    }
+    if (!up) return 0;
+    const uint64_t owner = guest::deref(base + layout::kUiOwner);
+    if (!ok(owner, layout::kUiCount + 8)) return 0;
+    const uint64_t list = rd<uint64_t>(owner + layout::kUiList), n = rd<uint64_t>(owner + layout::kUiCount);
+    if (layout::kFuelPanelClass >= n || !ok(list + 8 * uint64_t{layout::kFuelPanelClass}, 8)) return 0;
+    const uint64_t entry = rd<uint64_t>(list + 8 * uint64_t{layout::kFuelPanelClass});
+    const uint64_t holder = ok(entry, 16) && rd<uint64_t>(entry + 8) ? rd<uint64_t>(entry) : 0;
+    const uint64_t widget = ok(holder, 8) ? rd<uint64_t>(holder) : 0;
+    return ok(widget, layout::kFuelPanelId + 2) ? widget : 0;
+}
+
 bool box_open(uint64_t base) { return bag_panel(base) > 0; }
-bool box_panel_open(uint64_t base) { return box_open(base) || kit_panel(base) || drop_panel(base); }
+bool box_panel_open(uint64_t base) { return box_open(base) || kit_panel(base) || drop_panel(base) || fuel_panel(base); }
 
 }  // namespace nxrt::games::pkp::screens

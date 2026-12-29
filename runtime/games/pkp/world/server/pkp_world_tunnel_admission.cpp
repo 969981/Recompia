@@ -304,8 +304,13 @@ std::optional<uint32_t> water(::Ctx* c, uint64_t base, unsigned slot, const prot
     const bool own_cell = pkt.type_hash == L::kMsgHashReplaceParts;
     uint64_t desc = 0;   // the change of an object takes none
     if (own_cell) {
-        if (guest::rd<uint8_t>(msg + L::kReplacePartsWater) != 1 || !target.part || target.part != guest::rd<uint16_t>(msg + L::kReplacePartsOld))
+        if (guest::rd<uint8_t>(msg + L::kReplacePartsWater) != 1) return std::nullopt;
+        const uint16_t old_part = guest::rd<uint16_t>(msg + L::kReplacePartsOld);
+        if (!target.part || target.part != old_part) {
+            NXLOG_I(kTag, "server tunnel: water ReplaceParts refused slot=%u seq=%u cast=%u cell (%d,%d,%d): target part=0x%x msg old=0x%x",
+                    slot, pkt.seq, pkt.cast_serial, target.cell.x(), target.cell.y(), target.cell.z(), unsigned(target.part), unsigned(old_part));
             return std::nullopt;
+        }
     } else {
         if (pkt.type_hash != L::kMsgHashChangeBlock || pkt.liquid_origin) return std::nullopt;
         desc = msg + L::kChangeBlockDescriptor;

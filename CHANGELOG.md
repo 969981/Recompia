@@ -1,6 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.28.9
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- The glow and the sound of a buried item are gone once it is dug out, also those left over in worlds you already have (#1695).
+- **Link Play** on the PC is greyed out in co-op, so nobody gets stuck on its screen any more (#1694).
+- You can put fuel in a generator and turn it on (#1690).
+- Rotom's CD menu plays the CD you choose for everyone, and the old dialogue no longer stays on the screen (#1691).
+- Water Gun wets planted seeds, and every player can take them out again (#1696).
+- Traces of Pokémon appear on the ground. In a world you already have, they start with the next day in the game (#1693).
+- The scene and the music start when you meet a legendary Pokémon (#1673).
+- Scenes that take you to another place do so again, together with the Pokémon that follow you (#1673, #1682).
+- A Pokémon with a new request shows its speech bubble at once, not only after a restart. This is what stopped Tangrowth's home quest (#1678).
+- Your character's animation plays when an important request is completed (#1684).
+- Pokémon show what they hold, such as the berry they eat (#1683).
+- Pokémon near you copy your emotes (#1687).
+- Pokémon that follow you come indoors with you (#1676).
+- The Pokédex shows a Pokémon you befriended as befriended, also where that was missing before (#1679).
+- Trading with a seller no longer has long waits (#1688).
+- More sleeping Pokémon close their eyes (#1689).
+- A mod you switched off no longer counts as one the other players need when it shares a place in the game with another mod (#1685).
+- The co-op logs say more about riding a handcar with others (#1692).
 
 ### Android
 

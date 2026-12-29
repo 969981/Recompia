@@ -237,6 +237,17 @@ void set_standing_idle(uint64_t player, bool idle) {
     if (live(player) && guest::ok(player + L::kPlayerIdleFlag, 1)) guest::wr<uint8_t>(player + L::kPlayerIdleFlag, idle ? 1 : 0);
 }
 
+uint8_t emote(uint64_t player) {
+    if constexpr (L::kPlayerEmote == 0) return 0;
+    return live(player) && guest::ok(player + L::kPlayerEmote, 1) ? guest::rd<uint8_t>(player + L::kPlayerEmote) : 0;
+}
+
+void set_emote(uint64_t player, uint8_t id) {
+    if constexpr (L::kPlayerEmote != 0) {
+        if (live(player) && guest::ok(player + L::kPlayerEmote, 1)) guest::wr<uint8_t>(player + L::kPlayerEmote, id);
+    }
+}
+
 std::vector<uint8_t> look(uint64_t base, uint64_t player) {
     const uint64_t r = guest::deref(base + L::kSaveRoot);
     if (!live(player) || !guest::ok(r, L::kLookRecords + kSlots * L::kLookRecordSize)) return {};

@@ -56,7 +56,7 @@ proto::Anim read(::Ctx* c, uint64_t base, uint64_t actor, bool player) {
         a.face_holds = guest::rd<uint8_t>(actor + L::kActorFace + L::kFaceHolds) & 1;
     }
     a.carried = carried(actor);
-    if (player) a.held = held(actor);
+    a.held = held(actor);
     a.motion = motion_index(c, base, actor);
     a.action = action(actor);
     return a;

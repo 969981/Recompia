@@ -347,7 +347,7 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Talks)) world::server::event_watch::game_frame(c, up);
     if (ported(Part::Weather)) world::server::weather::game_frame(c, up);
     world::server::abilities::game_frame(c, up);
-    world::server::domain_writers::game_frame(up, now_s());
+    world::server::domain_writers::game_frame(c, up, now_s());
     world::server::player_data::game_frame(now_s());
     if (ported(Part::Travel)) world::server::travel::game_frame(c, up);
     if (ported(Part::Quests)) world::server::request_watch::game_frame(up, now_s());

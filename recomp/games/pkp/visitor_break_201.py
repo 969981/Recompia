@@ -389,7 +389,7 @@ lift.change(0x74d614, "f_7100190680(c);", """if (till_cast) {
     f_7100190680(c);""")
 
 # Keep the game's material query. Skip challenge and activation work, and stop at the existing visitor sender. Water may also change the
-# object in its own cell (dry tall grass): the game's part writer then asks the host. The object kinds that take water in another way stop.
+# object in its own cell (dry tall grass, planted seeds): the game's part writer then asks the host, and the host runs f_7100190680.
 lift.change(0x190680, "const bool water = pkp_in_water(c);",
        "const bool water = pkp_in_water(c), till = pkp_in_till(c);")
 resolved = "if (((x0 >> 0) & 1) == 0) goto L_7100190a00;"
@@ -407,7 +407,7 @@ if lift.version == 300:
 else:
     lift.change(0x190680, label, label + " if (till || (water && !x21)) goto L_7100190844;\n ")
 other = "if (fx_cc_sub32(F, 0)) goto L_7100190cc4;"
-lift.change(0x190680, other, other + "\n  if (water) goto L_7100190844;")
+lift.change(0x190680, other, other + "\n  if (water) goto L_7100190cc4;")
 lift.change(0x190680, "x30 = 0x7100190d34ULL;", "c->x[29] = x29; c->x[31] = x31; x30 = 0x7100190d34ULL;")
 lift.change(0x190680, "f_710014a5a0(c);",
        "c->x[29] = x29; c->x[31] = x31; f_710014a5a0(c); if (water || till) goto L_7100190800;")

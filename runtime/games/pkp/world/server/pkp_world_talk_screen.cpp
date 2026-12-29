@@ -251,6 +251,7 @@ uint64_t run(::Ctx* c, uint64_t track, uint64_t command) {
         }
         if (id == proto::kPointsAt) add_place(c, runner, &p, &args);
         if (id == proto::kAsksSwaps && ported(Part::Items)) add_held(runner, &p, &args);
+        if (id == 0x86) talk_window::close_before_screen();
         p.seq = talk_window::next_seq();
         NXLOG_I(kTag, "talk screen: talk %u command 0x%x (%u) runs in the player's game, arguments [%s]", g_talk, id, p.seq, args.c_str());
         g_held.push_back({Wait{p.seq, id, now_s()}, track, command, std::nullopt, {}});

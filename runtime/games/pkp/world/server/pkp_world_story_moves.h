@@ -18,6 +18,7 @@ struct Move {
 
 void install(HookSet& hooks, uint64_t base);
 void stop();
+void push(unsigned slot, const float pos[3], float heading);   // game thread: warp this player to a server-resolved spot
 std::vector<Move> take();   // main thread: the players to put somewhere else, each once
 
 }  // namespace nxrt::games::pkp::world::server::story_moves

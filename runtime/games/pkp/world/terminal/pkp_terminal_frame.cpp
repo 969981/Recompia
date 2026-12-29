@@ -182,6 +182,27 @@ void handcar_step(::Ctx* c, uint64_t pctrl, float dt) {
             if (now) NXLOG_I(kTag, "tram: row %u: car %u, state %u (4 = riding), driver's seat %u", i, slot, state, driver);
             else NXLOG_I(kTag, "tram: row %u: the ride is over", i);
         }
+        static double ride_diag_s = 0;
+        bool any_riding = false;
+        for (uint32_t i = 0; i < L::kTramRows; ++i) any_riding |= (seen[i] & 0xffu) == 4u;
+        if (any_riding && t - ride_diag_s >= 1.0) {
+            ride_diag_s = t;
+            for (unsigned s = 0; s < world::players::kSlots; ++s) {
+                const uint64_t ch = world::players::in_slot(g_base, s);
+                if (!ch) continue;
+                float pos[4] = {}, xform[3] = {}, settled[3] = {};
+                world::players::position(ch, pos);
+                if (guest::ok(ch + L::kActorOffXformPos, sizeof xform)) guest::read(ch + L::kActorOffXformPos, xform, sizeof xform);
+                const uint64_t body = guest::ok(ch + L::kPlayerBody, 8) ? guest::rd<uint64_t>(ch + L::kPlayerBody) : 0;
+                if (body && guest::ok(body + L::kBodySettled, sizeof settled)) guest::read(body + L::kBodySettled, settled, sizeof settled);
+                const unsigned draw = guest::ok(ch + L::kActorDrawFlag, 1) ? guest::rd<uint8_t>(ch + L::kActorDrawFlag) : 0xffu;
+                const unsigned mode = guest::ok(ch + L::kPlayerPickupStateOff, 1) ? guest::rd<uint8_t>(ch + L::kPlayerPickupStateOff) : 0xffu;
+                const uint64_t mov = guest::ok(ch + L::kPlayerBody + 8, 8) ? guest::rd<uint64_t>(ch + L::kPlayerBody + 8) : 0;
+                const unsigned mflags = (mov && guest::ok(mov + 34, 1)) ? guest::rd<uint8_t>(mov + 34) : 0xffu;
+                NXLOG_I(kTag, "tram diag: PM slot %u mode=%u draw=%u mflags=0x%02x pos=(%.0f %.0f %.0f) xform=(%.0f %.0f %.0f) settled=(%.0f %.0f %.0f)",
+                        s, mode, draw, mflags, pos[0], pos[1], pos[2], xform[0], xform[1], xform[2], settled[0], settled[1], settled[2]);
+            }
+        }
     }
 }
 
@@ -504,7 +525,34 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
                 if (lent) talk_screen::queue_step(c, evq);
                 else guest::call(c, g_base + L::kQueueStep, evq);
             }
-            if (playing && !lent) guest::call(c, g_base + L::kRunnerTick, r0);
+            if (playing && !lent) {
+                // Local events on a visitor (e.g. stand trade event 3579) wait in State 3 (f_71004ce520, 5.0f s) and
+                // command 0x3 step 1 (f_710049e060, 180.0f frames) for resident puppets whose AI/action step is omitted.
+                if constexpr (L::kRunnerWaitTimer != 0) {
+                    if (rnow == L::kRunnerWaitActors && guest::ok(r0 + L::kRunnerWaitTimer, 4) &&
+                        guest::rd<float>(r0 + L::kRunnerWaitTimer) > 0.0f) {
+                        const uint64_t own = world::players::in_slot(g_base, 0);
+                        const uint64_t with = own && guest::ok(own + L::kPlayerBusyWith, 8) ? guest::rd<uint64_t>(own + L::kPlayerBusyWith) : 0;
+                        const bool own_idle = !with || !guest::ok(with + L::kBusyBits, 1) || !(guest::rd<uint8_t>(with + L::kBusyBits) & 2) ||
+                                              guest::rd<uint16_t>(with + L::kBusyKind) < 143;
+                        if (own_idle) guest::wr<float>(r0 + L::kRunnerWaitTimer, 10.0f);
+                    } else if (rnow == L::kRunnerScript) {
+                        for (unsigned ti = 0; ti < 8; ++ti) {
+                            const uint64_t tr = r0 + L::kRunnerTracks + uint64_t{ti} * proto::kTrackBytes;
+                            if (!guest::ok(tr, L::kTrackStep + 4)) break;
+                            if (guest::rd<uint32_t>(tr + L::kTrackStep) != 1 || guest::rd<float>(tr + L::kTrackWaitTimer) <= 0.0f) continue;
+                            const uint64_t sc = guest::rd<uint64_t>(tr + L::kTrackScript);
+                            const uint32_t idx = guest::rd<uint32_t>(tr + L::kTrackCommandIndex);
+                            if (!sc || !guest::ok(sc, L::kScriptCommandCount + 4) || idx >= guest::rd<uint32_t>(sc + L::kScriptCommandCount)) continue;
+                            const uint64_t cmds = guest::rd<uint64_t>(sc + L::kScriptCommandArray);
+                            if (cmds && guest::ok(cmds + uint64_t{idx} * L::kScriptCommandSize, 4) &&
+                                guest::rd<uint32_t>(cmds + uint64_t{idx} * L::kScriptCommandSize) == 3)
+                                guest::wr<float>(tr + L::kTrackWaitTimer, 180.0f);
+                        }
+                    }
+                }
+                guest::call(c, g_base + L::kRunnerTick, r0);
+            }
             // Inspect the runner after the queue step. A cancelled choice or a refused offer never reaches this event.
             const auto now = guest::rd<uint32_t>(r0 + L::kRunnerNow), next = guest::rd<uint32_t>(r0 + L::kRunnerNext);
             const auto event = guest::rd<uint16_t>(r0 + L::kRunnerEvent);

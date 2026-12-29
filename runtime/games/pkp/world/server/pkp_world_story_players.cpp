@@ -293,6 +293,26 @@ int on_near(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// Legendary encounter box (0x7e2408): caller passes the server's own body cell. Run it for every arrived player; the game's
+// own fired bit (+0x4da bit 2) ensures the encounter event (3946) queues once.
+int on_legend_encounter(::Ctx* c, uint64_t, void*) {
+    if (!g_base || g_asking || (c->x[1] & 0xff) != 0) return 0;
+    const uint64_t obj = c->x[0], paused = c->x[1];
+    if ((guest::rd<uint8_t>(obj + L::kLegendFiredOff) & L::kLegendFiredBit) != 0) return 0;
+    const uint64_t out = guest::scratch(c) + 0x10;
+    const int who = first_who([&](unsigned) {
+        guest::wr(out, Cell{});
+        if ((guest::call(c, g_base + L::kPlayerCell, out, 0, 0, 0, 0, out - 0x10) & 1) == 0) return false;
+        guest::call_n<3>(c, g_base + L::kLegendEncounter, {obj, paused, out}, out - 0x10);
+        return (guest::rd<uint8_t>(obj + L::kLegendFiredOff) & L::kLegendFiredBit) != 0;
+    });
+    if (who >= 0) {
+        set_owner(who, "entered a legendary encounter");
+        NXLOG_I(kTag, "story: %s entered a legendary encounter", actions::who_in(static_cast<unsigned>(who)).c_str());
+    }
+    return 1;
+}
+
 struct Ray {
     float eye[3]{}, dir[3]{};
     bool valid = false;
@@ -551,6 +571,7 @@ void install(HookSet& hooks, uint64_t base) {
     if (L::kUniqueEscortPlayer && !hooks.add_mid(base + L::kUniqueEscortPlayer, &on_escort_player))
         NXLOG_E(kTag, "story: missing escort leader hook, escort requests may check the wrong player");
     if (L::kStoryHolding) hooks.add_mid(base + L::kStoryHolding, &on_holding);
+    if (L::kLegendEncounter) hooks.add_entry(base + L::kLegendEncounter, &on_legend_encounter);
     hooks.add_entry(base + L::kPlayerNearCreature, &on_near);
     NXLOG_I(kTag, "story: up, its questions about the player are asked for every player");
 }

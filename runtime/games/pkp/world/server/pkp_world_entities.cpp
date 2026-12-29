@@ -39,11 +39,13 @@ struct Seen {
     bool walking = false;
     uint16_t action = 0;
     proto::Carried carried;
+    proto::Held held;
     uint8_t photo_pose = 0;
     uint16_t photo_partner = 0;
     uint8_t work_pose = 0;
     proto::TalkOffers offers;
     bool talks = false, motion_hidden = false;   // the last logged state of a creature in a talk
+    bool loaded = false;                         // movement/model loaded on the server
     uint16_t talk_motion = 0;
     std::vector<uint8_t> look;   // H12: detect look changes on reused slot 0
 };
@@ -190,6 +192,13 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
             NXLOG_I(kTag, "entities: resident %u at %.0f %.0f %.0f action %u motion %u carrying block %u object %u item %u", key,
                     e.pos[0], e.pos[1], e.pos[2], e.anim.action, e.anim.motion, e.anim.carried.block, e.anim.carried.part, e.anim.carried.item);
         }
+        if (!(e.anim.held == prev.held)) {
+            static uint32_t held_changes = 0;
+            if (++held_changes <= 200 || held_changes % 50 == 0)
+                NXLOG_I(kTag, "entities: resident %u holds kind %u slot %u id %u (action %u, motion %u, change #%u)",
+                        key, e.anim.held.kind, e.anim.held.slot, e.anim.held.id, e.anim.action, e.anim.motion, held_changes);
+            prev.held = e.anim.held;
+        }
         prev.action = e.anim.action;
         prev.carried = e.anim.carried;
         // #1270: what the talk's script does with the creature here, next to the players' "remote anim" lines.
@@ -203,6 +212,15 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
             prev.motion_hidden = hidden;
             prev.talk_motion = e.anim.motion;
         }
+        bool loaded_now = false;
+        (void)anim::motion_index(c, g_base, actor, &loaded_now);
+        if (loaded_now && !prev.loaded && e.anim.motion && !e.anim.face) {
+            static uint32_t zero_face_loads = 0;
+            if (++zero_face_loads <= 100 || zero_face_loads % 50 == 0)
+                NXLOG_I(kTag, "entities: resident %u loaded with motion %u action %u face 0 (diag #%u)",
+                        key, e.anim.motion, e.anim.action, zero_face_loads);
+        }
+        prev.loaded = loaded_now;
     }
     if (e.photo_pose != it->second.photo_pose || e.photo_partner != it->second.photo_partner) {
         static uint32_t changes = 0;   // game thread

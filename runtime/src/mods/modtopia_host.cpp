@@ -128,26 +128,45 @@ void lay_overlay(MtLoader* L) {
 
 // A replica skips the function containing this stop. The core dispatches by address, so only an exclusive
 // declaration is safe. Check before init: a mod that later fails to start can have registered handlers already.
-uint64_t visitor_site(MtLoader* L, const VisitorMod& v) {
+uint64_t visitor_site(MtLoader* L, const VisitorMod& v, std::string* why) {
     const auto& api = core_api();
     uint64_t site = 0;
     for (int i = 0, n = api.loader_point_count(L); i < n; ++i) {
         uint64_t addr = 0;
         int kind = 0;
         const char *id = nullptr, *point = nullptr;
-        if (api.loader_point(L, i, &addr, &kind, &id, &point) != MT_OK) return 0;
+        if (api.loader_point(L, i, &addr, &kind, &id, &point) != MT_OK) {
+            if (why) *why = "loader_point failed";
+            return 0;
+        }
         if (!id || !point || v.id != id || v.point != point) continue;
         const auto built = host().built.find(addr);
-        if (site || !addr || kind != MT_HOOK_TAKE_OVER || built == host().built.end() || built->second.site != HookKind::Mid) return 0;
+        if (site) { if (why) *why = "declared twice"; return 0; }
+        if (!addr) { if (why) *why = "address 0"; return 0; }
+        if (kind != MT_HOOK_TAKE_OVER) { if (why) *why = "kind " + std::to_string(kind) + " (not take_over)"; return 0; }
+        if (built == host().built.end()) { if (why) *why = "hook point not built"; return 0; }
+        if (built->second.site != HookKind::Mid) { if (why) *why = "built site is not midhook"; return 0; }
         site = addr;
     }
-    if (!site) return 0;
+    if (!site) {
+        if (why) *why = "point not declared";
+        return 0;
+    }
+    std::string shared_with;
     int count = 0;
     for (int i = 0, n = api.loader_point_count(L); i < n; ++i) {
         uint64_t addr = 0;
-        if (api.loader_point(L, i, &addr, nullptr, nullptr, nullptr) != MT_OK) return 0;
-        if (addr == site) ++count;
+        const char *id = nullptr, *point = nullptr;
+        if (api.loader_point(L, i, &addr, nullptr, &id, &point) != MT_OK) return 0;
+        if (addr != site) continue;
+        // Ignore held/disabled mods: only an active mod can share the runtime hook at this address.
+        const int mi = id ? api.loader_find(L, id) : -1;
+        const MtModInfo* m = mi >= 0 ? api.loader_info(L, mi) : nullptr;
+        if (m && m->state != MT_STATE_OK) continue;
+        ++count;
+        if (id && v.id != id) shared_with += (shared_with.empty() ? "" : ", ") + std::string(id) + (point ? ":" + std::string(point) : "");
     }
+    if (count != 1 && why) *why = shared_with.empty() ? "count=" + std::to_string(count) : "shared with " + shared_with;
     return count == 1 ? site : 0;
 }
 
@@ -194,9 +213,11 @@ void hold_for_coop(MtLoader* L, const StartOptions& opt) {
         const int i = api.loader_find(L, v.id.c_str());
         const MtModInfo* m = i >= 0 ? api.loader_info(L, i) : nullptr;
         if (!m || m->state != MT_STATE_OK) continue;
-        const uint64_t site = visitor_site(L, v);
+        std::string why;
+        const uint64_t site = visitor_site(L, v, &why);
         if (!site || !(m->flags & MT_MOD_HAS_CODE)) {
-            NXLOG_W(kTag, "mods: %s needs an exclusive %s hook for other players", v.id.c_str(), v.point.c_str());
+            if (site && !(m->flags & MT_MOD_HAS_CODE)) why = "mod has no code";
+            NXLOG_W(kTag, "mods: %s needs an exclusive %s hook for other players (%s)", v.id.c_str(), v.point.c_str(), why.c_str());
             api.loader_hold(L, v.id.c_str(), "the hook for showing other players is missing or shared with another mod");
         } else host().visitor_points.emplace_back(v.id, site);
     }

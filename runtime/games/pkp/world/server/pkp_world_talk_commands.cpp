@@ -24,12 +24,12 @@ constexpr uint32_t kWindow[] = {0x03, 0x04, 0x1e, 0x68, proto::kMarksChoice, 0xb
 constexpr uint32_t kPickers[] = {proto::kOpensStorage, 0x42, 0x43, 0x4a, 0x71, proto::kNamesTown, 0x86, 0xa8, 0xcf, 0xd1, 0xdd};
 constexpr uint32_t kCards[] = {0x05, 0x25, 0x26, 0x2a, 0x39, 0x4b, 0x57, proto::kPointsAt, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x97, 0xca, 0xd2, 0xda, 0xe1};
 constexpr uint32_t kTownPc[] = {0x31, 0x32, 0x4d, 0xad};   // its pages, its menu, the wait for the menu
-constexpr uint32_t kView[] = {0x06, 0x07, 0x08, 0x0a, 0x1a, 0x1b, 0x59, 0x5a, 0x5b, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6d, 0xb9, 0xd5,
+constexpr uint32_t kView[] = {0x06, 0x07, 0x08, 0x0a, 0x1a, 0x1b, 0x59, 0x5a, 0x5b, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x6d, 0xb9, 0xd5,
                               // hides a creature or shows it again; the clothes it always wears; marks a place; the camera to a creature
                               0xd3, 0xd9, 0xdc, 0xdf};
 // Commands that move or pose a creature and wait until it is done. Aimed at the player they would wait for a body that only the player's
 // own game moves: that game runs proto::kPlayerPoses, these others are left out.
-constexpr uint32_t kPoses[] = {0x0d, 0x5e, 0x63};
+constexpr uint32_t kPoses[] = {0x0d, 0x5e};
 // Puts somebody at another place. Aimed at the player it works on parts that only the body in the player's own game has, and the script goes
 // on with the player standing there: that game runs it, and the new place comes back with the player's position.
 constexpr uint32_t kPlaces[] = {0x1d, 0xe4};   // one function of the game's for both
@@ -60,7 +60,6 @@ constexpr Closed kClosed[] = {
     {0x82, "opens the link play screen"},
     {0x83, "opens the link play screen"},
     {0x9b, "lets the player pick a destination"},
-    {0xa5, "queues an event for a visitor's host"},
     {0xd7, "opens a storage that is not mapped"},   // what the player moves there would never reach the world
 };
 

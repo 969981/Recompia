@@ -2,7 +2,10 @@
 // World server: the world-state domains' writers, logged (pkp_world_domain_writers.h).
 #include "world/server/pkp_world_domain_writers.h"
 
+#include <array>
 #include <cstdint>
+#include <cstdio>
+#include <string>
 
 #include "core/pkp_game_version.h"
 #include "core/pkp_guest.h"
@@ -22,6 +25,8 @@ namespace L = layout;
 uint64_t g_base = 0;
 domains::Ticker g_ticker("server");
 uint64_t g_recompute = 0, g_batch = 0, g_homes = 0, g_detects = 0, g_found = 0, g_scenes = 0, g_dex = 0, g_dex_scenes = 0, g_recipes = 0;
+
+uint32_t g_dex_load = UINT32_MAX;
 
 // Seconds after an area is up at which its creatures are counted: soon, and again once the first player's arrival has filled it.
 constexpr double kTownLooks[] = {15.0, 120.0};
@@ -90,8 +95,9 @@ int on_habitat_scene(::Ctx* c, uint64_t, void*) {
 
 int on_dex(::Ctx* c, uint64_t, void* user) {
     if (due(++g_dex))
-        NXLOG_I(kTag, "domains: dex bit %u of creature %u set (from 0x%llx; dex write %llu)", static_cast<unsigned>(reinterpret_cast<uintptr_t>(user)),
-                static_cast<unsigned>(c->x[0] & 0xffff), from(c), static_cast<unsigned long long>(g_dex));
+        NXLOG_I(kTag, "domains: dex bit %u of creature %u set (force %u, from 0x%llx; dex write %llu)",
+                static_cast<unsigned>(reinterpret_cast<uintptr_t>(user)), static_cast<unsigned>(c->x[0] & 0xffff),
+                static_cast<unsigned>(c->x[1] & 0xff), from(c), static_cast<unsigned long long>(g_dex));
     return 0;
 }
 
@@ -149,12 +155,46 @@ void watch_town(double now_s) {
     log_town(now_s - g_town_since);
 }
 
+// Worlds that lost a creature's befriended dex bit stay grey in the Pokedex because the game only sets bit 0 during the meet talk.
+// Fill any missing bit 0 through the game's own setter (force=0 skips charas without a dex number, entries already set, and suppressed rows,
+// and never raises a popup or stamp). Only when an area is up: during a meeting the game sets the bit itself and shows the new entry.
+void sync_befriended_dex(::Ctx* c) {
+    if (!L::kCharaCreature || !L::kDexSetters[0] || !g_base) return;
+    const uint64_t r = root();
+    if (!r || !guest::ok(r + L::kFriendOwn, uint64_t{L::kFriendCount} * L::kFriendSize)) return;
+    using UserId = std::array<uint64_t, 2>;
+    const UserId null_id = guest::rd<UserId>(g_base + L::kNullUserId);
+    std::array<bool, 1024> tried{};
+    constexpr unsigned kSampleMax = 8;
+    unsigned filled = 0;
+    std::string sample;
+    for (uint32_t chara = 1; chara < L::kFriendCount; ++chara) {
+        UserId parents{};
+        if (!guest::read(r + L::kFriendOwn + uint64_t{chara} * L::kFriendSize + L::kFriendParents, parents) || parents == null_id) continue;
+        const uint32_t creature = static_cast<uint32_t>(guest::call(c, g_base + L::kCharaCreature, chara) & 0xffff);
+        if (!creature || creature >= tried.size() || tried[creature]) continue;
+        tried[creature] = true;
+        const bool set = (guest::call(c, g_base + L::kDexSetters[0], creature, 0) & 1) != 0;
+        if (!set) continue;
+        if (filled < kSampleMax) {
+            if (!sample.empty()) sample += ", ";
+            char buf[16];
+            std::snprintf(buf, sizeof buf, "%u", creature);
+            sample += buf;
+        }
+        ++filled;
+    }
+    if (filled)
+        NXLOG_I(kTag, "domains: dex: set the missing befriended bit for %u creatures (%s%s)", filled, sample.c_str(),
+                filled > kSampleMax ? ", ..." : "");
+}
+
 }  // namespace
 
 void install(HookSet& hooks, uint64_t base) {
     g_base = base;
     g_ticker.reset();
-    g_town_load = UINT32_MAX;
+    g_town_load = g_dex_load = UINT32_MAX;
     g_recompute = g_batch = g_homes = g_detects = g_found = g_scenes = g_dex = g_dex_scenes = g_recipes = 0;
     hooks.add_entry(base + L::kHabitatRecompute, &on_recompute);
     hooks.add_entry(base + L::kPopulationBatch, &on_batch);
@@ -181,11 +221,15 @@ void stop() {
     g_base = 0;
 }
 
-void game_frame(bool stage_up, double now_s) {
+void game_frame(::Ctx* c, bool stage_up, double now_s) {
     if (!stage_up) g_town_since = now_s;
     if (!g_base || !stage_up) return;
     g_ticker.tick(root(), now_s);
     watch_town(now_s);
+    if (g_dex_load != trip::area_loads()) {
+        g_dex_load = trip::area_loads();
+        sync_befriended_dex(c);
+    }
 }
 
 }  // namespace nxrt::games::pkp::world::server::domain_writers

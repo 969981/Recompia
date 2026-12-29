@@ -35,6 +35,9 @@ struct ResAnim {
     uint64_t fade_actor = 0;
     bool fade_differs = false, fade_ours = false;   // ours: hidden from the server's state, so nothing here ends it
     double fade_differs_s = 0;
+    proto::Held held;
+    double held_s = 0;
+    unsigned held_logs = 0;
     Face face;
 };
 struct BodyAnim {
@@ -92,7 +95,6 @@ void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, boo
     if (!g_base) return;
     ResAnim& r = g_res[chara];
     anim::show_carried(a, want.carried);
-    face(c, "resident", chara, a, r.face, want, t);
     bool loaded = false;
     const uint16_t have_m = anim::motion_index(c, g_base, a, &loaded);
     if (r.carried != want.carried || (anim::gathering(want.action) && r.action != want.action)) {
@@ -103,6 +105,13 @@ void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, boo
     }
     r.action = want.action;
     r.carried = want.carried;
+    if (!(want.held == r.held) || t - r.held_s >= kHeldRetrySeconds) {
+        r.held = want.held;
+        r.held_s = t;
+        if (anim::show_held(c, g_base, a, want.held) && (++r.held_logs <= 60 || r.held_logs % 100 == 0))
+            NXLOG_I(kTag, "remote anim: resident %u now holds kind %u slot %u id %u (change %u)",
+                    chara, want.held.kind, want.held.slot, want.held.id, r.held_logs);
+    }
     if (talks && (!r.talk_logged || have_m != r.talk_motion) && talk_line())
         NXLOG_I(kTag, "remote anim: creature %u in a talk: motion %u -> %u by this game (server %u, last one played from the server %u, %.2f s ago)",
                 chara, r.talk_motion, have_m, want.motion, r.motion, r.motion_s > 0 ? t - r.motion_s : -1.0);
@@ -111,10 +120,12 @@ void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, boo
     // The game unloads distant bodies. Accept the latest pose as soon as the movement component comes back.
     if (!loaded || !want.motion) {
         r.motion = 0;
+        r.face.last = -1;
         return;
     }
     if (have_m == want.motion) {
         r.motion = want.motion;
+        face(c, "resident", chara, a, r.face, want, t);
         return;
     }
     const bool fresh = want.motion != r.motion;
@@ -131,6 +142,8 @@ void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, boo
     }
     const bool ok = anim::play_motion(c, g_base, a, chara_num, want.motion);
     ++(ok ? g_res_motion_plays : g_res_motion_refused);
+    if (ok) r.face.last = -1;
+    face(c, "resident", chara, a, r.face, want, t);
     if (talks) {
         r.talk_motion = anim::motion_index(c, g_base, a);
         if (talk_line())

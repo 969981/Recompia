@@ -57,6 +57,9 @@ bool airborne(uint64_t player);
 // The game's own "standing idle" mark of a player: only the game that plays it works it out, every other game is told (set_standing_idle).
 bool standing_idle(uint64_t player);
 void set_standing_idle(uint64_t player, bool idle);
+// The player's active emote id (0 none): copied to the server body so nearby creatures react and copy it.
+uint8_t emote(uint64_t player);
+void set_emote(uint64_t player, uint8_t id);
 // Its look: the kLookBytes of the look record its appearance component reads (empty when unreadable), and the same bytes written
 // there and loaded and built (kLookLoad(A, 0) + kLookApply). Records index = the component's kLookIndex.
 std::vector<uint8_t> look(uint64_t base, uint64_t player);

@@ -307,6 +307,8 @@ void closed_by_player() {
     NXLOG_I(kTag, "talks: talk %u window closed (by a command on the player's screen)", g_win.talk);
 }
 
+void close_before_screen() { close(0); }
+
 bool answer(const proto::Answer& a, std::string* why) {
     Wait w;
     if (!waiting(&w)) {
