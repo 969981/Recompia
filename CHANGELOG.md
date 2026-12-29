@@ -5,6 +5,7 @@
 ### Android
 
 - **ZL** and **ZR** work on controllers whose triggers are plain buttons, such as a Pro Controller connected to an AYN Thor (#1675).
+- The end of a game log now says how the game ended, for example that Android closed it because of low memory (#1680). The Logs page also lists the logs of earlier starts.
 
 ## 0.28.9
 
