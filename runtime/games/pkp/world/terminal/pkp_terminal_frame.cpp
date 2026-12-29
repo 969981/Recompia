@@ -528,26 +528,52 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
             if (playing && !lent) {
                 // Local events on a visitor (e.g. stand trade event 3579) wait in State 3 (f_71004ce520, 5.0f s) and
                 // command 0x3 step 1 (f_710049e060, 180.0f frames) for resident puppets whose AI/action step is omitted.
+                // f_710049e060 waits while kTrackWaitTimer <= 180.0f (LE), so the timer must be set strictly above 180.0f.
                 if constexpr (L::kRunnerWaitTimer != 0) {
+                    static uint32_t wait_skip_logs = 0;
+                    static uint16_t stall_ev = 0;
+                    static uint32_t stall_frames = 0;
+                    const uint16_t ev_id = guest::rd<uint16_t>(r0 + L::kRunnerEvent);
                     if (rnow == L::kRunnerWaitActors && guest::ok(r0 + L::kRunnerWaitTimer, 4) &&
                         guest::rd<float>(r0 + L::kRunnerWaitTimer) > 0.0f) {
                         const uint64_t own = world::players::in_slot(g_base, 0);
                         const uint64_t with = own && guest::ok(own + L::kPlayerBusyWith, 8) ? guest::rd<uint64_t>(own + L::kPlayerBusyWith) : 0;
                         const bool own_idle = !with || !guest::ok(with + L::kBusyBits, 1) || !(guest::rd<uint8_t>(with + L::kBusyBits) & 2) ||
                                               guest::rd<uint16_t>(with + L::kBusyKind) < 143;
-                        if (own_idle) guest::wr<float>(r0 + L::kRunnerWaitTimer, 10.0f);
+                        if (own_idle) {
+                            if (guest::rd<float>(r0 + L::kRunnerWaitTimer) < 10.0f && ++wait_skip_logs <= 40)
+                                NXLOG_I(kTag, "local event %u: fast-forwarding State 3 wait timer (%.2f -> 10.0)",
+                                        ev_id, guest::rd<float>(r0 + L::kRunnerWaitTimer));
+                            guest::wr<float>(r0 + L::kRunnerWaitTimer, 10.0f);
+                        }
                     } else if (rnow == L::kRunnerScript) {
                         for (unsigned ti = 0; ti < 8; ++ti) {
                             const uint64_t tr = r0 + L::kRunnerTracks + uint64_t{ti} * proto::kTrackBytes;
                             if (!guest::ok(tr, L::kTrackStep + 4)) break;
-                            if (guest::rd<uint32_t>(tr + L::kTrackStep) != 1 || guest::rd<float>(tr + L::kTrackWaitTimer) <= 0.0f) continue;
+                            const float wt = guest::rd<float>(tr + L::kTrackWaitTimer);
+                            if (guest::rd<uint32_t>(tr + L::kTrackStep) != 1 || wt <= 0.0f || wt > 180.0f) continue;
                             const uint64_t sc = guest::rd<uint64_t>(tr + L::kTrackScript);
                             const uint32_t idx = guest::rd<uint32_t>(tr + L::kTrackCommandIndex);
                             if (!sc || !guest::ok(sc, L::kScriptCommandCount + 4) || idx >= guest::rd<uint32_t>(sc + L::kScriptCommandCount)) continue;
                             const uint64_t cmds = guest::rd<uint64_t>(sc + L::kScriptCommandArray);
-                            if (cmds && guest::ok(cmds + uint64_t{idx} * L::kScriptCommandSize, 4) &&
-                                guest::rd<uint32_t>(cmds + uint64_t{idx} * L::kScriptCommandSize) == 3)
-                                guest::wr<float>(tr + L::kTrackWaitTimer, 180.0f);
+                            if (!cmds || !guest::ok(cmds + uint64_t{idx} * L::kScriptCommandSize, 4)) continue;
+                            const uint32_t cmd = guest::rd<uint32_t>(cmds + uint64_t{idx} * L::kScriptCommandSize);
+                            if (cmd == 0x03 || cmd == 0x04 || cmd == 0x1e || cmd == 0x68 || cmd == 0xa4 || cmd == 0xb3 || cmd == 0xc8 || cmd == 0xe3) {
+                                if (++wait_skip_logs <= 40)
+                                    NXLOG_I(kTag, "local event %u track %u cmd 0x%x step 1: fast-forwarding wait timer (%.1f -> 200.0)",
+                                            ev_id, ti, cmd, wt);
+                                guest::wr<float>(tr + L::kTrackWaitTimer, 200.0f);
+                            }
+                        }
+                        if (stall_ev != ev_id) { stall_ev = ev_id; stall_frames = 0; }
+                        if (++stall_frames == 120) {
+                            const uint64_t tr0 = r0 + L::kRunnerTracks;
+                            const uint64_t sc0 = guest::ok(tr0, L::kTrackStep + 4) ? guest::rd<uint64_t>(tr0 + L::kTrackScript) : 0;
+                            const uint32_t idx0 = sc0 ? guest::rd<uint32_t>(tr0 + L::kTrackCommandIndex) : 0;
+                            const uint32_t cmd0 = (sc0 && guest::ok(sc0, L::kScriptCommandCount + 4) && idx0 < guest::rd<uint32_t>(sc0 + L::kScriptCommandCount))
+                                ? guest::rd<uint32_t>(guest::rd<uint64_t>(sc0 + L::kScriptCommandArray) + uint64_t{idx0} * L::kScriptCommandSize) : 0xffffu;
+                            NXLOG_I(kTag, "local event %u: 2s in State 4: track 0 cmd 0x%x step %u timer %.1f",
+                                    ev_id, cmd0, sc0 ? guest::rd<uint32_t>(tr0 + L::kTrackStep) : 0u, sc0 ? guest::rd<float>(tr0 + L::kTrackWaitTimer) : 0.0f);
                         }
                     }
                 }

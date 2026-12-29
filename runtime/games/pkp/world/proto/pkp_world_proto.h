@@ -34,7 +34,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 93;   // 93: a player's emote on Position, and Rotom's CD menu (IntentType::RotomCd). 92: what a creature does at its machine. 91: what a player holds in its hand, and faces. 90: each creature's whole list of talks it offers, not one of them.
+inline constexpr uint16_t kProtocolVersion = 94;   // 94: actor eye_mode (0 normal blink, 1 forced open, 2 forced closed) on EntityState and Position. 93: a player's emote on Position, and Rotom's CD menu (IntentType::RotomCd). 92: what a creature does at its machine. 91: what a player holds in its hand, and faces. 90: each creature's whole list of talks it offers, not one of them.
                                                    // 89: a meal can ask the server to learn its move (story notice 101).
                                                    // 87: talk messages and choices can be written in each player's own language.
                                                    // 84: Hello includes shared mod versions and settings.
@@ -281,7 +281,8 @@ struct Anim {
     uint16_t form = 0, motion = 0, action = 0;
     Carried carried;      // players and residents
     Held held;            // players: item/block/object held in hand
-    uint8_t face = 0, face_holds = 0;   // the face its motion has (eyes shut while asleep); 0: its usual one
+    uint8_t face = 0, face_holds = 0;   // the face its motion has; 0: its usual one
+    uint8_t eye_mode = 0;               // eyelid controller: 0 normal blink, 1 forced open, 2 forced closed (sleeping)
     uint8_t water = 0;    // players: 1, in water, as its own client's game has it (the air bubble)
     bool operator==(const Anim&) const = default;
 };

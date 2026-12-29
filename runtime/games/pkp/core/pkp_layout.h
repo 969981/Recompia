@@ -235,6 +235,10 @@ constexpr uint64_t kHeldItemClear = V300(0x43b1c0ull, 0ull);
 // An actor's face: actor + kActorFace, u8 which (0 none), + kFaceHolds u8. The game sets it when it starts a motion by its record, and the online
 // record carries it next to the motion, because kPlayMotionById does not set it. kFaceSet(actor, face, holds).
 constexpr uint64_t kActorFace = V300(0x1b58, 0), kFaceHolds = 0x14, kFaceSet = V300(0x2991b4, 0);
+// An actor's eyelid / blink controller: +kActorBlinkTimer f32 (< 0 when locked open/closed), +kActorEyeClosure f32 (0 open, pi/2 closed).
+// kActorEyeSet(actor + kActorOffAnimPlay, actor, mode): 0 normal blink (re-opens eyes), 1 forced open, 2 forced closed (sleeping).
+constexpr uint64_t kActorBlinkTimer = V300(0x1a3cull, 0ull), kActorEyeClosure = V300(0x1f80ull, 0ull);
+constexpr uint64_t kActorEyeSet = V300(0x2897b4ull, 0ull);
 // The part of a player that runs the air bubble around its head under water: u8 +kWaterIn, the player is in water (its own game works it
 // out each frame), u8 +kWaterBubble, the bubble's state (0 none, 1 appearing, 2 there, 3 popping). kPlayerBubbleStep(part, s0 = dt) is the
 // state's per-frame step; it reads +kWaterIn.
@@ -834,6 +838,8 @@ constexpr uint64_t kPlayerCell = V300(0x1277c4, 0x117838), kStoryAreaCell = V300
 constexpr uint64_t kPlayerNearCreature = V300(0x11ed94, 0x1106f0), kStoryInYard = V300(0x13a334, 0x1280b4), kStoryThingNear = V300(0x13ad6c, 0x128aa4), kStoryRecordRun = V300(0x143860, 0x131200);
 // Legendary encounter trigger (0x7e2408(this, paused, cell_ptr) -> queues event 3946): bit 2 at +0x4da marks it fired once.
 constexpr uint64_t kLegendEncounter = V300(0x7e2408, 0), kLegendFiredOff = 0x4da;
+// kResidentThankReady(friend part) -> bit 0: it wants to bring its thank-you gift; u32 +kResidentThankWho, whose part it is. Any thread.
+constexpr uint64_t kResidentThankReady = V300(0x3eb348, 0), kResidentThankWho = 12;
 constexpr uint8_t kLegendFiredBit = 0x4;
 constexpr uint32_t kCondPlayerInArea = 0xbb8, kCondPlayerNear = 0xc80;
 constexpr uint32_t kCondRecordDone = 1;         // [1, negate, record id]: that record of the same content is done
@@ -1874,6 +1880,8 @@ constexpr uint64_t kTextWriterOf = V300(0xb655b0, 0xa82630), kTextFrameTime = V3
 constexpr uint64_t kTextWriterSpeed = 0x200, kTextWriterBudget = 0x208, kTextWriterWaits = 0x20c, kTextWriterDelay = 0x21c, kTextWriterRead = 0x228;
 constexpr uint64_t kTextWriterShown = 0x230, kTextWriterHeld = 0x1f0d, kTextWriterFast = 0x1f0e, kTextWriterSkip = 0x1f0f, kTextWriterKey = 0x1f10;
 constexpr uint16_t kTextWriterWaitsForKey = 4, kTextWriterDone = 10;
+// Resolves an inline dialogue tag actor slot (0 player, 1..8 speaker/NPC, 101 +0x1b08) on window lane w0 into u16 *x8.
+constexpr uint64_t kTalkTagActor = V300(0x4bb3f0, 0);
 
 // World server P5b (modding-docs world-server/P5-NOTES.md P5b). Text: kTextLookup(&text ref) -> the bank's UTF-8 text with its tags
 // (0x248338, by text kind); kTextExpand(x0 unused, w1 slot 0..1, in, size <= 0x1000, out, args, w6 n <= 6, w7 0) resolves every tag
@@ -2181,6 +2189,7 @@ constexpr uint64_t kBubbleMark = V300(0x42ceec, 0), kBubbleActor = 8;   // view 
 constexpr uint32_t kBubbleHeart = 0;
 // Per-frame timer step on a creature's kBubbleView (view, s0 = dt): counts down the speech (+0x28) and friendship-heart (+0x20) timers.
 constexpr uint64_t kBubbleTimerStep = V300(0x2c3440, 0);
+constexpr uint64_t kBubbleSpeechTimer = 0x28, kBubblePersistent = 0x3e;   // f32 speech timer; u8 persistent (flags & 0x1) for player 0
 // A UI the game opens for a script's player (by the runner's slot byte, kRunnerSlot) reads and answers that slot's runner
 // (ER + slot * kRunnerSize): command 0x42's bag picker (0x43ce14 step 1) takes per slot an enable filter (GOT 0x34857e8 = 0x456cb4 for
 // slot 0, 0x34857e0 = 0x456d00 for slot 1 -> 0x46eb30(slot, item): reads the runner's subject actor id at + kRunnerSubject (bit 0xb set
@@ -2269,6 +2278,9 @@ constexpr uint64_t kBuildCheckMarks = V300(0x913ffc, 0x85a0f0);   // updates bit
 constexpr uint32_t kTalkBubbleMax = 5;
 constexpr uint64_t kTalkOfferKind = 8;
 constexpr uint64_t kTalkBubbleAdd = V300(0x3d70e0, 0x3a0180), kTalkBubbleRemove = V300(0x3e88e0, 0x3ace20);
+// Eevee's friends chain (#1713): finale (event 3975 / 0xf87) done flag (0x4f951c sets (0x6ed4b8) |= 0x400, i.e. 0x6ed4b9 bit 2)
+// and Eevee's pending thank-you talk word (u16, 0xf7f..0xf86, read by 0x2c0cc4 on Eevee spawn, cleared by 0x4f91a0).
+constexpr uint64_t kEeveeFinaleFlag = V300(0x6ed4b9, 0), kEeveePendingTalk = V300(0x75f7d0, 0);
 constexpr uint64_t kTalkPartActor = 8, kTalkBubbles = V300(0xb8ull, 0x98ull), kTalkBubbleSize = 0x14;
 // kBubbleUp(handle, kind) -> bit 0: a bubble of this kind is on the screen. kBubbleOrdinary, kBubbleOrange (important), 6 the heart's.
 constexpr uint64_t kBubbleUp = V300(0xb73e68, 0);
@@ -2399,8 +2411,10 @@ inline constexpr WorldDomain kWorldDomains[] = {
 constexpr uint64_t kHabitatRecompute = M(0x1e1160), kPopulationBatch = M(0x1e0e40), kHomeWrite = M(0x2f17a0);
 constexpr uint64_t kHabitatDetect = M(0xa219d0), kHabitatFound = M(0xb7acbc), kHabitatScene = M(0x4add60);
 inline constexpr uint64_t kDexSetters[4] = {M(0xb7c084), M(0xb7c1a8), M(0xb7c2b8), M(0xb7c39c)};
-// (w0 chara) -> u16 creature id from the character table, or 0 for charas without one.
+// (w0 data_id, 1..1023) -> u16 species/creature id from file 519 (+0x12), or 0. Not chara (chara = data_id + kSpawnCharaBias).
 constexpr uint64_t kCharaCreature = V300(0x2ac7ec, 0);
+constexpr uint64_t kDexHistory = V300(0x717e7c, 0);   // m_pokemonDexHistory (1 B per dex_no 1..999; bit 0 befriended, bit 1 seen)
+constexpr uint32_t kDexHistoryCount = 1000;
 // (w0 player, w1 quiet) -> gives the next reward of the Pokedex level that was not given yet. Not to a visitor. Its callers: the start of an
 // area (quiet), a new entry and the end of an event.
 constexpr uint64_t kDexLevelReward = V300(0xb7b640, 0);
@@ -3316,7 +3330,8 @@ constexpr uint64_t kBuildingSaveCell = 0x8, kBuildingSaveState = 0x10;   // buil
 constexpr uint64_t kDoorVtIsAreaGate = V300(0x118ull, 0x110ull); // door vtable slot -> bit 0 = 1 if area gate (0 if indoor/building door)
 constexpr uint64_t kPlayerIdleTimer = V300(0x5450ull, 0x5150ull);          // player + 0x5150 f32 standing-idle seconds
 constexpr uint64_t kPlayerIdleFlag = V300(0x5454ull, 0x5154ull);           // player + 0x5154 u8 is_standing_idle (read by follower AI 0x484c0 -> 0x281a14)
-constexpr uint64_t kPlayerEmote = V300(0x5560ull, 0ull);                   // player + 0x5540 emote component + 0x20: u8 current emote id (1..kEmoteMax, 0 none)
+constexpr uint64_t kPlayerEmote = V300(0x67b4ull, 0ull);                   // player + 0x67b4: u8 remote emote override (1..254, 0 none; read by kPlayerGetEmote)
+constexpr uint64_t kPlayerGetEmote = V300(0x30c6a8ull, 0ull);              // Player::vt+0x230(player) -> u8 active emote id (checks +0x67b4, else movement component)
 // Unified remote talk UIs (0x42, 0x43, 0x71, 0xcf, 0x4a, 0x88, 0x05, 0x25/0x39/0xca, 0x8a/0x8b, 0x8c/0x8d/0x8e, 0x9b):
 constexpr uint64_t kBagPickEligible = M(0x4c0410);       // (u8 lane, u32 item_id) -> bit 0: item eligible for 0x42 bag picker
 constexpr uint64_t kBagPickOpen = M(0xb7dd58);           // (u8 slot, const void* params): opens 0x8d bag picker (params = 0xb8 bytes)

@@ -47,6 +47,7 @@ constexpr int kSampleLines = 12;               // and how many changes of it are
 constexpr double kTalkWaitSeconds = 90.0;
 constexpr double kAboutToSeconds = 1.0, kCopySeconds = 5.0;   // from the ask to the copy, usually one frame; the copy, usually 0.9 s
 constexpr double kFlagsWaitSeconds = 30.0;     // the longest wait for the autosave to be switched on before asking anyway
+constexpr double kWaitLogSeconds = 15.0;       // while an ask is held before starting: how often the wait is logged
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -109,7 +110,7 @@ bool g_baselined = false;           // game thread: regions::baseline_copied tak
 bool g_have = false;
 Result g_result;
 bool g_waited_logged = false;       // also: the wait for the world / autosave started (g_wait_s)
-double g_wait_s = 0;
+double g_wait_s = 0, g_wait_log_s = 0;
 
 void finish(Result r) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -422,6 +423,8 @@ void game_frame(::Ctx* c, uint64_t tick) {
         return;
     }
     std::string why;
+    bool waiting = false, log_progress = false, join_wait = false, enabled_wait = false, backup_wait = false, holds_wait = false, photo_wait = false;
+    double waited_s = 0;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_wanted) {
@@ -435,29 +438,52 @@ void game_frame(::Ctx* c, uint64_t tick) {
         // The autosave ignores the ask while it is switched off (flags bit 0): the first seconds after a stage comes up (run P2b s2: off
         // 8 s after stage up, on 10 s later). Wait for it, at most kFlagsWaitSeconds, then ask anyway (the retries cover the rest).
         const bool enabled = (guest::rd<uint32_t>(gm + L::kStateAutosaveFlags) & 1) != 0;
-        if (!g_waited_logged) g_wait_s = t;
-        if (!players::world_up(g_base) || step != 0 || Backups::any_copying() || (!enabled && t - g_wait_s < kFlagsWaitSeconds) ||
+        const bool backup = Backups::any_copying();
+        if (!g_waited_logged) g_wait_s = g_wait_log_s = t;
+        if (!players::world_up(g_base) || step != 0 || backup || (!enabled && t - g_wait_s < kFlagsWaitSeconds) ||
             (holds && !anyway) || pause::catching_up() || travel::building_island()) {   // no copy of a half-made island
+            waiting = true;
             if (!g_waited_logged) {
                 g_waited_logged = true;
+                g_wait_log_s = t;
                 NXLOG_I(kTag, "snapshot: waiting for the world (%s), an idle autosave (step %u), the autosave switched on (%s) and a free talk line (%s) before saving%s%s",
                         players::world_up(g_base) ? "up" : "not up yet", step, enabled ? "on" : "off",
                         holds ? (photo ? "a photo is held for contest judging" : "a talk or a scene runs") : "free",
                         pause::catching_up() ? "; the world takes over the time it was empty first" : "",
                         travel::building_island() ? "; the Dream Island is made first" : "");
+            } else if (t - g_wait_log_s >= kWaitLogSeconds) {
+                g_wait_log_s = t;
+                log_progress = true;
+                join_wait = g_join;
+                enabled_wait = enabled;
+                backup_wait = backup;
+                holds_wait = holds;
+                photo_wait = photo;
+                waited_s = t - g_wait_s;
             }
-            return;
         }
-        if (photo || scene_limits::holds_save())
-            NXLOG_I(kTag, "snapshot: the save is made %s",
-                    anyway ? (photo ? "although a photo is held for contest judging" : "although a talk or a scene runs")
-                           : "while a talk waits for its reader");
-        if (g_waited_logged) NXLOG_I(kTag, "snapshot: waited %.2f s for the world and the autosave (autosave %s)", t - g_wait_s, enabled ? "on" : "still off: asked anyway");
-        g_waited_logged = false;   // a retry waits (and logs) afresh
-        g_wanted = false;
-        g_held_s = 0;
-        g_running_mark = g_mark;
-        why = g_why;
+        if (!waiting) {
+            if (photo || scene_limits::holds_save())
+                NXLOG_I(kTag, "snapshot: the save is made %s",
+                        anyway ? (photo ? "although a photo is held for contest judging" : "although a talk or a scene runs")
+                               : "while a talk waits for its reader");
+            if (g_waited_logged) NXLOG_I(kTag, "snapshot: waited %.2f s for the world and the autosave (autosave %s)", t - g_wait_s, enabled ? "on" : "still off: asked anyway");
+            g_waited_logged = false;   // a retry waits (and logs) afresh
+            g_wanted = false;
+            g_held_s = 0;
+            g_running_mark = g_mark;
+            why = g_why;
+        }
+    }
+    if (waiting) {
+        if (log_progress)
+            NXLOG_I(kTag, "snapshot: still waiting %.0f s (join=%d, world=%s, step=%u, autosave=%s, backup=%d, talk=%s, catchup=%d, island=%d; %s)",
+                    waited_s, join_wait ? 1 : 0, players::world_up(g_base) ? "up" : "down", step,
+                    enabled_wait ? "on" : "off", backup_wait ? 1 : 0,
+                    holds_wait ? (photo_wait ? "photo" : "scene") : "free",
+                    pause::catching_up() ? 1 : 0, travel::building_island() ? 1 : 0,
+                    gate_state(c, gm).c_str());
+        return;
     }
     const uint32_t flags = guest::rd<uint32_t>(gm + L::kStateAutosaveFlags);
     ++g_tries;

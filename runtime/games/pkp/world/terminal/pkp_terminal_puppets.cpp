@@ -105,8 +105,13 @@ void bubble_step(::Ctx* c, uint64_t base, uint64_t actor, float dt) {
 // which does not run on client puppets; without this, a heart or timed bubble stays on screen forever (#1662).
 void creature_bubble_timers(::Ctx* c, uint64_t base, uint64_t actor, float dt) {
     if constexpr (L::kBubbleTimerStep == 0) return;
-    if (const uint64_t view = world::bubbles::view_of(c, actor))
+    if (const uint64_t view = world::bubbles::view_of(c, actor)) {
         call_dt(c, base + L::kBubbleTimerStep, view, dt);
+        // Persistent bubbles (flags & 0x1, e.g. first-meeting icon=69) never expire on a host, but f_710042c580 applies a 20 s
+        // safety cap when kIsVisitor() is true. Keep the timer alive until the server's bubble_sync clears the layer (#1710).
+        if (guest::rd<uint8_t>(view + L::kBubblePersistent) && guest::rd<float>(view + L::kBubbleSpeechTimer) < 10.0f)
+            guest::wr<float>(view + L::kBubbleSpeechTimer, 20.0f);
+    }
 }
 
 // Pure puppet pre-step: wholesale replacement of actor vt+0x58 (0x265780) for non-local actors.
@@ -284,6 +289,7 @@ void own_motion_step(::Ctx* c, uint64_t base, uint64_t pm, uint64_t own, float d
 void actor_anim_step(::Ctx* c, uint64_t base, uint64_t actor, float dt) {
     if (!actor || !guest::ok(actor + L::kActorOffAnimFlagByte + 1, 1)) return;
 
+    set_s0(c, dt);
     guest::call(c, base + L::kActorAnimPre, actor + L::kActorOffAnimPre);
     set_s0(c, dt);
     guest::call(c, base + L::kActorAnimPlay, actor + L::kActorOffAnimPlay, actor);

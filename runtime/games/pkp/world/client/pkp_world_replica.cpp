@@ -829,7 +829,7 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         g_own_anim = a;
         const players::Hand hand = players::hand(own);
         g_own_hand = hand.ok && hand.state == L::kHandHolds ? hand.item : 0;
-        const uint8_t em = players::emote(own);
+        const uint8_t em = players::emote(c, g_base, own);
         if (em != g_own_emote) NXLOG_I(kTag, "replica: own player emote %u -> %u (action %u)", g_own_emote, em, a.action);
         g_own_emote = em;
         g_own_ok = true;

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -552,7 +553,45 @@ int on_record(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+// Any thread: the game's updates of its creatures run side by side.
+int on_thank_ready(::Ctx* c, uint64_t, void*) {
+    static thread_local bool inside = false;
+    static std::mutex mu;
+    static std::set<uint32_t> told;
+    if (inside || !g_base) return 0;
+    const uint64_t part = c->x[0];
+    inside = true;
+    const uint64_t r = guest::call(c, g_base + L::kResidentThankReady, part);
+    inside = false;
+    if ((r & 1) && guest::ok(part + L::kResidentThankWho, 4)) {
+        const uint32_t who = guest::rd<uint32_t>(part + L::kResidentThankWho);
+        const std::lock_guard<std::mutex> lk(mu);
+        if (told.insert(who).second) NXLOG_I(kTag, "story: resident %u wants to bring a thank-you gift", who);
+    }
+    c->x[0] = r;
+    return 1;
+}
+
 }  // namespace
+
+// For recomp/games/pkp/server_resident_player_300.py: the player nearest to `creature`, for the game's own one (`own`, the server's body).
+// AI thread: reads only, and the player table only as the game's own code there does.
+extern "C" uint64_t pkp_resident_player(uint64_t own, uint64_t creature) {
+    if (!g_base || !own || bodies::slot0_seated() || !guest::ok(creature + L::kPosition, 12)) return own;
+    float at[3], to[4];
+    if (!guest::read(creature + L::kPosition, at, sizeof at)) return own;
+    uint64_t best = own;
+    float best_d2 = 0.f;
+    for (unsigned slot = 1; slot < players::kSlots; ++slot) {
+        const uint64_t body = g_arrived[slot] ? players::in_slot(g_base, slot) : 0;
+        if (!body || !players::position(body, to)) continue;
+        const float dx = to[0] - at[0], dy = to[1] - at[1], dz = to[2] - at[2], d2 = dx * dx + dy * dy + dz * dz;
+        if (best != own && d2 >= best_d2) continue;
+        best = body;
+        best_d2 = d2;
+    }
+    return best;
+}
 
 void install(HookSet& hooks, uint64_t base) {
     stop();
@@ -572,6 +611,7 @@ void install(HookSet& hooks, uint64_t base) {
         NXLOG_E(kTag, "story: missing escort leader hook, escort requests may check the wrong player");
     if (L::kStoryHolding) hooks.add_mid(base + L::kStoryHolding, &on_holding);
     if (L::kLegendEncounter) hooks.add_entry(base + L::kLegendEncounter, &on_legend_encounter);
+    if (L::kResidentThankReady) hooks.add_entry(base + L::kResidentThankReady, &on_thank_ready);
     hooks.add_entry(base + L::kPlayerNearCreature, &on_near);
     NXLOG_I(kTag, "story: up, its questions about the player are asked for every player");
 }

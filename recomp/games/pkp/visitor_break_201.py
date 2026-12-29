@@ -39,6 +39,7 @@ lift = Lift(__file__, sys.argv[1], [
     (0x20a1b4, 0x20a1b4, 0x1f38b4),
     (0x229b20, 0x229ff8, 0x211de0),
     (0x22a40c, 0x22a65c, 0x2126c8),
+    (0x22c6b8, 0x22c6b8, 0x214974),
     (0x276c88, 0x276c98, 0x257e44),
     (0x27ede4, 0x27ede4, 0x25af7c),
     (0x2f70a0, 0x2f70a0, 0x2cb584),
@@ -157,8 +158,10 @@ lift.change(0x476708, entry, entry + """
     Ctx* ctx;
     ~ImpactEnd() { if (ctx) pkp_end_impact(ctx); }
   } impact_end{visitor ? c : nullptr};""")
-label = "L_7100476e6c:"
-lift.change(0x476708, label, label + " if (visitor) goto L_7100477d20;\n ")
+# Magnet Rise Break (0x10017) and Hold to Retrieve (0x2017) enter L_7100476e6c to send RequestResourceUse kind 0x14
+# via kResUseSend (0x22c6b8) instead of ChangeBlock. Let the native send run and record its outcome in impact.stop.
+lift.change(0x476708, "f_710022c6b8(c);",
+            'f_710022c6b8(c); if (visitor) pkp_break_stop(c, (c->x[0] & 1) ? "res-use-sent" : "res-use-unsent", 0);')
 # Once the request is out, the native tail runs as it does for a visitor online: rumble, the break effect and the message that shows it to
 # the others. The hit table, drops and history stay with the server.
 label = "L_71004773e0:"

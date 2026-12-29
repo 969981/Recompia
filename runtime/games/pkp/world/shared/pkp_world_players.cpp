@@ -210,6 +210,11 @@ void warp_to(::Ctx* c, uint64_t base, uint64_t player, const float pos[3]) {
     warp(c, base, player, p);
 }
 
+void warp_creature(::Ctx* c, uint64_t base, uint64_t actor, const float pos[3]) {
+    const float p[4] = {pos[0], pos[1], pos[2], 1.f};
+    warp(c, base, actor, p, false);
+}
+
 void set_heading(::Ctx* c, uint64_t player, float heading) {
     if (!live(player)) return;
     guest::call_nf<1, 1>(c, guest::rd<uint64_t>(guest::rd<uint64_t>(player) + L::kActorSetHeading), {player}, {heading}, nullptr, guest::scratch(c));
@@ -240,6 +245,12 @@ void set_standing_idle(uint64_t player, bool idle) {
 uint8_t emote(uint64_t player) {
     if constexpr (L::kPlayerEmote == 0) return 0;
     return live(player) && guest::ok(player + L::kPlayerEmote, 1) ? guest::rd<uint8_t>(player + L::kPlayerEmote) : 0;
+}
+
+uint8_t emote(::Ctx* c, uint64_t base, uint64_t player) {
+    if constexpr (L::kPlayerGetEmote == 0) return 0;
+    if (!c || !base || !live(player)) return 0;
+    return static_cast<uint8_t>(guest::call(c, base + L::kPlayerGetEmote, player) & 0xffu);
 }
 
 void set_emote(uint64_t player, uint8_t id) {
