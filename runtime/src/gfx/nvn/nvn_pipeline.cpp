@@ -712,14 +712,19 @@ static const std::pair<VkShaderModule, uint32_t>& xfb_variant(const ShaderInfo* 
 uint32_t xfb_stride(const ShaderInfo* vs) { return vs ? xfb_variant(vs).second : 0; }
 
 static VkShaderModule no_output_module(const ShaderInfo* fs) {
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    auto it = g_no_out.find(fs);
-    if (it != g_no_out.end()) return it->second.first;
-    std::vector<uint32_t> patched;
-    std::pair<VkShaderModule, bool> e = {VK_NULL_HANDLE, false};
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (auto it = g_no_out.find(fs); it != g_no_out.end()) return it->second.first;
+    }
+    std::vector<uint32_t> patched, cheaper;
     const SpirvWords w = shader_words(fs);
-    if (w && spirv_outputs_to_private(*w, patched)) e = {create_module(patched, fs->hash.c_str()), true};
-    else e = {shader_module(fs), false};
+    const bool variant = w && spirv_outputs_to_private(*w, patched);
+    const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
+    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : shader_module(fs);
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_no_out.find(fs); it != g_no_out.end()) return it->second.first;
+    const std::pair<VkShaderModule, bool> e = variant ? std::make_pair(create_module(rewritten ? cheaper : patched, fs->hash.c_str()), true)
+                                                      : std::make_pair(fallback, false);
     g_no_out[fs] = e;
     return e.first;
 }
@@ -736,12 +741,18 @@ bool unscaled_fragment(bool has_fragment, bool no_out, bool dual_src) {
 }
 
 static VkShaderModule unscaled_module(const ShaderInfo* fs) {
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (const auto it = g_unscaled.find(fs); it != g_unscaled.end()) return it->second.first;
-    std::vector<uint32_t> patched;
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (const auto it = g_unscaled.find(fs); it != g_unscaled.end()) return it->second.first;
+    }
+    std::vector<uint32_t> patched, cheaper;
     const SpirvWords w = fs->refl.uses_support_buffer ? shader_words(fs) : SpirvWords{};
     const bool variant = w && spirv_unscaled_fetch(*w, patched);
-    const VkShaderModule m = variant ? create_module(patched, fs->hash.c_str()) : shader_module(fs);
+    const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
+    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : shader_module(fs);
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (const auto it = g_unscaled.find(fs); it != g_unscaled.end()) return it->second.first;
+    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : patched, fs->hash.c_str()) : fallback;
     g_unscaled[fs] = {m, variant};
     return m;
 }
@@ -749,13 +760,18 @@ static VkShaderModule unscaled_module(const ShaderInfo* fs) {
 // The tone-map fragment shader runs as its HDR variant while the HDR scene is active (extras/hdr_nvn.h); every other fragment shader is the translated one.
 static VkShaderModule hdr_fragment_module(const ShaderInfo* fs) {
     if (!extras::hdr_scene_active() || fs->spirv_words > 65536) return shader_module(fs);   // The game's composite tone map is about 24.5k words
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    auto it = g_hdr_frag.find(fs);
-    if (it != g_hdr_frag.end()) return it->second.first;
-    std::vector<uint32_t> patched;
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (auto it = g_hdr_frag.find(fs); it != g_hdr_frag.end()) return it->second.first;
+    }
+    std::vector<uint32_t> patched, cheaper;
     const SpirvWords w = shader_words(fs);
     const bool variant = w && extras::hdr_tonemap_variant(*w, fs->hash, patched);
-    VkShaderModule m = variant ? create_module(patched, fs->hash.c_str()) : shader_module(fs);
+    const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
+    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : shader_module(fs);
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_hdr_frag.find(fs); it != g_hdr_frag.end()) return it->second.first;
+    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : patched, fs->hash.c_str()) : fallback;
     g_hdr_frag[fs] = {m, variant};
     return m;
 }
@@ -766,17 +782,23 @@ static VkShaderModule fragment_module(const ShaderInfo* fs, bool unscaled) {
 }
 
 static VkShaderModule dual_source_module(const ShaderInfo* fs) {
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    auto it = g_dual_src.find(fs);
-    if (it != g_dual_src.end()) return it->second;
-    VkShaderModule m = VK_NULL_HANDLE;
-    std::vector<uint32_t> patched;
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (auto it = g_dual_src.find(fs); it != g_dual_src.end()) return it->second;
+    }
+    std::vector<uint32_t> patched, cheaper;
     const SpirvWords w = shader_words(fs);
-    if (w && spirv_dual_source_output(*w, patched)) {
-        m = create_module(patched, fs->hash.c_str());
+    const bool variant = w && spirv_dual_source_output(*w, patched);
+    const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
+    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : shader_module(fs);
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_dual_src.find(fs); it != g_dual_src.end()) return it->second;
+    VkShaderModule m = VK_NULL_HANDLE;
+    if (variant) {
+        m = create_module(rewritten ? cheaper : patched, fs->hash.c_str());
     } else {
         NXLOG_W(kTag, "%s: dual-source blending is on but the fragment shader has no second output; the unpatched module is used", fs->hash.c_str());
-        m = shader_module(fs);
+        m = fallback;
     }
     g_dual_src[fs] = m;
     return m;
