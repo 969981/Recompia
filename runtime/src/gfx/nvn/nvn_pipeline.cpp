@@ -5,7 +5,7 @@
 // compute_prewarm) and in the background when the game sets a compute program ([nvn] async_compute); a dispatch whose pipeline is missing in
 // play is skipped only when the CPU cannot read what it writes (do_dispatch, nvn_replay.cpp). A VkPipelineCache persists between runs
 // ([nvn] pipeline_cache, default "pipeline_cache.bin").
-#include "nvn_pipeline.h"
+#include "nvn_pipeline_internal.h"
 
 #include <algorithm>
 #include <atomic>
@@ -101,18 +101,6 @@ struct GfxEntry {
     std::shared_ptr<PipeUpgrade> up;
 };
 std::unordered_map<uint64_t, std::vector<GfxEntry>> g_gfx;
-// Compute pipelines, by the shader's content (its cache hash, so the key file's stand-in shader and the game's own find the same entry; the
-// pointer for a shader without one) and the shared pipeline layout. Background threads (prewarm, async jobs) insert, the render thread
-// looks up and builds: every access holds g_compute_mu; g_compute_cv is signalled when an entry becomes done.
-struct ComputeEntry {
-    int state = 0;                                   // 0 queued for an async thread, 1 being built, 2 done (pipe null: the build failed)
-    VkPipeline pipe = VK_NULL_HANDLE;
-};
-using ComputeKey = std::pair<uint64_t, VkPipelineLayout>;
-std::mutex g_compute_mu;
-std::condition_variable g_compute_cv;
-std::map<ComputeKey, ComputeEntry> g_compute;      // node based: an entry stays where it is while others are added
-std::atomic<uint64_t> g_cs_skipped{0}, g_cs_at_dispatch{0}, g_cs_prewarmed{0}, g_cs_background{0};
 VkPipelineCache g_cache = VK_NULL_HANDLE;
 bool g_cache_tried = false;
 std::string g_cache_path;
@@ -123,7 +111,6 @@ bool g_driver_const_made = false;
 // Counters mirrored at the sites that change the maps above (they are render thread only, so the gauge reads these instead).
 nxrt::GaugeCounter g_pipes_created{"nvn.pipelines_created"};     // ever; same events as counters().pipelines_created (shader parts included)
 nxrt::GaugeCounter g_gfx_keys{"nvn.pipeline_keys"};              // entries in g_gfx: one per graphics key tried (a failed build keeps its entry)
-nxrt::GaugeCounter g_compute_keys{"nvn.compute_pipeline_keys"};  // entries in g_compute
 nxrt::GaugeCounter g_const_n{"nvn.const_buffers"};               // entries in g_const_bufs
 nxrt::GaugeCounter g_const_bytes{"nvn.const_buffers.bytes"};     // bytes of the constant buffers in g_const_bufs
 
@@ -150,8 +137,6 @@ std::deque<AsyncJob> g_aw_hot, g_aw_cold;
 std::vector<BigThread> g_aw_threads;
 bool g_aw_stop = false;                              // stays set after pipeline_shutdown: later requests build at the draw / dispatch
 std::atomic<uint64_t> g_aw_built{0}, g_aw_failed{0}, g_aw_skipped{0};
-
-bool compute_build_bg(const ShaderInfo* cs, const ProgLayout& layout, bool prewarm);   // below, with compute_pipeline
 
 void aw_main() {
     log_set_thread_name("nvn-async-pipe");
@@ -1296,222 +1281,30 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
     return pipe;
 }
 
-// ---- compute pipelines ----------------------------------------------------------------------------------------------------------
-namespace {
-uint64_t compute_code_id(const ShaderInfo* cs) {
-    uint64_t v = 0;
-    for (char ch : cs->hash) {
-        uint64_t d;
-        if (ch >= '0' && ch <= '9') d = static_cast<uint64_t>(ch - '0');
-        else if (ch >= 'a' && ch <= 'f') d = static_cast<uint64_t>(ch - 'a' + 10);
-        else if (ch >= 'A' && ch <= 'F') d = static_cast<uint64_t>(ch - 'A' + 10);
-        else { v = 0; break; }
-        v = (v << 4) | d;
-    }
-    return v ? v : reinterpret_cast<uint64_t>(cs);
+// ---- compute pipeline bridge (nvn_pipeline_compute.cpp) -------------------------------------------------------------------------
+VkShaderModule pipeline_create_module(const std::vector<uint32_t>& words, const char* what) {
+    return create_module(words, what);
 }
 
-// Any thread, no lock held. Counters as before; the hitch phase only on the render thread.
-VkPipeline create_compute(const ShaderInfo* cs, const ProgLayout& layout) {
-    ensure_cache();
-    VkShaderModule m = shader_module(cs);
-    if (!m) return VK_NULL_HANDLE;
-    VkPipeline pipe = VK_NULL_HANDLE;
-    VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    ci.stage.pNext = subgroup32_info(VK_SHADER_STAGE_COMPUTE_BIT,
-                                     uint64_t{cs->local_size[0]} * cs->local_size[1] * cs->local_size[2]);
-    ci.stage.module = m;
-    ci.stage.pName = "main";
-    ci.layout = layout.layout;
-    const uint64_t tp0 = nxrt::hitch_ticks();
-    const VkResult cr = vkCreateComputePipelines(vkdev(), g_cache, 1, &ci, nullptr, &pipe);
-    if (nxrt::hitch_on_render_thread()) nxrt::hitch_phase_add(nxrt::kHpRenderPipeline, nxrt::hitch_ticks() - tp0);
-    if (cr != VK_SUCCESS) {
-        NXLOG_E(kTag, "compute pipeline failed for %s", cs->hash.c_str());
-        return VK_NULL_HANDLE;
-    }
-    counters().pipelines_created.fetch_add(1);
+void pipeline_forget_module_id(VkShaderModule m) {
+    std::lock_guard<std::mutex> lk(g_module_id_mu);
+    g_module_ids.erase(m);
+}
+
+void pipeline_note_compute_created(bool mark_cache_dirty) {
     ++g_pipeline_count;
+    if (!mark_cache_dirty) return;
+    counters().pipelines_created.fetch_add(1);
     g_pipes_created.add(1);
     g_cache_dirty.store(true, std::memory_order_relaxed);
     g_new_since_save.fetch_add(1, std::memory_order_relaxed);
-    return pipe;
 }
 
-// The entry of (cs, layout), made (state 0) when absent. g_compute_mu held.
-ComputeEntry& compute_entry_locked(const ShaderInfo* cs, const ProgLayout& layout) {
-    auto [it, fresh] = g_compute.try_emplace(ComputeKey{compute_code_id(cs), layout.layout});
-    if (fresh) g_compute_keys.add(1);
-    return it->second;
-}
-
-// A background build (async thread or prewarm worker): only when nobody built it or is building it. True: this call built it.
-bool compute_build_bg(const ShaderInfo* cs, const ProgLayout& layout, bool prewarm) {
-    ComputeEntry* e;
-    {
-        std::lock_guard<std::mutex> lk(g_compute_mu);
-        e = &compute_entry_locked(cs, layout);
-        if (e->state != 0) return false;
-        e->state = 1;
-    }
-    VkPipeline p;
-    {
-        NXFT("cs.build");
-        p = create_compute(cs, layout);
-    }
-    {
-        std::lock_guard<std::mutex> lk(g_compute_mu);
-        e->pipe = p;
-        e->state = 2;
-    }
-    g_compute_cv.notify_all();
-    (prewarm ? g_cs_prewarmed : g_cs_background).fetch_add(1, std::memory_order_relaxed);
-    if (p && !prewarm) prewarm_record_compute(cs, compute_layout_key(layout));     // the key file's record: built at boot next time
-    return true;
-}
-}  // namespace
-
-uint64_t compute_layout_key(const ProgLayout& layout) {
-    uint64_t h = kFnvBasisShort;
-    auto mix = [&h](uint64_t v) { for (int i = 0; i < 8; ++i) h = fnv_step(h, (v >> (8 * i)) & 0xff); };
-    for (const BindingDesc& d : layout.bindings) {
-        mix(d.set);
-        mix(d.binding);
-        mix(static_cast<uint64_t>(d.type));
-        mix(d.stages);
-    }
-    mix(layout.push_stages);
-    mix(layout.push_bytes);
-    return h;
-}
-
-// Render thread: the pipeline, built here when nobody has it. One a background thread is building is waited for (`cs.wait`; the old path
-// built it here, which takes at least as long); one still queued is taken over.
-VkPipeline compute_pipeline(const ShaderInfo* cs, const ProgLayout& layout) {
-    std::unique_lock<std::mutex> lk(g_compute_mu);
-    ComputeEntry& e = compute_entry_locked(cs, layout);
-    if (e.state == 2) return e.pipe;
-    if (e.state == 1) {
-        NXFT("cs.wait");
-        g_compute_cv.wait(lk, [&] { return e.state == 2; });
-        return e.pipe;
-    }
-    e.state = 1;
-    lk.unlock();
-    const auto t0 = std::chrono::steady_clock::now();
-    VkPipeline p = create_compute(cs, layout);
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    lk.lock();
-    e.pipe = p;
-    e.state = 2;
-    lk.unlock();
-    g_compute_cv.notify_all();
-    g_cs_at_dispatch.fetch_add(1, std::memory_order_relaxed);
-    NXLOG_I(kTag, "compute built at the dispatch %s (%.1f ms%s)", cs->hash.c_str(), ms, gpl_gate_open() ? "" : ", loading");
-    if (p) prewarm_record_compute(cs, compute_layout_key(layout));
-    return p;
-}
-
-VkPipeline compute_variant_pipeline(const ShaderInfo* cs, const ProgLayout& layout, int kind, uint32_t tx, uint32_t ty, uint32_t* fx, uint32_t* fy) {
-    struct Variant { VkPipeline pipe = VK_NULL_HANDLE; uint32_t fx = 1, fy = 1; };
-    static std::map<std::tuple<const ShaderInfo*, VkPipelineLayout, int, uint32_t, uint32_t>, Variant> variants;   // render thread only
-    const auto key = std::make_tuple(cs, layout.layout, kind, tx, ty);
-    auto it = variants.find(key);
-    if (it == variants.end()) {
-        Variant v;
-        const SpirvWords w = shader_words(cs);
-        std::vector<uint32_t> patched;
-        const bool ok = w && (kind == static_cast<int>(game::ComputeVariantKind::Retile) ? spirv_retile(*w, tx, ty, patched, &v.fx, &v.fy)
-                                                                                         : spirv_vote_all_false(*w, patched));
-        VkShaderModule m = ok ? create_module(patched, cs->hash.c_str()) : VK_NULL_HANDLE;
-        if (m) {
-            ensure_cache();
-            VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-            ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-            ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-            ci.stage.pNext = subgroup32_info(VK_SHADER_STAGE_COMPUTE_BIT, kind == static_cast<int>(game::ComputeVariantKind::Retile)
-                                                                             ? uint64_t{tx} * ty : uint64_t{cs->local_size[0]} * cs->local_size[1] * cs->local_size[2]);
-            ci.stage.module = m;
-            ci.stage.pName = "main";
-            ci.layout = layout.layout;
-            if (vkCreateComputePipelines(vkdev(), g_cache, 1, &ci, nullptr, &v.pipe) != VK_SUCCESS) v.pipe = VK_NULL_HANDLE;
-            else ++g_pipeline_count;
-        }
-        NXLOG_I(kTag, "compute variant %s of %s (%ux%u): %s", kind == static_cast<int>(game::ComputeVariantKind::Retile) ? "retile" : "vote",
-                cs->hash.c_str(), tx, ty, v.pipe ? "built" : ok ? "pipeline failed" : "module not of the expected shape");
-        it = variants.emplace(key, v).first;
-    }
-    *fx = it->second.fx;
-    *fy = it->second.fy;
-    return it->second.pipe;
-}
-
-bool compute_pipeline_done(const ShaderInfo* cs, const ProgLayout& layout) {
-    std::lock_guard<std::mutex> lk(g_compute_mu);
-    auto it = g_compute.find(ComputeKey{compute_code_id(cs), layout.layout});
-    return it != g_compute.end() && it->second.state == 2;
-}
-
-bool compute_queue_front(const ShaderInfo* cs, const ProgLayout& layout) {
-    {
-        std::lock_guard<std::mutex> lk(g_compute_mu);
-        auto [it, fresh] = g_compute.try_emplace(ComputeKey{compute_code_id(cs), layout.layout});
-        if (!fresh) return true;                  // queued by an earlier dispatch, being built, or done meanwhile
-        g_compute_keys.add(1);
-    }
+bool pipeline_aw_push_compute(const ShaderInfo* cs, const ProgLayout* layout, bool hot_front) {
     AsyncJob j;
     j.cs = cs;
-    j.layout = &layout;
-    return aw_push(std::move(j), AwLane::HotFront);
-}
-
-void compute_program_set(const ShaderInfo* cs) {
-    if (!cs || !async_compute_on()) return;
-    static std::mutex mu;
-    static std::unordered_map<const ShaderInfo*, bool> seen;           // queued once per shader
-    {
-        std::lock_guard<std::mutex> lk(mu);
-        if (!seen.emplace(cs, true).second) return;
-    }
-    AsyncJob j;
-    j.cs = cs;                                    // layout derived on the async thread (prog_layout takes its own lock)
-    aw_push(std::move(j), AwLane::Cold);
-}
-
-bool compute_build_ahead(const ShaderInfo* cs, uint64_t layout_key) {
-    const ShaderInfo* st6[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, cs};
-    const ProgLayout* pl = cs ? prog_layout(st6) : nullptr;
-    if (!pl || compute_layout_key(*pl) != layout_key) return false;    // the shader's descriptors changed since it was recorded
-    compute_build_bg(cs, *pl, true);
-    return true;
-}
-
-ComputeStats compute_stats() {
-    ComputeStats s;
-    s.skipped = g_cs_skipped.load(std::memory_order_relaxed);
-    s.at_dispatch = g_cs_at_dispatch.load(std::memory_order_relaxed);
-    s.prewarmed = g_cs_prewarmed.load(std::memory_order_relaxed);
-    s.background = g_cs_background.load(std::memory_order_relaxed);
-    return s;
-}
-
-void compute_note_skipped() { g_cs_skipped.fetch_add(1, std::memory_order_relaxed); }
-
-bool async_compute_on() {
-    static const bool on = [] {
-        const bool v = nxrt::config_get_bool("nvn", "async_compute", true);
-        NXLOG_I(kTag, "async_compute %s", v ? "on: compute pipelines are built in the background when a program is set, a dispatch that "
-                                              "only GPU memory sees is skipped while its pipeline builds" : "off");
-        return v;
-    }();
-    return on;
-}
-
-bool compute_prewarm_on() {
-    static const bool on = nxrt::config_get_bool("nvn", "compute_prewarm", true);
-    return on;
+    j.layout = layout;
+    return aw_push(std::move(j), hot_front ? AwLane::HotFront : AwLane::Cold);
 }
 
 VkBuffer constant_data_buffer(const ShaderInfo* s, VkDeviceSize* range) {
@@ -1611,13 +1404,7 @@ void pipeline_shutdown() {
     if (++g_gfx_gen == 0) g_gfx_gen = 1;
     g_gfx_keys.sub(g_gfx_keys.get());
     gpl_shutdown();                              // the parts the pipelines were linked from
-    {
-        std::lock_guard<std::mutex> lk(g_compute_mu);   // the async and prewarm threads are stopped: nothing else holds an entry
-        for (auto& [k, e] : g_compute)
-            if (e.pipe) vkDestroyPipeline(d, e.pipe, nullptr);
-        g_compute.clear();
-    }
-    g_compute_keys.sub(g_compute_keys.get());
+    compute_shutdown();
     g_layouts.clear();
     for (auto& [k, l] : g_shared_layouts) {          // the handles in g_layouts were copies of these
         if (l.layout) vkDestroyPipelineLayout(d, l.layout, nullptr);
