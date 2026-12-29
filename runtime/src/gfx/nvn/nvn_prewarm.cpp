@@ -188,6 +188,7 @@ void load_file() {
             if (h) g_by_any.emplace(h, g_recs.size());
         // recorded as 0 (prewarm_record), built as a draw would set it now
         rest(offsetof(GraphicsKey, unscaled)) = unscaled_fragment(r.h[1] != 0, rest(offsetof(GraphicsKey, no_out)), rest(offsetof(GraphicsKey, dual_src))) ? 1 : 0;
+        rest(offsetof(GraphicsKey, no_shadow_blur)) = no_shadow_blur_fragment(r.h[1] != 0) ? 1 : 0;
         g_recs.push_back(r);
     }
     g_stats.loaded = g_recs.size() + g_cs_recs.size();
@@ -439,6 +440,7 @@ void prewarm_record(const GraphicsKey& key) {
     Rec r;
     if (!rec_of(key, &r)) return;                               // the record has no room for tessellation stages
     r.rest[offsetof(GraphicsKey, unscaled) - kStageBytes] = 0;   // follows the settings, not the key: one record for both
+    r.rest[offsetof(GraphicsKey, no_shadow_blur) - kStageBytes] = 0;
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_enabled) return;
     if (g_recs.size() >= kMaxRecords || !g_digests.insert(digest_of(r.h, r.rest)).second) return;

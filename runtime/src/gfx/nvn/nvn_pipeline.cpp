@@ -88,10 +88,11 @@ std::atomic<int64_t> g_last_save_ms{-1};        // steady clock at the last writ
 int64_t steady_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 // Producer modules with extra outputs (nvn_spirv_patch.h): (shader, slots as location * 4 + scalar type).
 std::map<std::pair<const ShaderInfo*, std::vector<uint32_t>>, VkShaderModule> g_variants;
-std::unordered_map<const ShaderInfo*, VkShaderModule> g_dual_src;
-std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, bool>> g_no_out;   // (module, owned by this map)      // fragment shaders with private outputs (passes without colour attachments)
-std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, bool>> g_hdr_frag;   // (module, owned by this map): HDR tone-map variants (hdr_fragment_module)
-std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, bool>> g_unscaled;   // (module, owned by this map): GraphicsKey::unscaled
+std::map<std::pair<const ShaderInfo*, bool>, std::pair<VkShaderModule, bool>> g_dual_src;
+std::map<std::pair<const ShaderInfo*, bool>, std::pair<VkShaderModule, bool>> g_no_out;   // (module, owned by this map)      // fragment shaders with private outputs (passes without colour attachments)
+std::map<std::pair<const ShaderInfo*, bool>, VkShaderModule> g_hdr_frag;                  // owned HDR tone-map variants (null = not tone map, use caller's base)
+std::map<std::pair<const ShaderInfo*, bool>, VkShaderModule> g_unscaled;                  // owned unscaled variants (null = unchanged, use caller's base)
+std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, bool>> g_no_shadow_blur;  // (module, owned by this map): GraphicsKey::no_shadow_blur
 std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, uint32_t>> g_xfb_mod;   // vertex shaders with the captured outputs, their stride       // fragment shaders with the second blend source at Location 0, Index 1
 // One pipeline per key. `up`: a linked pipeline (nvn_gpl.cpp) that a background thread is replacing with an optimised one; the lookup swaps it in.
 struct GfxEntry {
@@ -449,7 +450,7 @@ static bool runs_other_than_32(uint32_t execution_model, uint64_t invocations) {
 
 // A module for SPIR-V words. The translator declares OpCapability Float64 in every module although no module uses a 64-bit float;
 // devices without shaderFloat64 (Intel iGPUs) reject that, so the capability is dropped when no OpTypeFloat 64 exists.
-static VkShaderModule create_module(const std::vector<uint32_t>& words, const char* what) {
+static VkShaderModule create_module(const std::vector<uint32_t>& words, const char* what, bool allow_shadow_blur = true) {
     std::vector<uint32_t> fixed;
     const std::vector<uint32_t>* code = &words;
     {
@@ -618,7 +619,7 @@ static VkShaderModule create_module(const std::vector<uint32_t>& words, const ch
     static const bool shadow_blur = config_get_bool("nvn", "shadow_blur", true);
     std::vector<uint32_t> blurred;
     int blur_taps = 0;
-    if (shadow_blur && spirv_shadow_blur(*code, blurred, &blur_taps)) {
+    if (shadow_blur && allow_shadow_blur && spirv_shadow_blur(*code, blurred, &blur_taps)) {
         code = &blurred;
         static std::atomic<int> logged{0};
         if (logged++ < 4) NXLOG_I(kTag, "shadow_blur: shader %s: %d shadow map samples", what ? what : "?", blur_taps);
@@ -711,21 +712,49 @@ static const std::pair<VkShaderModule, uint32_t>& xfb_variant(const ShaderInfo* 
 
 uint32_t xfb_stride(const ShaderInfo* vs) { return vs ? xfb_variant(vs).second : 0; }
 
-static VkShaderModule no_output_module(const ShaderInfo* fs) {
+static bool has_shadow_dref(const std::vector<uint32_t>& w) {
+    for (size_t i = 5; i < w.size();) {
+        const uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (!len || i + len > w.size()) break;
+        if (op == 89 || op == 90) return true;   // OpImageSampleDrefImplicitLod / OpImageSampleDrefExplicitLod
+        i += len;
+    }
+    return false;
+}
+
+static VkShaderModule no_shadow_blur_module(const ShaderInfo* fs) {
     {
         std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-        if (auto it = g_no_out.find(fs); it != g_no_out.end()) return it->second.first;
+        if (const auto it = g_no_shadow_blur.find(fs); it != g_no_shadow_blur.end()) return it->second.first;
+    }
+    const SpirvWords w = fs->refl.uses_support_buffer ? shader_words(fs) : SpirvWords{};
+    const bool variant = w && has_shadow_dref(*w);
+    std::vector<uint32_t> cheaper;
+    const bool rewritten = variant && adreno_fragment_words(*fs, *w, cheaper);
+    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : shader_module(fs);
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (const auto it = g_no_shadow_blur.find(fs); it != g_no_shadow_blur.end()) return it->second.first;
+    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : *w, fs->hash.c_str(), false) : fallback;
+    g_no_shadow_blur[fs] = {m, variant};
+    return m;
+}
+
+static VkShaderModule no_output_module(const ShaderInfo* fs, bool no_blur) {
+    const std::pair<const ShaderInfo*, bool> key{fs, no_blur};
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (auto it = g_no_out.find(key); it != g_no_out.end()) return it->second.first;
     }
     std::vector<uint32_t> patched, cheaper;
     const SpirvWords w = shader_words(fs);
     const bool variant = w && spirv_outputs_to_private(*w, patched);
     const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
-    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : shader_module(fs);
+    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : (no_blur ? no_shadow_blur_module(fs) : shader_module(fs));
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (auto it = g_no_out.find(fs); it != g_no_out.end()) return it->second.first;
-    const std::pair<VkShaderModule, bool> e = variant ? std::make_pair(create_module(rewritten ? cheaper : patched, fs->hash.c_str()), true)
+    if (auto it = g_no_out.find(key); it != g_no_out.end()) return it->second.first;
+    const std::pair<VkShaderModule, bool> e = variant ? std::make_pair(create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur), true)
                                                       : std::make_pair(fallback, false);
-    g_no_out[fs] = e;
+    g_no_out[key] = e;
     return e.first;
 }
 
@@ -740,67 +769,76 @@ bool unscaled_fragment(bool has_fragment, bool no_out, bool dual_src) {
     return has_fragment && !no_out && !dual_src && unscaled_shaders();
 }
 
-static VkShaderModule unscaled_module(const ShaderInfo* fs) {
+bool no_shadow_blur_shaders() {
+    static const bool adreno = device().properties().vendorID == 0x5143;
+    return adreno && shadow_map_scale_now() <= 1.0f && render_scale() <= 1.0f;
+}
+
+bool no_shadow_blur_fragment(bool has_fragment) { return has_fragment && no_shadow_blur_shaders(); }
+
+static VkShaderModule unscaled_module(const ShaderInfo* fs, VkShaderModule base, bool no_blur) {
+    const std::pair<const ShaderInfo*, bool> key{fs, no_blur};
     {
         std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-        if (const auto it = g_unscaled.find(fs); it != g_unscaled.end()) return it->second.first;
+        if (const auto it = g_unscaled.find(key); it != g_unscaled.end()) return it->second ? it->second : base;
     }
     std::vector<uint32_t> patched, cheaper;
     const SpirvWords w = fs->refl.uses_support_buffer ? shader_words(fs) : SpirvWords{};
     const bool variant = w && spirv_unscaled_fetch(*w, patched);
     const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
-    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : shader_module(fs);
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (const auto it = g_unscaled.find(fs); it != g_unscaled.end()) return it->second.first;
-    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : patched, fs->hash.c_str()) : fallback;
-    g_unscaled[fs] = {m, variant};
-    return m;
+    if (const auto it = g_unscaled.find(key); it != g_unscaled.end()) return it->second ? it->second : base;
+    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur) : VK_NULL_HANDLE;
+    g_unscaled[key] = m;
+    return m ? m : base;
 }
 
 // The tone-map fragment shader runs as its HDR variant while the HDR scene is active (extras/hdr_nvn.h); every other fragment shader is the translated one.
-static VkShaderModule hdr_fragment_module(const ShaderInfo* fs) {
-    if (!extras::hdr_scene_active() || fs->spirv_words > 65536) return shader_module(fs);   // The game's composite tone map is about 24.5k words
+static VkShaderModule hdr_fragment_module(const ShaderInfo* fs, VkShaderModule base, bool no_blur) {
+    if (!extras::hdr_scene_active() || fs->spirv_words > 65536) return base;   // The game's composite tone map is about 24.5k words
+    const std::pair<const ShaderInfo*, bool> key{fs, no_blur};
     {
         std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-        if (auto it = g_hdr_frag.find(fs); it != g_hdr_frag.end()) return it->second.first;
+        if (auto it = g_hdr_frag.find(key); it != g_hdr_frag.end()) return it->second ? it->second : base;
     }
     std::vector<uint32_t> patched, cheaper;
     const SpirvWords w = shader_words(fs);
     const bool variant = w && extras::hdr_tonemap_variant(*w, fs->hash, patched);
     const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
-    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : shader_module(fs);
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (auto it = g_hdr_frag.find(fs); it != g_hdr_frag.end()) return it->second.first;
-    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : patched, fs->hash.c_str()) : fallback;
-    g_hdr_frag[fs] = {m, variant};
-    return m;
+    if (auto it = g_hdr_frag.find(key); it != g_hdr_frag.end()) return it->second ? it->second : base;
+    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur) : VK_NULL_HANDLE;
+    g_hdr_frag[key] = m;
+    return m ? m : base;
 }
 
-static VkShaderModule fragment_module(const ShaderInfo* fs, bool unscaled) {
-    const VkShaderModule m = hdr_fragment_module(fs);
-    return unscaled && m == shader_module(fs) ? unscaled_module(fs) : m;   // the HDR tone map keeps its own variant
+static VkShaderModule fragment_module(const ShaderInfo* fs, bool unscaled, bool no_blur) {
+    const VkShaderModule base = no_blur ? no_shadow_blur_module(fs) : shader_module(fs);
+    const VkShaderModule m = hdr_fragment_module(fs, base, no_blur);
+    return unscaled && m == base ? unscaled_module(fs, base, no_blur) : m;   // the HDR tone map keeps its own variant
 }
 
-static VkShaderModule dual_source_module(const ShaderInfo* fs) {
+static VkShaderModule dual_source_module(const ShaderInfo* fs, bool no_blur) {
+    const std::pair<const ShaderInfo*, bool> key{fs, no_blur};
     {
         std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-        if (auto it = g_dual_src.find(fs); it != g_dual_src.end()) return it->second;
+        if (auto it = g_dual_src.find(key); it != g_dual_src.end()) return it->second.first;
     }
     std::vector<uint32_t> patched, cheaper;
     const SpirvWords w = shader_words(fs);
     const bool variant = w && spirv_dual_source_output(*w, patched);
     const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
-    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : shader_module(fs);
+    const VkShaderModule fallback = variant ? VK_NULL_HANDLE : (no_blur ? no_shadow_blur_module(fs) : shader_module(fs));
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (auto it = g_dual_src.find(fs); it != g_dual_src.end()) return it->second;
+    if (auto it = g_dual_src.find(key); it != g_dual_src.end()) return it->second.first;
     VkShaderModule m = VK_NULL_HANDLE;
     if (variant) {
-        m = create_module(rewritten ? cheaper : patched, fs->hash.c_str());
+        m = create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur);
     } else {
         NXLOG_W(kTag, "%s: dual-source blending is on but the fragment shader has no second output; the unpatched module is used", fs->hash.c_str());
         m = fallback;
     }
-    g_dual_src[fs] = m;
+    g_dual_src[key] = {m, variant};
     return m;
 }
 
@@ -1011,9 +1049,9 @@ bool resolve_stage_modules(const GraphicsKey& key, StageModules* out) {
         }
         VkShaderModule m = (i == feeder && key.stage[1]) ? producer_module(key.stage[i], key.stage[1], i == 0 ? int_slots : std::vector<SpvIntSlot>())
                            : (i == 0 && !int_slots.empty()) ? producer_module(key.stage[i], nullptr, int_slots)
-                           : (i == 1 && key.no_out)      ? no_output_module(key.stage[i])
-                           : (i == 1 && key.dual_src)    ? dual_source_module(key.stage[i])
-                           : (i == 1)                    ? fragment_module(key.stage[i], key.unscaled != 0)
+                           : (i == 1 && key.no_out)      ? no_output_module(key.stage[i], key.no_shadow_blur != 0)
+                           : (i == 1 && key.dual_src)    ? dual_source_module(key.stage[i], key.no_shadow_blur != 0)
+                           : (i == 1)                    ? fragment_module(key.stage[i], key.unscaled != 0, key.no_shadow_blur != 0)
                                                          : shader_module(key.stage[i]);
         if (!m) return false;
         out->m[i] = m;
@@ -1372,14 +1410,16 @@ void module_cache_clear() {
     g_modules.clear();
     for (auto& [k, m] : g_variants) if (m) vkDestroyShaderModule(d, m, nullptr);
     g_variants.clear();
-    for (auto& [k, m] : g_dual_src) if (m) vkDestroyShaderModule(d, m, nullptr);
+    for (auto& [k, e] : g_dual_src) if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
     g_dual_src.clear();
     for (auto& [k, e] : g_no_out) if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
     g_no_out.clear();
-    for (auto& [k, e] : g_hdr_frag) if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
-    g_hdr_frag.clear();                 // its other entries are g_modules' (destroyed above): none may outlive this
-    for (auto& [k, e] : g_unscaled) if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
+    for (auto& [k, m] : g_hdr_frag) if (m) vkDestroyShaderModule(d, m, nullptr);
+    g_hdr_frag.clear();
+    for (auto& [k, m] : g_unscaled) if (m) vkDestroyShaderModule(d, m, nullptr);
     g_unscaled.clear();
+    for (auto& [k, e] : g_no_shadow_blur) if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
+    g_no_shadow_blur.clear();
     for (auto& [k, v] : g_xfb_mod) if (v.first) vkDestroyShaderModule(d, v.first, nullptr);
     g_xfb_mod.clear();
     std::lock_guard<std::mutex> lk2(g_module_id_mu);
@@ -1484,6 +1524,10 @@ struct PipelineGauges {
             std::lock_guard<std::recursive_mutex> lk(g_module_mu);
             return static_cast<int64_t>(g_unscaled.size());
         });
+        nxrt::gauge_register("nvn.shader_modules.no_shadow_blur", [] {
+            std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+            return static_cast<int64_t>(g_no_shadow_blur.size());
+        });
         nxrt::gauge_register("nvn.shader_modules.xfb", [] {
             std::lock_guard<std::recursive_mutex> lk(g_module_mu);
             return static_cast<int64_t>(g_xfb_mod.size());
@@ -1491,7 +1535,8 @@ struct PipelineGauges {
     }
     ~PipelineGauges() {
         for (const char* n : {"nvn.pipeline_layouts", "nvn.shared_layouts", "nvn.shader_modules", "nvn.shader_modules.variants",
-                              "nvn.shader_modules.dual_src", "nvn.shader_modules.no_out", "nvn.shader_modules.unscaled", "nvn.shader_modules.xfb"})
+                              "nvn.shader_modules.dual_src", "nvn.shader_modules.no_out", "nvn.shader_modules.unscaled",
+                              "nvn.shader_modules.no_shadow_blur", "nvn.shader_modules.xfb"})
             nxrt::gauge_unregister(n);
     }
 };
