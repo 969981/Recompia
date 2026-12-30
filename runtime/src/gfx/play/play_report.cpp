@@ -25,6 +25,8 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 constexpr uint32_t kMaxLine = 300;                    // characters, the launcher's own limit
+constexpr size_t kMinLine = 4;                        // UTF-8 bytes, since two Chinese letters can be a whole answer. F1 also opens the
+                                                      // settings: one letter typed to get past the question is no report
 constexpr auto kPictureWait = std::chrono::seconds(8);
 constexpr auto kLauncherWait = std::chrono::seconds(30);   // the launcher looks every two seconds; a request still there then waits for its next start
 constexpr auto kAnswerWait = std::chrono::minutes(5);
@@ -43,6 +45,7 @@ constexpr Text kTitle = {"title", "Report a bug"};
 constexpr Text kAbout = {"about", "This sends your line, the logs, the game settings and facts about this PC (system, graphics card) to the developers. "
                                   "Names, room codes and IP addresses are taken out first."};
 constexpr Text kAgain = {"again", "Press {key} again for the settings."};
+constexpr Text kGuide = {"guide", "In a few words: what happened, and where?"};
 constexpr Text kSend = {"send", "Send"};
 constexpr Text kPicture = {"picture", "Add a picture of the game"};
 constexpr Text kSending = {"sending", "Sending the report..."};
@@ -125,13 +128,15 @@ void report_thread(std::string dir, std::string id, std::string settings_key) {
     r.ok_text = texts.get(kSend);
     r.check = texts.get(kPicture);
     r.max_len = kMaxLine;
-    r.min_len = 1;
+    r.min_len = 2;
+    r.guide = texts.get(kGuide);
     std::string line;
     bool picture = false;
     const bool send = services::swkbdui::ask(r, &line, &picture);
     g_box.store(false);
     line = text::trim(line);
-    if (!send || line.empty()) {
+    if (send && line.size() < kMinLine) texts.toast(kGuide, 10);   // the keyboard counts spaces and letters, not bytes
+    if (!send || line.size() < kMinLine) {
         NXLOG_I(kTag, "report %s: not sent", id.c_str());
         return;
     }
