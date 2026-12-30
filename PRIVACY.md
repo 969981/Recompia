@@ -6,8 +6,8 @@ from the code in this repository.
 In short:
 
 - There are no accounts and no sign-in. Your saves, settings and profiles stay on your PC. Nothing uploads them.
-- There is no telemetry, no analytics and no crash-report upload. A crash report is a text file on your PC (`pkp_crash.txt`) that you
-  choose to share or not.
+- There is no telemetry, no analytics and no automatic crash-report upload. A crash report is a text file on your PC (`pkp_crash.txt`).
+  It leaves your PC only when you share it or press **Send** in **Report a bug** (see below).
 - Some features talk to a server because they cannot work without one. Most are off until you turn them on or start them. The ones that
   can be on without you doing anything are the update check, the launcher's notices, the game pictures from SteamGridDB and Community
   Achievements sharing (see below).
@@ -32,6 +32,7 @@ Questions about privacy: legal.recompia@gmail.com
 | Public IP lookup | ipify, icanhazip | Only for an internet host with an own relay or address | Do not use that option |
 | Online presence | Nobody at present: paused, nothing is sent | Off by default; asked once | Share that I am online on Recompia's Overview or in Launcher settings > Account, or the game's Online tab |
 | Mod list and mod downloads | GitHub (the community mod hub's repository); the project's own mods from the old mod hub's server (a third party) | When you open the Mods or Achievements page, or the launcher installs a mod it keeps on (Community Achievements, Recompia Events) | Do not open those pages (see below for the one automatic install) |
+| Report a bug | GitHub (a private repository of the Recompia maintainers) | Only when you press **Send** in Report a bug, in the launcher or in the game (F1) | Do not press Send |
 | Mod ratings | GitHub (the community mod hub's repository) | Only when you press a thumb; the counts with the mod list | Do not press a thumb |
 | Community Achievements | The Community Achievements service (a third party) | On by default once the mod is installed | Unlock sharing on the Mods page, then switch it off |
 | Recompia Events | GitHub (the Modtopia repository) | On by default (game 3.0.0): when the game starts and every half hour while it runs | Unlock Recompia Events on the Mods page, then switch it off |
@@ -186,6 +187,21 @@ describes presence as it was and as it will be when it returns.
 - Kept: the launcher keeps your own votes in its settings file (for the buttons) and the last counts on your PC.
 - Turn it off: do not press a thumb. Deleting the `machine-id` file makes a new random ID the next time you rate; the old one is no
   longer used. A launcher built without the token (built by yourself, for one) has no ratings.
+
+## Report a bug
+
+- What it is for: telling the developers about a problem, with the logs they need, without a GitHub account.
+- When: only when you press **Send**. A report that cannot be sent is kept on your PC and tried again for up to 14 days.
+- What is sent, through `api.github.com` with the launcher's own token: the line you typed, the logs of the game, the launcher and co-op,
+  crash and freeze reports, the game settings, and facts about the PC (system, processor, memory, graphics card, versions). A picture of
+  the game only if you tick it. Names, room codes and IP addresses are taken out on your PC first (`logbundle.rs`,
+  `logbundle_people.rs`). GitHub sees your IP address.
+- Who can read it: the reports go to a private repository of the Recompia maintainers. If a report shows a bug, they may write a public
+  issue about it: the problem in their own words, with facts from the logs such as the graphics card and the error lines. Your line and
+  your logs are not made public.
+- Kept: the logs for 90 days. The report itself (your line, the facts about the PC and the last error lines) has no set end.
+- Turn it off: do not press Send. To have a report removed, write to the address above with its number. A launcher built without the
+  token (built by yourself, for one) sends nothing.
 
 ## Community Achievements
 
