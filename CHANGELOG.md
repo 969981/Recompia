@@ -4,6 +4,10 @@
 
 - **Report a bug** (F1): the empty line now says what helps ("In a few words: what happened, and where?"), and **Send** needs more than a letter or two.
 
+### Android
+
+- Adreno phones: less GPU work for shadows, lighting and terrain, with the same picture. The first session after the update can stutter a little while shaders are prepared again.
+
 ## 0.28.10
 
 **Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.

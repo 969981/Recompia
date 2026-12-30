@@ -5,7 +5,7 @@
 // compute_prewarm) and in the background when the game sets a compute program ([nvn] async_compute); a dispatch whose pipeline is missing in
 // play is skipped only when the CPU cannot read what it writes (do_dispatch, nvn_replay.cpp). A VkPipelineCache persists between runs
 // ([nvn] pipeline_cache, default "pipeline_cache.bin").
-#include "nvn_pipeline.h"
+#include "nvn_pipeline_internal.h"
 
 #include <algorithm>
 #include <atomic>
@@ -88,10 +88,11 @@ std::atomic<int64_t> g_last_save_ms{-1};        // steady clock at the last writ
 int64_t steady_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 // Producer modules with extra outputs (nvn_spirv_patch.h): (shader, slots as location * 4 + scalar type).
 std::map<std::pair<const ShaderInfo*, std::vector<uint32_t>>, VkShaderModule> g_variants;
-std::unordered_map<const ShaderInfo*, VkShaderModule> g_dual_src;
-std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, bool>> g_no_out;   // (module, owned by this map)      // fragment shaders with private outputs (passes without colour attachments)
-std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, bool>> g_hdr_frag;   // (module, owned by this map): HDR tone-map variants (hdr_fragment_module)
-std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, bool>> g_unscaled;   // (module, owned by this map): GraphicsKey::unscaled
+std::map<std::pair<const ShaderInfo*, bool>, std::pair<VkShaderModule, bool>> g_dual_src;
+std::map<std::pair<const ShaderInfo*, bool>, std::pair<VkShaderModule, bool>> g_no_out;   // (module, owned by this map)      // fragment shaders with private outputs (passes without colour attachments)
+std::map<std::pair<const ShaderInfo*, bool>, VkShaderModule> g_hdr_frag;                  // owned HDR tone-map variants (null = not tone map, use caller's base)
+std::map<std::pair<const ShaderInfo*, bool>, VkShaderModule> g_unscaled;                  // owned unscaled variants (null = unchanged, use caller's base)
+std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, bool>> g_no_shadow_blur;  // (module, owned by this map): GraphicsKey::no_shadow_blur
 std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, uint32_t>> g_xfb_mod;   // vertex shaders with the captured outputs, their stride       // fragment shaders with the second blend source at Location 0, Index 1
 // One pipeline per key. `up`: a linked pipeline (nvn_gpl.cpp) that a background thread is replacing with an optimised one; the lookup swaps it in.
 struct GfxEntry {
@@ -101,18 +102,6 @@ struct GfxEntry {
     std::shared_ptr<PipeUpgrade> up;
 };
 std::unordered_map<uint64_t, std::vector<GfxEntry>> g_gfx;
-// Compute pipelines, by the shader's content (its cache hash, so the key file's stand-in shader and the game's own find the same entry; the
-// pointer for a shader without one) and the shared pipeline layout. Background threads (prewarm, async jobs) insert, the render thread
-// looks up and builds: every access holds g_compute_mu; g_compute_cv is signalled when an entry becomes done.
-struct ComputeEntry {
-    int state = 0;                                   // 0 queued for an async thread, 1 being built, 2 done (pipe null: the build failed)
-    VkPipeline pipe = VK_NULL_HANDLE;
-};
-using ComputeKey = std::pair<uint64_t, VkPipelineLayout>;
-std::mutex g_compute_mu;
-std::condition_variable g_compute_cv;
-std::map<ComputeKey, ComputeEntry> g_compute;      // node based: an entry stays where it is while others are added
-std::atomic<uint64_t> g_cs_skipped{0}, g_cs_at_dispatch{0}, g_cs_prewarmed{0}, g_cs_background{0};
 VkPipelineCache g_cache = VK_NULL_HANDLE;
 bool g_cache_tried = false;
 std::string g_cache_path;
@@ -123,7 +112,6 @@ bool g_driver_const_made = false;
 // Counters mirrored at the sites that change the maps above (they are render thread only, so the gauge reads these instead).
 nxrt::GaugeCounter g_pipes_created{"nvn.pipelines_created"};     // ever; same events as counters().pipelines_created (shader parts included)
 nxrt::GaugeCounter g_gfx_keys{"nvn.pipeline_keys"};              // entries in g_gfx: one per graphics key tried (a failed build keeps its entry)
-nxrt::GaugeCounter g_compute_keys{"nvn.compute_pipeline_keys"};  // entries in g_compute
 nxrt::GaugeCounter g_const_n{"nvn.const_buffers"};               // entries in g_const_bufs
 nxrt::GaugeCounter g_const_bytes{"nvn.const_buffers.bytes"};     // bytes of the constant buffers in g_const_bufs
 
@@ -150,8 +138,6 @@ std::deque<AsyncJob> g_aw_hot, g_aw_cold;
 std::vector<BigThread> g_aw_threads;
 bool g_aw_stop = false;                              // stays set after pipeline_shutdown: later requests build at the draw / dispatch
 std::atomic<uint64_t> g_aw_built{0}, g_aw_failed{0}, g_aw_skipped{0};
-
-bool compute_build_bg(const ShaderInfo* cs, const ProgLayout& layout, bool prewarm);   // below, with compute_pipeline
 
 void aw_main() {
     log_set_thread_name("nvn-async-pipe");
@@ -464,7 +450,7 @@ static bool runs_other_than_32(uint32_t execution_model, uint64_t invocations) {
 
 // A module for SPIR-V words. The translator declares OpCapability Float64 in every module although no module uses a 64-bit float;
 // devices without shaderFloat64 (Intel iGPUs) reject that, so the capability is dropped when no OpTypeFloat 64 exists.
-static VkShaderModule create_module(const std::vector<uint32_t>& words, const char* what) {
+static VkShaderModule create_module(const std::vector<uint32_t>& words, const char* what, bool allow_shadow_blur = true) {
     std::vector<uint32_t> fixed;
     const std::vector<uint32_t>* code = &words;
     {
@@ -518,6 +504,13 @@ static VkShaderModule create_module(const std::vector<uint32_t>& words, const ch
     if (device().properties().vendorID == 0x5143 && spirv_unloop_two_stage(*code, unlooped)) {
         code = &unlooped;
         NXLOG_D(kTag, "unloop_two_stage: shader %s", what ? what : "?");
+    }
+    // Vertex shader integer division chains and 8/16-byte aligned uniform reads (spirv_vs_gbuf_passes), on Adreno only (vendor 0x5143).
+    // Every other GPU keeps its words, and with them its driver cache.
+    std::vector<uint32_t> vs_gbuf;
+    if (device().properties().vendorID == 0x5143 && spirv_vs_gbuf_passes(*code, vs_gbuf)) {
+        code = &vs_gbuf;
+        NXLOG_D(kTag, "vs_gbuf_passes: shader %s: %zu words", what ? what : "?", vs_gbuf.size());
     }
     // [nvn] ballot_fix: NVN's warp-aggregated atomic counters made per lane (spirv_ballot_per_lane). After some lanes have returned,
     // their ballot(true) can stop NVIDIA GPUs for good (device lost; the parent project #12, #21, #22 on RTX 50, D-1 on an RTX 3050 Laptop).
@@ -633,7 +626,7 @@ static VkShaderModule create_module(const std::vector<uint32_t>& words, const ch
     static const bool shadow_blur = config_get_bool("nvn", "shadow_blur", true);
     std::vector<uint32_t> blurred;
     int blur_taps = 0;
-    if (shadow_blur && spirv_shadow_blur(*code, blurred, &blur_taps)) {
+    if (shadow_blur && allow_shadow_blur && spirv_shadow_blur(*code, blurred, &blur_taps)) {
         code = &blurred;
         static std::atomic<int> logged{0};
         if (logged++ < 4) NXLOG_I(kTag, "shadow_blur: shader %s: %d shadow map samples", what ? what : "?", blur_taps);
@@ -687,6 +680,12 @@ static bool adreno_fragment_words(const ShaderInfo& s, const std::vector<uint32_
     return true;
 }
 
+static void discard_module(VkShaderModule m) {
+    if (!m) return;
+    pipeline_forget_module_id(m);
+    vkDestroyShaderModule(vkdev(), m, nullptr);
+}
+
 VkShaderModule shader_module(const ShaderInfo* s) {
     if (!s) return VK_NULL_HANDLE;
     {
@@ -694,20 +693,24 @@ VkShaderModule shader_module(const ShaderInfo* s) {
         auto it = g_modules.find(s);
         if (it != g_modules.end()) return it->second;
     }
-    const SpirvWords w = shader_words(s);      // read and rewritten outside the lock: a large shader takes milliseconds, and draws look up modules
+    const SpirvWords w = shader_words(s);      // read, rewritten, and compiled outside g_module_mu so draws never wait on shader passes
     std::vector<uint32_t> cheaper;
     const bool rewritten = w && adreno_fragment_words(*s, *w, cheaper);
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (auto it = g_modules.find(s); it != g_modules.end()) return it->second;      // another thread was faster
     VkShaderModule m = w ? create_module(rewritten ? cheaper : *w, s->hash.c_str()) : VK_NULL_HANDLE;
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_modules.find(s); it != g_modules.end()) {
+        discard_module(m);
+        return it->second;
+    }
     g_modules[s] = m;
     return m;
 }
 
-static const std::pair<VkShaderModule, uint32_t>& xfb_variant(const ShaderInfo* vs) {
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    auto it = g_xfb_mod.find(vs);
-    if (it != g_xfb_mod.end()) return it->second;
+static std::pair<VkShaderModule, uint32_t> xfb_variant(const ShaderInfo* vs) {
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (auto it = g_xfb_mod.find(vs); it != g_xfb_mod.end()) return it->second;
+    }
     std::vector<uint32_t> patched;
     std::vector<SpvXfbOutput> lay;
     uint32_t stride = 0;
@@ -721,22 +724,64 @@ static const std::pair<VkShaderModule, uint32_t>& xfb_variant(const ShaderInfo* 
     } else {
         NXLOG_W(kTag, "%s: no transform feedback variant could be made (no Location outputs?)", vs->hash.c_str());
     }
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_xfb_mod.find(vs); it != g_xfb_mod.end()) {
+        discard_module(m);
+        return it->second;
+    }
     return g_xfb_mod.emplace(vs, std::make_pair(m, stride)).first->second;
 }
 
 uint32_t xfb_stride(const ShaderInfo* vs) { return vs ? xfb_variant(vs).second : 0; }
 
-static VkShaderModule no_output_module(const ShaderInfo* fs) {
+static bool has_shadow_dref(const std::vector<uint32_t>& w) {
+    for (size_t i = 5; i < w.size();) {
+        const uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (!len || i + len > w.size()) break;
+        if (op == 89 || op == 90) return true;   // OpImageSampleDrefImplicitLod / OpImageSampleDrefExplicitLod
+        i += len;
+    }
+    return false;
+}
+
+static VkShaderModule no_shadow_blur_module(const ShaderInfo* fs) {
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (const auto it = g_no_shadow_blur.find(fs); it != g_no_shadow_blur.end()) return it->second.first;
+    }
+    const SpirvWords w = fs->refl.uses_support_buffer ? shader_words(fs) : SpirvWords{};
+    const bool variant = w && has_shadow_dref(*w);
+    std::vector<uint32_t> cheaper;
+    const bool rewritten = variant && adreno_fragment_words(*fs, *w, cheaper);
+    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : *w, fs->hash.c_str(), false) : shader_module(fs);
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    auto it = g_no_out.find(fs);
-    if (it != g_no_out.end()) return it->second.first;
-    std::vector<uint32_t> patched;
-    std::pair<VkShaderModule, bool> e = {VK_NULL_HANDLE, false};
+    if (const auto it = g_no_shadow_blur.find(fs); it != g_no_shadow_blur.end()) {
+        if (variant) discard_module(m);
+        return it->second.first;
+    }
+    g_no_shadow_blur[fs] = {m, variant};
+    return m;
+}
+
+static VkShaderModule no_output_module(const ShaderInfo* fs, bool no_blur) {
+    const std::pair<const ShaderInfo*, bool> key{fs, no_blur};
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (auto it = g_no_out.find(key); it != g_no_out.end()) return it->second.first;
+    }
+    std::vector<uint32_t> patched, cheaper;
     const SpirvWords w = shader_words(fs);
-    if (w && spirv_outputs_to_private(*w, patched)) e = {create_module(patched, fs->hash.c_str()), true};
-    else e = {shader_module(fs), false};
-    g_no_out[fs] = e;
-    return e.first;
+    const bool variant = w && spirv_outputs_to_private(*w, patched);
+    const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
+    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur)
+                                     : (no_blur ? no_shadow_blur_module(fs) : shader_module(fs));
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_no_out.find(key); it != g_no_out.end()) {
+        if (variant) discard_module(m);
+        return it->second.first;
+    }
+    g_no_out[key] = {m, variant};
+    return m;
 }
 
 bool texture_scales_are_one() { return render_scale() == 1.0f && shadow_map_scale_now() == 1.0f; }
@@ -750,50 +795,84 @@ bool unscaled_fragment(bool has_fragment, bool no_out, bool dual_src) {
     return has_fragment && !no_out && !dual_src && unscaled_shaders();
 }
 
-static VkShaderModule unscaled_module(const ShaderInfo* fs) {
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (const auto it = g_unscaled.find(fs); it != g_unscaled.end()) return it->second.first;
-    std::vector<uint32_t> patched;
+bool no_shadow_blur_shaders() {
+    static const bool adreno = device().properties().vendorID == 0x5143;
+    return adreno && shadow_map_scale_now() <= 1.0f && render_scale() <= 1.0f;
+}
+
+bool no_shadow_blur_fragment(bool has_fragment) { return has_fragment && no_shadow_blur_shaders(); }
+
+static VkShaderModule unscaled_module(const ShaderInfo* fs, VkShaderModule base, bool no_blur) {
+    const std::pair<const ShaderInfo*, bool> key{fs, no_blur};
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (const auto it = g_unscaled.find(key); it != g_unscaled.end()) return it->second ? it->second : base;
+    }
+    std::vector<uint32_t> patched, cheaper;
     const SpirvWords w = fs->refl.uses_support_buffer ? shader_words(fs) : SpirvWords{};
     const bool variant = w && spirv_unscaled_fetch(*w, patched);
-    const VkShaderModule m = variant ? create_module(patched, fs->hash.c_str()) : shader_module(fs);
-    g_unscaled[fs] = {m, variant};
-    return m;
+    const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
+    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur) : VK_NULL_HANDLE;
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (const auto it = g_unscaled.find(key); it != g_unscaled.end()) {
+        discard_module(m);
+        return it->second ? it->second : base;
+    }
+    g_unscaled[key] = m;
+    return m ? m : base;
 }
 
 // The tone-map fragment shader runs as its HDR variant while the HDR scene is active (extras/hdr_nvn.h); every other fragment shader is the translated one.
-static VkShaderModule hdr_fragment_module(const ShaderInfo* fs) {
-    if (!extras::hdr_scene_active() || fs->spirv_words > 65536) return shader_module(fs);   // The game's composite tone map is about 24.5k words
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    auto it = g_hdr_frag.find(fs);
-    if (it != g_hdr_frag.end()) return it->second.first;
-    std::vector<uint32_t> patched;
+static VkShaderModule hdr_fragment_module(const ShaderInfo* fs, VkShaderModule base, bool no_blur) {
+    if (!extras::hdr_scene_active() || fs->spirv_words > 65536) return base;   // The game's composite tone map is about 24.5k words
+    const std::pair<const ShaderInfo*, bool> key{fs, no_blur};
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (auto it = g_hdr_frag.find(key); it != g_hdr_frag.end()) return it->second ? it->second : base;
+    }
+    std::vector<uint32_t> patched, cheaper;
     const SpirvWords w = shader_words(fs);
     const bool variant = w && extras::hdr_tonemap_variant(*w, fs->hash, patched);
-    VkShaderModule m = variant ? create_module(patched, fs->hash.c_str()) : shader_module(fs);
-    g_hdr_frag[fs] = {m, variant};
-    return m;
-}
-
-static VkShaderModule fragment_module(const ShaderInfo* fs, bool unscaled) {
-    const VkShaderModule m = hdr_fragment_module(fs);
-    return unscaled && m == shader_module(fs) ? unscaled_module(fs) : m;   // the HDR tone map keeps its own variant
-}
-
-static VkShaderModule dual_source_module(const ShaderInfo* fs) {
+    const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
+    const VkShaderModule m = variant ? create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur) : VK_NULL_HANDLE;
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    auto it = g_dual_src.find(fs);
-    if (it != g_dual_src.end()) return it->second;
-    VkShaderModule m = VK_NULL_HANDLE;
-    std::vector<uint32_t> patched;
+    if (auto it = g_hdr_frag.find(key); it != g_hdr_frag.end()) {
+        discard_module(m);
+        return it->second ? it->second : base;
+    }
+    g_hdr_frag[key] = m;
+    return m ? m : base;
+}
+
+static VkShaderModule fragment_module(const ShaderInfo* fs, bool unscaled, bool no_blur) {
+    const VkShaderModule base = no_blur ? no_shadow_blur_module(fs) : shader_module(fs);
+    const VkShaderModule m = hdr_fragment_module(fs, base, no_blur);
+    return unscaled && m == base ? unscaled_module(fs, base, no_blur) : m;   // the HDR tone map keeps its own variant
+}
+
+static VkShaderModule dual_source_module(const ShaderInfo* fs, bool no_blur) {
+    const std::pair<const ShaderInfo*, bool> key{fs, no_blur};
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (auto it = g_dual_src.find(key); it != g_dual_src.end()) return it->second.first;
+    }
+    std::vector<uint32_t> patched, cheaper;
     const SpirvWords w = shader_words(fs);
-    if (w && spirv_dual_source_output(*w, patched)) {
-        m = create_module(patched, fs->hash.c_str());
+    const bool variant = w && spirv_dual_source_output(*w, patched);
+    const bool rewritten = variant && adreno_fragment_words(*fs, patched, cheaper);
+    VkShaderModule m = VK_NULL_HANDLE;
+    if (variant) {
+        m = create_module(rewritten ? cheaper : patched, fs->hash.c_str(), !no_blur);
     } else {
         NXLOG_W(kTag, "%s: dual-source blending is on but the fragment shader has no second output; the unpatched module is used", fs->hash.c_str());
-        m = shader_module(fs);
+        m = no_blur ? no_shadow_blur_module(fs) : shader_module(fs);
     }
-    g_dual_src[fs] = m;
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_dual_src.find(key); it != g_dual_src.end()) {
+        if (variant) discard_module(m);
+        return it->second.first;
+    }
+    g_dual_src[key] = {m, variant};
     return m;
 }
 
@@ -827,40 +906,47 @@ static VkShaderModule producer_module(const ShaderInfo* producer, const ShaderIn
     std::vector<uint32_t> id;
     for (const SpvOutputSlot& m : missing) id.push_back(m.location * 4 + static_cast<uint32_t>(m.type));
     for (const SpvIntSlot& n : ints) id.push_back(0x80000000u | (n.location * 2 + (n.is_signed ? 1u : 0u)));
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    auto it = g_variants.find({producer, id});
-    if (it != g_variants.end()) return it->second;
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+        if (auto it = g_variants.find({producer, id}); it != g_variants.end()) return it->second;
+    }
     VkShaderModule m = VK_NULL_HANDLE;
+    bool owned = false;
     const SpirvWords own = shader_words(producer);
-    if (!own) {
-        g_variants[{producer, id}] = VK_NULL_HANDLE;
-        return VK_NULL_HANDLE;
-    }
-    std::vector<uint32_t> base_words;
-    const std::vector<uint32_t>* words = own.get();
-    if (!ints.empty()) {
-        // integer vertex attributes: the shader gets the raw bits the console delivers (nvn_spirv_patch.h)
-        if (!spirv_int_attributes(*own, ints, base_words)) {
-            NXLOG_E(kTag, "%s: the integer vertex attributes could not be patched in; draws with this shader are skipped", producer->hash.c_str());
-            g_variants[{producer, id}] = VK_NULL_HANDLE;
-            return VK_NULL_HANDLE;
+    if (own) {
+        std::vector<uint32_t> base_words;
+        const std::vector<uint32_t>* words = own.get();
+        bool ok = true;
+        if (!ints.empty()) {
+            // integer vertex attributes: the shader gets the raw bits the console delivers (nvn_spirv_patch.h)
+            if (!spirv_int_attributes(*own, ints, base_words)) {
+                NXLOG_E(kTag, "%s: the integer vertex attributes could not be patched in; draws with this shader are skipped", producer->hash.c_str());
+                ok = false;
+            } else {
+                words = &base_words;
+            }
         }
-        words = &base_words;
-        if (missing.empty()) {
-            m = create_module(base_words, producer->hash.c_str());
-            g_variants[{producer, id}] = m;
-            return m;
+        if (ok && missing.empty()) {
+            m = create_module(*words, producer->hash.c_str());
+            owned = true;
+        } else if (ok) {
+            std::vector<uint32_t> patched;
+            // a passthrough geometry shader: the hardware forwards the attributes of the input vertices, the translation has no code for it
+            const bool pass = producer->stage == ShaderStage::Geometry && spirv_gs_passthrough(*words, missing, patched);
+            if (pass || spirv_add_outputs(*words, missing, patched)) {
+                m = create_module(patched, producer->hash.c_str());
+                owned = true;
+                NXLOG_D(kTag, "%s: %zu outputs added for the next stage%s", producer->hash.c_str(), missing.size(), pass ? " (copied from the input vertices)" : "");
+            } else {
+                NXLOG_W(kTag, "%s: the %zu varyings the next stage reads could not be added; the unpatched module is used", producer->hash.c_str(), missing.size());
+                m = shader_module(producer);
+            }
         }
     }
-    std::vector<uint32_t> patched;
-    // a passthrough geometry shader: the hardware forwards the attributes of the input vertices, the translation has no code for it
-    const bool pass = producer->stage == ShaderStage::Geometry && spirv_gs_passthrough(*words, missing, patched);
-    if (pass || spirv_add_outputs(*words, missing, patched)) {
-        m = create_module(patched, producer->hash.c_str());
-        NXLOG_D(kTag, "%s: %zu outputs added for the next stage%s", producer->hash.c_str(), missing.size(), pass ? " (copied from the input vertices)" : "");
-    } else {
-        NXLOG_W(kTag, "%s: the %zu varyings the next stage reads could not be added; the unpatched module is used", producer->hash.c_str(), missing.size());
-        m = shader_module(producer);
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    if (auto it = g_variants.find({producer, id}); it != g_variants.end()) {
+        if (owned) discard_module(m);
+        return it->second;
     }
     g_variants[{producer, id}] = m;
     return m;
@@ -1004,9 +1090,9 @@ bool resolve_stage_modules(const GraphicsKey& key, StageModules* out) {
         }
         VkShaderModule m = (i == feeder && key.stage[1]) ? producer_module(key.stage[i], key.stage[1], i == 0 ? int_slots : std::vector<SpvIntSlot>())
                            : (i == 0 && !int_slots.empty()) ? producer_module(key.stage[i], nullptr, int_slots)
-                           : (i == 1 && key.no_out)      ? no_output_module(key.stage[i])
-                           : (i == 1 && key.dual_src)    ? dual_source_module(key.stage[i])
-                           : (i == 1)                    ? fragment_module(key.stage[i], key.unscaled != 0)
+                           : (i == 1 && key.no_out)      ? no_output_module(key.stage[i], key.no_shadow_blur != 0)
+                           : (i == 1 && key.dual_src)    ? dual_source_module(key.stage[i], key.no_shadow_blur != 0)
+                           : (i == 1)                    ? fragment_module(key.stage[i], key.unscaled != 0, key.no_shadow_blur != 0)
                                                          : shader_module(key.stage[i]);
         if (!m) return false;
         out->m[i] = m;
@@ -1296,222 +1382,30 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
     return pipe;
 }
 
-// ---- compute pipelines ----------------------------------------------------------------------------------------------------------
-namespace {
-uint64_t compute_code_id(const ShaderInfo* cs) {
-    uint64_t v = 0;
-    for (char ch : cs->hash) {
-        uint64_t d;
-        if (ch >= '0' && ch <= '9') d = static_cast<uint64_t>(ch - '0');
-        else if (ch >= 'a' && ch <= 'f') d = static_cast<uint64_t>(ch - 'a' + 10);
-        else if (ch >= 'A' && ch <= 'F') d = static_cast<uint64_t>(ch - 'A' + 10);
-        else { v = 0; break; }
-        v = (v << 4) | d;
-    }
-    return v ? v : reinterpret_cast<uint64_t>(cs);
+// ---- compute pipeline bridge (nvn_pipeline_compute.cpp) -------------------------------------------------------------------------
+VkShaderModule pipeline_create_module(const std::vector<uint32_t>& words, const char* what) {
+    return create_module(words, what);
 }
 
-// Any thread, no lock held. Counters as before; the hitch phase only on the render thread.
-VkPipeline create_compute(const ShaderInfo* cs, const ProgLayout& layout) {
-    ensure_cache();
-    VkShaderModule m = shader_module(cs);
-    if (!m) return VK_NULL_HANDLE;
-    VkPipeline pipe = VK_NULL_HANDLE;
-    VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    ci.stage.pNext = subgroup32_info(VK_SHADER_STAGE_COMPUTE_BIT,
-                                     uint64_t{cs->local_size[0]} * cs->local_size[1] * cs->local_size[2]);
-    ci.stage.module = m;
-    ci.stage.pName = "main";
-    ci.layout = layout.layout;
-    const uint64_t tp0 = nxrt::hitch_ticks();
-    const VkResult cr = vkCreateComputePipelines(vkdev(), g_cache, 1, &ci, nullptr, &pipe);
-    if (nxrt::hitch_on_render_thread()) nxrt::hitch_phase_add(nxrt::kHpRenderPipeline, nxrt::hitch_ticks() - tp0);
-    if (cr != VK_SUCCESS) {
-        NXLOG_E(kTag, "compute pipeline failed for %s", cs->hash.c_str());
-        return VK_NULL_HANDLE;
-    }
-    counters().pipelines_created.fetch_add(1);
+void pipeline_forget_module_id(VkShaderModule m) {
+    std::lock_guard<std::mutex> lk(g_module_id_mu);
+    g_module_ids.erase(m);
+}
+
+void pipeline_note_compute_created(bool mark_cache_dirty) {
     ++g_pipeline_count;
+    if (!mark_cache_dirty) return;
+    counters().pipelines_created.fetch_add(1);
     g_pipes_created.add(1);
     g_cache_dirty.store(true, std::memory_order_relaxed);
     g_new_since_save.fetch_add(1, std::memory_order_relaxed);
-    return pipe;
 }
 
-// The entry of (cs, layout), made (state 0) when absent. g_compute_mu held.
-ComputeEntry& compute_entry_locked(const ShaderInfo* cs, const ProgLayout& layout) {
-    auto [it, fresh] = g_compute.try_emplace(ComputeKey{compute_code_id(cs), layout.layout});
-    if (fresh) g_compute_keys.add(1);
-    return it->second;
-}
-
-// A background build (async thread or prewarm worker): only when nobody built it or is building it. True: this call built it.
-bool compute_build_bg(const ShaderInfo* cs, const ProgLayout& layout, bool prewarm) {
-    ComputeEntry* e;
-    {
-        std::lock_guard<std::mutex> lk(g_compute_mu);
-        e = &compute_entry_locked(cs, layout);
-        if (e->state != 0) return false;
-        e->state = 1;
-    }
-    VkPipeline p;
-    {
-        NXFT("cs.build");
-        p = create_compute(cs, layout);
-    }
-    {
-        std::lock_guard<std::mutex> lk(g_compute_mu);
-        e->pipe = p;
-        e->state = 2;
-    }
-    g_compute_cv.notify_all();
-    (prewarm ? g_cs_prewarmed : g_cs_background).fetch_add(1, std::memory_order_relaxed);
-    if (p && !prewarm) prewarm_record_compute(cs, compute_layout_key(layout));     // the key file's record: built at boot next time
-    return true;
-}
-}  // namespace
-
-uint64_t compute_layout_key(const ProgLayout& layout) {
-    uint64_t h = kFnvBasisShort;
-    auto mix = [&h](uint64_t v) { for (int i = 0; i < 8; ++i) h = fnv_step(h, (v >> (8 * i)) & 0xff); };
-    for (const BindingDesc& d : layout.bindings) {
-        mix(d.set);
-        mix(d.binding);
-        mix(static_cast<uint64_t>(d.type));
-        mix(d.stages);
-    }
-    mix(layout.push_stages);
-    mix(layout.push_bytes);
-    return h;
-}
-
-// Render thread: the pipeline, built here when nobody has it. One a background thread is building is waited for (`cs.wait`; the old path
-// built it here, which takes at least as long); one still queued is taken over.
-VkPipeline compute_pipeline(const ShaderInfo* cs, const ProgLayout& layout) {
-    std::unique_lock<std::mutex> lk(g_compute_mu);
-    ComputeEntry& e = compute_entry_locked(cs, layout);
-    if (e.state == 2) return e.pipe;
-    if (e.state == 1) {
-        NXFT("cs.wait");
-        g_compute_cv.wait(lk, [&] { return e.state == 2; });
-        return e.pipe;
-    }
-    e.state = 1;
-    lk.unlock();
-    const auto t0 = std::chrono::steady_clock::now();
-    VkPipeline p = create_compute(cs, layout);
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    lk.lock();
-    e.pipe = p;
-    e.state = 2;
-    lk.unlock();
-    g_compute_cv.notify_all();
-    g_cs_at_dispatch.fetch_add(1, std::memory_order_relaxed);
-    NXLOG_I(kTag, "compute built at the dispatch %s (%.1f ms%s)", cs->hash.c_str(), ms, gpl_gate_open() ? "" : ", loading");
-    if (p) prewarm_record_compute(cs, compute_layout_key(layout));
-    return p;
-}
-
-VkPipeline compute_variant_pipeline(const ShaderInfo* cs, const ProgLayout& layout, int kind, uint32_t tx, uint32_t ty, uint32_t* fx, uint32_t* fy) {
-    struct Variant { VkPipeline pipe = VK_NULL_HANDLE; uint32_t fx = 1, fy = 1; };
-    static std::map<std::tuple<const ShaderInfo*, VkPipelineLayout, int, uint32_t, uint32_t>, Variant> variants;   // render thread only
-    const auto key = std::make_tuple(cs, layout.layout, kind, tx, ty);
-    auto it = variants.find(key);
-    if (it == variants.end()) {
-        Variant v;
-        const SpirvWords w = shader_words(cs);
-        std::vector<uint32_t> patched;
-        const bool ok = w && (kind == static_cast<int>(game::ComputeVariantKind::Retile) ? spirv_retile(*w, tx, ty, patched, &v.fx, &v.fy)
-                                                                                         : spirv_vote_all_false(*w, patched));
-        VkShaderModule m = ok ? create_module(patched, cs->hash.c_str()) : VK_NULL_HANDLE;
-        if (m) {
-            ensure_cache();
-            VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-            ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-            ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-            ci.stage.pNext = subgroup32_info(VK_SHADER_STAGE_COMPUTE_BIT, kind == static_cast<int>(game::ComputeVariantKind::Retile)
-                                                                             ? uint64_t{tx} * ty : uint64_t{cs->local_size[0]} * cs->local_size[1] * cs->local_size[2]);
-            ci.stage.module = m;
-            ci.stage.pName = "main";
-            ci.layout = layout.layout;
-            if (vkCreateComputePipelines(vkdev(), g_cache, 1, &ci, nullptr, &v.pipe) != VK_SUCCESS) v.pipe = VK_NULL_HANDLE;
-            else ++g_pipeline_count;
-        }
-        NXLOG_I(kTag, "compute variant %s of %s (%ux%u): %s", kind == static_cast<int>(game::ComputeVariantKind::Retile) ? "retile" : "vote",
-                cs->hash.c_str(), tx, ty, v.pipe ? "built" : ok ? "pipeline failed" : "module not of the expected shape");
-        it = variants.emplace(key, v).first;
-    }
-    *fx = it->second.fx;
-    *fy = it->second.fy;
-    return it->second.pipe;
-}
-
-bool compute_pipeline_done(const ShaderInfo* cs, const ProgLayout& layout) {
-    std::lock_guard<std::mutex> lk(g_compute_mu);
-    auto it = g_compute.find(ComputeKey{compute_code_id(cs), layout.layout});
-    return it != g_compute.end() && it->second.state == 2;
-}
-
-bool compute_queue_front(const ShaderInfo* cs, const ProgLayout& layout) {
-    {
-        std::lock_guard<std::mutex> lk(g_compute_mu);
-        auto [it, fresh] = g_compute.try_emplace(ComputeKey{compute_code_id(cs), layout.layout});
-        if (!fresh) return true;                  // queued by an earlier dispatch, being built, or done meanwhile
-        g_compute_keys.add(1);
-    }
+bool pipeline_aw_push_compute(const ShaderInfo* cs, const ProgLayout* layout, bool hot_front) {
     AsyncJob j;
     j.cs = cs;
-    j.layout = &layout;
-    return aw_push(std::move(j), AwLane::HotFront);
-}
-
-void compute_program_set(const ShaderInfo* cs) {
-    if (!cs || !async_compute_on()) return;
-    static std::mutex mu;
-    static std::unordered_map<const ShaderInfo*, bool> seen;           // queued once per shader
-    {
-        std::lock_guard<std::mutex> lk(mu);
-        if (!seen.emplace(cs, true).second) return;
-    }
-    AsyncJob j;
-    j.cs = cs;                                    // layout derived on the async thread (prog_layout takes its own lock)
-    aw_push(std::move(j), AwLane::Cold);
-}
-
-bool compute_build_ahead(const ShaderInfo* cs, uint64_t layout_key) {
-    const ShaderInfo* st6[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, cs};
-    const ProgLayout* pl = cs ? prog_layout(st6) : nullptr;
-    if (!pl || compute_layout_key(*pl) != layout_key) return false;    // the shader's descriptors changed since it was recorded
-    compute_build_bg(cs, *pl, true);
-    return true;
-}
-
-ComputeStats compute_stats() {
-    ComputeStats s;
-    s.skipped = g_cs_skipped.load(std::memory_order_relaxed);
-    s.at_dispatch = g_cs_at_dispatch.load(std::memory_order_relaxed);
-    s.prewarmed = g_cs_prewarmed.load(std::memory_order_relaxed);
-    s.background = g_cs_background.load(std::memory_order_relaxed);
-    return s;
-}
-
-void compute_note_skipped() { g_cs_skipped.fetch_add(1, std::memory_order_relaxed); }
-
-bool async_compute_on() {
-    static const bool on = [] {
-        const bool v = nxrt::config_get_bool("nvn", "async_compute", true);
-        NXLOG_I(kTag, "async_compute %s", v ? "on: compute pipelines are built in the background when a program is set, a dispatch that "
-                                              "only GPU memory sees is skipped while its pipeline builds" : "off");
-        return v;
-    }();
-    return on;
-}
-
-bool compute_prewarm_on() {
-    static const bool on = nxrt::config_get_bool("nvn", "compute_prewarm", true);
-    return on;
+    j.layout = layout;
+    return aw_push(std::move(j), hot_front ? AwLane::HotFront : AwLane::Cold);
 }
 
 VkBuffer constant_data_buffer(const ShaderInfo* s, VkDeviceSize* range) {
@@ -1557,14 +1451,16 @@ void module_cache_clear() {
     g_modules.clear();
     for (auto& [k, m] : g_variants) if (m) vkDestroyShaderModule(d, m, nullptr);
     g_variants.clear();
-    for (auto& [k, m] : g_dual_src) if (m) vkDestroyShaderModule(d, m, nullptr);
+    for (auto& [k, e] : g_dual_src) if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
     g_dual_src.clear();
     for (auto& [k, e] : g_no_out) if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
     g_no_out.clear();
-    for (auto& [k, e] : g_hdr_frag) if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
-    g_hdr_frag.clear();                 // its other entries are g_modules' (destroyed above): none may outlive this
-    for (auto& [k, e] : g_unscaled) if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
+    for (auto& [k, m] : g_hdr_frag) if (m) vkDestroyShaderModule(d, m, nullptr);
+    g_hdr_frag.clear();
+    for (auto& [k, m] : g_unscaled) if (m) vkDestroyShaderModule(d, m, nullptr);
     g_unscaled.clear();
+    for (auto& [k, e] : g_no_shadow_blur) if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
+    g_no_shadow_blur.clear();
     for (auto& [k, v] : g_xfb_mod) if (v.first) vkDestroyShaderModule(d, v.first, nullptr);
     g_xfb_mod.clear();
     std::lock_guard<std::mutex> lk2(g_module_id_mu);
@@ -1611,13 +1507,7 @@ void pipeline_shutdown() {
     if (++g_gfx_gen == 0) g_gfx_gen = 1;
     g_gfx_keys.sub(g_gfx_keys.get());
     gpl_shutdown();                              // the parts the pipelines were linked from
-    {
-        std::lock_guard<std::mutex> lk(g_compute_mu);   // the async and prewarm threads are stopped: nothing else holds an entry
-        for (auto& [k, e] : g_compute)
-            if (e.pipe) vkDestroyPipeline(d, e.pipe, nullptr);
-        g_compute.clear();
-    }
-    g_compute_keys.sub(g_compute_keys.get());
+    compute_shutdown();
     g_layouts.clear();
     for (auto& [k, l] : g_shared_layouts) {          // the handles in g_layouts were copies of these
         if (l.layout) vkDestroyPipelineLayout(d, l.layout, nullptr);
@@ -1675,6 +1565,10 @@ struct PipelineGauges {
             std::lock_guard<std::recursive_mutex> lk(g_module_mu);
             return static_cast<int64_t>(g_unscaled.size());
         });
+        nxrt::gauge_register("nvn.shader_modules.no_shadow_blur", [] {
+            std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+            return static_cast<int64_t>(g_no_shadow_blur.size());
+        });
         nxrt::gauge_register("nvn.shader_modules.xfb", [] {
             std::lock_guard<std::recursive_mutex> lk(g_module_mu);
             return static_cast<int64_t>(g_xfb_mod.size());
@@ -1682,7 +1576,8 @@ struct PipelineGauges {
     }
     ~PipelineGauges() {
         for (const char* n : {"nvn.pipeline_layouts", "nvn.shared_layouts", "nvn.shader_modules", "nvn.shader_modules.variants",
-                              "nvn.shader_modules.dual_src", "nvn.shader_modules.no_out", "nvn.shader_modules.unscaled", "nvn.shader_modules.xfb"})
+                              "nvn.shader_modules.dual_src", "nvn.shader_modules.no_out", "nvn.shader_modules.unscaled",
+                              "nvn.shader_modules.no_shadow_blur", "nvn.shader_modules.xfb"})
             nxrt::gauge_unregister(n);
     }
 };

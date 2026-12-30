@@ -206,10 +206,12 @@ int spirv_limit_count(const std::vector<uint32_t>& in, const SpvCountLimit& limi
 // Compute variants (nvn_spirv_compute.cpp, game::ComputeVariant). spirv_retile: the workgroup made tx x ty when the module derives its
 // cell only as WorkgroupId * LocalSize + LocalInvocationId (x and y), with no other built-in, shared memory, barrier or subgroup
 // operation; *fx / *fy are the factors the dispatch's group counts grow by. spirv_vote_all_false: the module's one OpGroupNonUniformAll
-// becomes false (valid only where the caller knows the vote never holds for two lanes). Both: false and `out` untouched when the module
-// is not of that shape.
+// becomes false (valid only where the caller knows the vote never holds for two lanes). spirv_atomic_nonzero_guard: wraps relaxed global
+// Uniform/StorageBuffer 32-bit OpAtomicIAdd whose result is unused (or written only to a dead Function variable) in `if (val != 0)`,
+// bit-exact and avoiding redundant global atomic traffic when the addend is zero. False and `out` untouched when not of that shape.
 bool spirv_retile(const std::vector<uint32_t>& in, uint32_t tx, uint32_t ty, std::vector<uint32_t>& out, uint32_t* fx, uint32_t* fy);
 bool spirv_vote_all_false(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+bool spirv_atomic_nonzero_guard(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 
 // Uniform block reads at a computed offset (nvn_spirv_ubo_vec4.cpp). A vertex module's data[b >> 4][(b >> 2) & 3] gets its component as a
 // constant where the arithmetic proves it, and the words of one vec4 read in one block become one vec4 load: same values, fewer loads and no
@@ -225,6 +227,11 @@ bool spirv_ubo_bounds(const std::vector<uint32_t>& in, std::vector<uint32_t>& ou
 // local bool flags becomes plain selections, with the same values and side effects. False (out untouched) for another stage or a module
 // where any part of that is not proven.
 bool spirv_unloop_two_stage(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+
+// Vertex shader passes for Adreno (nvn_spirv_vs_gbuf.cpp): fuses branch diamonds as prep, collapses reciprocal integer division chains,
+// and widens 8/16-byte aligned uniform block reads into whole vec4 loads. Commits only when division collapse or UBO widening fires,
+// leaving diamond-only modules untouched. False (out untouched) for another stage or when neither pass fires.
+bool spirv_vs_gbuf_passes(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 
 // The translator's texelFetch and textureSize helpers without the render scale (nvn_spirv_unscaled.cpp), for draws whose texture scales are all 1:
 // the same results, and the driver drops the scale's load and the scaled paths. False (out untouched) when the module has no such helper.
