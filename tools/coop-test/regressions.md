@@ -13,6 +13,7 @@ Catalog of fixed and open co-op regression symptoms mapped to scripts in `tools/
 - `coop_run.py` + `scenarios/smoke_restart.py`: Baseline join, movement, one ability, bag grant, and server restart persistence.
 - `scenarios/one_player.py`: Runs `scenarios/meal_move.py`, `scenarios/abilities.py`, `scenarios/quest_trace.py`, and `trip_and_leave` (`scenarios/common.py`).
 - `scenarios/later_batch.py`: Two-player running-event delivery, default-color portrait log check, read-only server Center event log, `scenarios/abilities.py`, Rock Smash on grass, Water Gun on dry ground, Drifloon doll server call, trip + leave, and no-screen trip check.
+- `scenarios/residents.py`: Every resident of the server exists in the player's game (#1749), and a talk neither holds the game up nor stays open (#1742, #1740). Use an area with more than 25 residents (`--area`) for #1749.
 - `scenarios/own_things.py`: Two-player per-client strafe camera, legacy two-column player-data migration, and per-player meal strength restoration across restarts.
 - `scenarios/travel_card.py`: Area travel while a creature card is open, return trip, and server survival after leave.
 - `bot_probe.py` + `bot_walk.py` + `playtest.py`: Server-side suite and probes (`world` daytime/NPC/quest diffs, `movement` native NPC walk telemetry via `bot_walk.py`, and `quest` gate-only type-5 box-quest crossing).

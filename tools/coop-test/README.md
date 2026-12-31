@@ -145,6 +145,7 @@ python tools\coop-test\coop_run.py --scenario tools\coop-test\scenarios\request_
 |---|---|
 | `--runtimes` | Puts the build folder's two runtime DLLs into the game folder first when they differ |
 | `--players` | 1 by default. The players are ones the seed already knows by name. About 5 GiB of RAM for the server and 4.5 for each player |
+| `COOP_TEST_FLOOR_GIB` (environment) | Free memory a run keeps for everything else, 4 GiB by default. Set 2 on a PC nobody uses. Below it the run ends itself |
 | `--scenario` | A Python file with `run(run)`. Without it: every player joins, walks and uses an ability, and the server must see it |
 | `--console` | A console command before the scenario; repeat it for more |
 | `--area` | The area the world goes to before anybody joins (the numbers of the console's `travel`) |
