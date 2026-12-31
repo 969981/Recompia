@@ -149,7 +149,7 @@ constexpr RowList rows_of(const Row (&r)[N]) {
 extern const RowList kSoundRows, kDisplayRows, kPerformanceRows, kGraphicsRows, kPictureRows, kMouseRows, kControllerRows, kGameplayRows,
     kInventoryRows;
 void refresh_audio_devices();                 // the Output Device row's list, read again when the screen opens
-void keep_open_resolution();                  // a phone's Resolution row: its entries hold the value the screen opens with
+void keep_open_values();                      // a phone's Resolution row and a headset's screen rows: the values the tab opens with
 
 // ---- pkp_options_time.cpp (its tabs: pkp_options_model.h) ----
 int hook_clock_text(::Ctx* c, uint64_t, void*);   // [tweaks] clock_format in the game's time-of-day text

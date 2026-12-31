@@ -12,4 +12,6 @@ The Joy-Con 2 mouse mode follows [Pikantine](https://github.com/SpiderNic96/Pika
 
 Co-op was tested by its players. Special thanks to Adam Leon ([BlinkingNora](https://github.com/BlinkingNora)), Spook, Charlie and Revilo, and to [Aokiri](https://github.com/Aokiri), [Copexit](https://github.com/Copexit), [Szabrownick](https://github.com/Szabrownick) and [zxccv12301](https://github.com/zxccv12301), who each reported three or more co-op bugs.
 
+On a VR headset the Android app uses the [OpenXR](https://github.com/KhronosGroup/OpenXR-SDK) loader of the Khronos Group (Apache-2.0).
+
 Licences are in `runtime/THIRD_PARTY_NOTICES.md`, `recomp/THIRD_PARTY.md` and `tools/shaders/licenses/`.

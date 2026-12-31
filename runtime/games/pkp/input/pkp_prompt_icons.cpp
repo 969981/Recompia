@@ -48,6 +48,135 @@ bool is_marker(const std::string& name) {
     return false;
 }
 
+bool is_touch(const std::string& name) {
+    const std::string bare = name.substr(0, std::min(name.find(kTouchHeld), name.find(kTouchNew)));
+    for (const char* m : {kTouchGripL, kTouchGripR, kTouchTriggerL, kTouchTriggerR, kTouchA, kTouchB, kTouchX, kTouchY, kTouchNone, kTouchMenu, kTouchStickL, kTouchStickR, kTouchMenuB, kTouchLeft, kTouchRight, kTouchUp, kTouchDown})
+        if (bare == m) return true;
+    return false;
+}
+
+// How far (x, y) is from the line a-b.
+float to_line(float x, float y, float ax, float ay, float bx, float by) {
+    const float dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l > 0 ? std::clamp(((x - ax) * dx + (y - ay) * dy) / l, 0.f, 1.f) : 0.f;
+    return std::hypot(x - ax - t * dx, y - ay - t * dy);
+}
+
+// w x h, straight alpha: `colour` gives the topmost shape at each sample, in units of the glyph's shorter side from its middle, y down.
+template <class Fn> Image painted(uint32_t w, uint32_t h, Fn colour) {
+    Image im;
+    im.tried = true;
+    im.w = w, im.h = h;
+    im.rgba.assign(static_cast<size_t>(w) * h * 4, 0);
+    const float s = static_cast<float>(std::min(w, h)), cx = w / 2.f, cy = h / 2.f;
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x) {
+            int n = 0, sum[3] = {};
+            for (int k = 0; k < kAa * kAa; ++k)
+                if (const uint8_t* c = colour((x + (k % kAa + 0.5f) / kAa - cx) / s, (y + (k / kAa + 0.5f) / kAa - cy) / s)) {
+                    ++n;
+                    for (int ch = 0; ch < 3; ++ch) sum[ch] += c[ch];
+                }
+            uint8_t* o = &im.rgba[(static_cast<size_t>(y) * w + x) * 4];
+            for (int ch = 0; ch < 3 && n; ++ch) o[ch] = static_cast<uint8_t>(sum[ch] / n);
+            o[3] = static_cast<uint8_t>(n * 255 / (kAa * kAa));
+        }
+    return im;
+}
+
+bool letter(char c, float x, float y) {   // 0.2 wide, 0.28 high, its middle at 0, 0
+    constexpr float s = 0.034f;
+    const auto on = [&](float ax, float ay, float bx, float by) { return to_line(x, y, ax, ay, bx, by) < s; };
+    if (c == 'L') return on(-.07f, -.12f, -.07f, .12f) || on(-.07f, .12f, .08f, .12f);
+    if (c == 'A') return on(-.1f, .12f, .0f, -.12f) || on(.1f, .12f, .0f, -.12f) || on(-.06f, .04f, .06f, .04f);
+    if (c == 'X') return on(-.08f, -.12f, .08f, .12f) || on(.08f, -.12f, -.08f, .12f);
+    if (c == 'Y') return on(-.09f, -.12f, .0f, .0f) || on(.09f, -.12f, .0f, .0f) || on(.0f, .0f, .0f, .12f);
+    const bool bow = std::fabs(std::hypot(x - .01f, y + .058f) - .062f) < s && x > .01f;
+    const bool top = on(-.07f, -.12f, .01f, -.12f) || on(-.07f, .004f, .01f, .004f) || on(-.07f, -.12f, -.07f, .12f) || bow;
+    if (c == 'R') return top || on(.0f, .01f, .075f, .12f);
+    return top || on(-.07f, .12f, .01f, .12f) || (std::fabs(std::hypot(x - .01f, y - .062f) - .058f) < s && x > .01f);
+}
+
+// A headset controller's button at w x h, straight alpha: at each sample the colour of the topmost shape there, in units of the glyph's shorter
+// side from its middle, y down. The right hand's is the left one's mirrored, except for its letter.
+Image touch_button(const std::string& target, uint32_t w, uint32_t h) {
+    const std::string name = target.substr(0, target.find(kTouchHeld));
+    const bool held = name.size() < target.size();
+    const char face = name == kTouchA ? 'A' : name == kTouchB ? 'B' : name == kTouchX ? 'X' : name == kTouchY ? 'Y' : 0;
+    constexpr uint8_t kWhite[3] = {250, 250, 252}, kInk[3] = {40, 44, 54}, kGrey[3] = {168, 174, 186};
+    constexpr uint8_t kGripRgb[3] = {46, 168, 96}, kTriggerRgb[3] = {242, 138, 30}, kMenuRgb[3] = {244, 206, 60}, kStickRgb[3] = {166, 112, 240};
+    const bool grip = name == kTouchGripL || name == kTouchGripR, trigger = name == kTouchTriggerL || name == kTouchTriggerR;
+    const bool right = name == kTouchGripR || name == kTouchTriggerR, menu = name == kTouchMenu || name == kTouchMenuB, with_b = name == kTouchMenuB;
+    const float px = name == kTouchRight ? 1.f : name == kTouchLeft ? -1.f : 0.f, py = name == kTouchDown ? 1.f : name == kTouchUp ? -1.f : 0.f;
+    const bool none = name == kTouchNone, stick = name == kTouchStickL || name == kTouchStickR;
+    const auto colour = [&](float x, float y) -> const uint8_t* {
+        if (none) return nullptr;
+        if (held) {   // smaller, over the bar
+            if (to_line(x, y, -.2f, .39f, .2f, .39f) < .045f) return kWhite;
+            x /= .74f, y = (y + .11f) / .74f;
+        }
+        if (face) return letter(face, x / 1.5f, y / 1.5f) ? kInk : std::hypot(x, y) < .4f ? kWhite : nullptr;
+        if (grip || trigger) {   // from the side: the ring's head on the handle, the trigger in front, the grip under the middle finger
+            const float m = right ? -x : x;
+            if (letter(right ? 'R' : 'L', x - (right ? -.05f : .05f), y + .17f)) return kInk;
+            if (to_line(m, y, -.27f, -.22f, -.33f, .0f) < (trigger ? .115f : .085f)) return trigger ? kTriggerRgb : kGrey;
+            if (to_line(m, y, -.17f, .12f, -.12f, .3f) < (grip ? .11f : .075f)) return grip ? kGripRgb : kGrey;
+            if (std::hypot(m - .05f, y + .17f) < .27f || to_line(m, y, .05f, .05f, .14f, .36f) < .13f) return kWhite;
+            return nullptr;
+        }
+        if (stick) {   // like the game's own: the ring with the letter and an arrow that presses it
+            const float down = y + .46f, side = std::fabs(x);
+            if (down > 0 && down < .22f && side < .22f - down) return down > .04f && side < .15f - down ? kWhite : kInk;
+            const float r = std::hypot(x, y - .1f);
+            return r > .38f ? nullptr : r > .325f || letter(name == kTouchStickR ? 'R' : 'L', x / 1.3f, (y - .1f) / 1.3f) ? kInk : kWhite;
+        }
+        if (menu) {
+            const float cx = with_b ? -.24f : 0.f, r = with_b ? .23f : .4f, k = r / .4f, x0 = (x - cx) / k, y0 = y / k;
+            for (const float at : {-.13f, 0.f, .13f})
+                if (std::fabs(x0) < .19f && std::fabs(y0 - at) < .036f) return kInk;
+            if (std::hypot(x0, y0) < .4f) return kMenuRgb;
+            if (with_b && letter('B', (x - .26f) * 1.1f, y * 1.1f)) return kInk;
+            if (with_b && std::hypot(x - .26f, y) < .22f) return kWhite;
+            return nullptr;
+        }
+        const float a = x * px + y * py, l = std::fabs(x * py - y * px);   // along the push and across it
+        if (a > .27f && a < .48f && l < (.48f - a) * .9f) return kStickRgb;
+        const float r = std::hypot(x + .08f * px, y + .08f * py);
+        return r < .13f ? kInk : r < .28f ? kWhite : nullptr;
+    };
+    return painted(w, h, colour);
+}
+
+// The same in the style of the headset's cards (VrGuide.kt newSign): the letters in the colours of the controllers at the hands. The trigger is the upper
+// part of the controller, across it; the grip stands at the inner side of its handle: at the 19 pixels they have in the headset the place tells them apart, not only the colour.
+Image touch_button_new(const std::string& target, uint32_t w, uint32_t h) {
+    const std::string name = target.substr(0, target.find(kTouchHeld));
+    const bool held = name.size() < target.size();
+    const char face = name == kTouchA ? 'A' : name == kTouchB ? 'B' : name == kTouchX ? 'X' : name == kTouchY ? 'Y' : 0;
+    const bool grip = name == kTouchGripL || name == kTouchGripR, right = name == kTouchGripR || name == kTouchTriggerR;
+    if (!face && !grip && name != kTouchTriggerL && name != kTouchTriggerR) return touch_button(target, w, h);
+    constexpr uint8_t kWhite[3] = {250, 250, 252}, kInk[3] = {34, 38, 48}, kGripRgb[3] = {70, 196, 118}, kTriggerRgb[3] = {255, 152, 44}, kUpper[3] = {255, 143, 158}, kLower[3] = {124, 196, 255};
+    const auto box = [](float x, float y, float cx, float cy, float hx, float hy, float r) {   // how far from a rounded box, inside below 0
+        const float qx = std::fabs(x - cx) - hx + r, qy = std::fabs(y - cy) - hy + r;
+        return std::hypot(std::max(qx, 0.f), std::max(qy, 0.f)) + std::min(std::max(qx, qy), 0.f) - r;
+    };
+    return painted(w, h, [&](float x, float y) -> const uint8_t* {
+        if (held) {   // smaller, over the bar
+            if (to_line(x, y, -.2f, .39f, .2f, .39f) < .045f) return kWhite;
+            x /= .74f, y = (y + .11f) / .74f;
+        }
+        if (face) return letter(face, x / 1.6f, y / 1.6f) ? kInk : std::hypot(x, y) < .42f ? face == 'B' || face == 'Y' ? kUpper : kLower : nullptr;
+        const float m = right ? -x : x;
+        if (grip) {
+            if (letter(right ? 'R' : 'L', (x - (right ? .15f : -.15f)) / 1.35f, y / 1.35f)) return kInk;
+            const float handle = box(m, y, -.13f, 0, .21f, .44f, .2f);
+            if (handle < 0) return kWhite;
+            return box(m, y, .24f, .02f, .16f, .31f, .12f) < 0 ? handle < .03f ? kInk : kGripRgb : nullptr;
+        }
+        if (letter(right ? 'R' : 'L', x / 1.25f, (y - .185f) / 1.25f)) return kInk;
+        return box(x, y, 0, 0, .33f, .43f, .2f) >= 0 ? nullptr : y < -.1f ? kTriggerRgb : y < -.06f ? kInk : kWhite;
+    });
+}
+
 // A marker drawn in code at w x h (straight alpha, no plate), kAa x kAa samples per texel: the shape tested at each sample, relative to
 // the glyph's centre in units of its shorter side.
 Image marker(const std::string& name, uint32_t w, uint32_t h) {
@@ -178,7 +307,7 @@ const Image* Cache::get(const std::string& name, bool plated) {
 }
 
 bool Cache::have(const std::string& target) {
-    if (is_marker(target)) return true;
+    if (is_marker(target) || is_touch(target)) return true;
     const std::vector<std::string> parts = parts_of(target);
     if (parts.empty()) return false;
     for (const std::string& n : parts)
@@ -189,6 +318,12 @@ bool Cache::have(const std::string& target) {
 std::vector<uint8_t> Cache::pixels(const std::string& target, uint32_t w, uint32_t h) {
     if (is_marker(target)) {   // drawn at the glyph's size, then the plate under it
         Image im = marker(target, w, h);
+        plate(im, kGlyphPlate, kGlyphPlateAlpha, kGlyphRim);
+        return im.rgba;
+    }
+    if (is_touch(target)) {
+        const std::string old = target.substr(0, target.find(kTouchNew));
+        Image im = old.size() < target.size() ? touch_button_new(old, w, h) : touch_button(old, w, h);
         plate(im, kGlyphPlate, kGlyphPlateAlpha, kGlyphRim);
         return im.rgba;
     }

@@ -31,6 +31,8 @@ public:
     bool initialised() const { return dev_ != nullptr; }
     // Presents the picture upside down (the lower-left window origin mode of NVN). Applies to the next record() calls.
     void set_flip_y(bool flip) { flip_y_ = flip; }
+    // The source is a headset's HUD layer (nvn_replay_ui.cpp): the output's alpha is how much of a pixel the 2D covers, not 1.
+    void set_hud_layer(bool on) { hud_layer_ = on; }
 
     // Records into cb, outside any render pass: the destination image must be in COLOR_ATTACHMENT_OPTIMAL. Begins dynamic rendering
     // on dst_view (clear to black when keep_aspect, else don't-care: the triangle covers the target), draws, ends rendering.
@@ -50,7 +52,7 @@ private:
     uint32_t next_set_ = 0;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
-    bool flip_y_ = false;
+    bool flip_y_ = false, hud_layer_ = false;
 };
 
 }  // namespace nxrt::nvn::be

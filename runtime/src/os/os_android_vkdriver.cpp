@@ -112,7 +112,9 @@ void* load() {
     // system properties: TU_DEBUG, TU_AUTOTUNE_ALGO, ...), set in this process only, before the driver is opened. Default: Turnip's
     // render mode per render pass (tiles in GMEM or straight to memory) picked by the GPU time it measured for each, instead of its
     // bandwidth estimate (Mesa 26.3 on an Adreno 750: 3 % less GPU time a frame, same picture).
-    const std::string env = config_get_str("gfx", "vulkan_driver_env", "TU_AUTOTUNE_ALGO=profiled");
+    // A headset: the eyes' queue (extras/stereo.h) goes ahead of the game's (KGSL priorities, 1 first, 15 last).
+    const std::string env = config_get_str("gfx", "vulkan_driver_env", config_get_bool("vr", "active", false)
+        ? "TU_AUTOTUNE_ALGO=profiled;TU_KGSL_PRIORITY2=1;TU_KGSL_PRIORITY=12" : "TU_AUTOTUNE_ALGO=profiled");
     for (size_t at = 0; at < env.size();) {
         size_t end = env.find(';', at);
         if (end == std::string::npos) end = env.size();

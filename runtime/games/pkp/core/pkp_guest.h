@@ -37,6 +37,17 @@ inline uint64_t deref(uint64_t a) {
     return read(a, p) ? p : 0;
 }
 
+// Puts `to` in the slot when it holds `from`. The page may be read-only.
+inline bool swap_slot(uint64_t slot, uint64_t from, uint64_t to) {
+    if (!ok(slot, 8) || rd<uint64_t>(slot) != from) return false;
+    const uint64_t page = slot & ~(mem::kPage - 1);
+    const bool read_only = !(mem::vm_query(slot).perm & 2u);
+    if (read_only && !mem::protect(page, mem::kPage, mem::Prot::RW)) return false;
+    wr<uint64_t>(slot, to);
+    if (read_only) mem::protect(page, mem::kPage, mem::Prot::R);
+    return true;
+}
+
 // Scratch below the game thread's stack, for a call's small by-pointer arguments (free at the frame tick and inside a hook, where
 // the game's frame is above it): the value to pass as a call's sp, with the arguments from + 0x10 up (`room` bytes below the stack).
 inline uint64_t scratch(::Ctx* c, uint64_t room = 0x100) { return (c->x[31] - room) & ~uint64_t{0xf}; }

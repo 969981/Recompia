@@ -3,6 +3,9 @@
 #include "play_state.h"
 #include "extras/dlssg.h"
 #include "extras/framegen.h"
+#if defined(__ANDROID__)
+#include "../../os/os_android_xr.h"
+#endif
 
 namespace nxrt::play {
 using namespace detail;
@@ -68,6 +71,10 @@ void apply_frame_cap(const Settings& s) {
         if (hz > 0 && multiplier > 1 && u.frame_generation && (u.mode == extras::UpscaleMode::Dlss || u.mode == extras::UpscaleMode::Dlaa))
             cap = nxrt::suggest_vrr_cap(hz) / multiplier;
     }
+#if defined(__ANDROID__)
+    // A headset's battery saving: a low level alone changes nothing, as the headset raises its clocks for a game that asks for work. Fewer frames do
+    if (os::xr_ready() && (cap <= 0 || cap > 24) && config_get_str("vr", "power", "highest") == "low") cap = 24;   // each for three refreshes at 72 Hz
+#endif
     // A fixed-refresh panel with vsync (what fps_snap decides, whatever the cap). A phone's panel has several modes and takes the lowest one
     // that shows the cap evenly (the vote below): that is the rate the cap snaps to (60 / 90 Hz: 20 at 60 Hz, not 18 at 90).
     const float panel_hz = st.window ? platform::refresh_rate_for(cap) : 0.f;
@@ -89,7 +96,7 @@ void apply_frame_cap(const Settings& s) {
         }
         st.limiter.set_refresh_sync(sync);
     }
-    if (s.display.vsync && s.display.fps_cap == 0) {
+    if (s.display.vsync && s.display.fps_cap == 0 && cap <= 0) {
         cap = 0;     // uncapped with vsync: mailbox presents, no limiter
     } else if (s.display.vsync) {
         // The display paces; a cap only matters when it is below the refresh rate. With no cap below the refresh rate, the frame limiter still keeps just

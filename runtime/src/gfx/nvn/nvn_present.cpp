@@ -16,6 +16,7 @@
 #include "extras/output_pass.h"
 #include "extras/dlssg.h"
 #include "extras/framegen.h"
+#include "extras/stereo.h"
 #include "nxrt/frame_limiter.h"
 #include "nxrt/gauge.h"
 #include "nxrt/gfx_tuning.h"
@@ -172,7 +173,9 @@ void present_on_render_thread(Window* w, int index, bool again) {
     }
     f.cb = fi.cmd;
     extras::OutputParams prm;
-    if (op && (fg_live || extras::dlssg::ready() || hs.scene_hdr || hs.output != extras::OutputKind::Sdr8 || fsr1_out ||
+    const bool hud_layer = extras::stereo::active() && extras::stereo::apart();   // the 2D alone: the output pass knows no alpha
+    pp->set_hud_layer(hud_layer);
+    if (op && !hud_layer && (fg_live || extras::dlssg::ready() || hs.scene_hdr || hs.output != extras::OutputKind::Sdr8 || fsr1_out ||
                extras::upscale_mode() == extras::UpscaleMode::Nis || pic.active || cm_on)) {
         prm.src = src;
         prm.src_extent = VkExtent2D{e.width, e.height};

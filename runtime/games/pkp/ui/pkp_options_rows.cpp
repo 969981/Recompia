@@ -24,6 +24,7 @@
 #include "nxrt/input.h"
 #include "nxrt/platform.h"
 #include "nxrt/platform_facts.h"
+#include "nxrt/vr.h"
 #include "play_game.h"
 
 namespace nxrt::games::pkp::options_detail {
@@ -34,7 +35,18 @@ namespace {
 #define ROW_ENUM(p, T) [](const S& s) { return static_cast<int>(s.p); }, [](S& s, int v) { s.p = static_cast<T>(v); }
 #define ROW_PCT(p) [](const S& s) { return static_cast<int>(std::lround(s.p * 100.0)); }, [](S& s, int v) { s.p = v / 100.0; }
 #define ROW_INT(p) [](const S& s) { return static_cast<int>(s.p); }, [](S& s, int v) { s.p = v; }
+#define TUNE_ROW(t, base, step, hi) [](const S&) { return tune_pos(vr::tune(vr::Tune::t), base, step, hi); }, [](S&, int v) { tune_to(vr::Tune::t, base, step, hi, v); }
 #define ROW_STEP(p, base, step) [](const S& s) { return static_cast<int>(std::lround((s.p - (base)) / (step))); }, [](S& s, int v) { s.p = (base) + v * (step); }
+
+// The screen's rows count in steps; a value set by hand in the ini may lie between two of them or past the last. One row's move sets all of them again
+// (StaticTab::preview): a row that did not move leaves its value alone, and one that is put back where the tab found it gets the value it had.
+int g_tune_found[4];   // by vr::Tune, from keep_open_values
+int tune_pos(int value, int base, int step, int hi) { return std::clamp((value - base) / step, 0, hi); }
+void tune_to(vr::Tune t, int base, int step, int hi, int pos) {
+    if (pos == tune_pos(vr::tune(t), base, step, hi)) return;
+    const int found = g_tune_found[static_cast<int>(t)];
+    vr::set_tune(t, pos == tune_pos(found, base, step, hi) ? found : base + pos * step);
+}
 
 int index_of(const int* values, int n, int v, int otherwise) {
     for (int i = 0; i < n; ++i) if (values[i] == v) return i;
@@ -126,7 +138,7 @@ void res_set(S&, int pos) {   // the game ini at once: the scene follows from th
     const std::vector<int> v = res_values();
     const int pct = v[static_cast<size_t>(std::clamp(pos, 0, static_cast<int>(v.size()) - 1))];
     if (pct == phone_res_setting()) return;   // set again by another row's preview: no write to the ini
-    settings::set_int(settings::Key::Resolution, pct);
+    settings::set_int(phone_res_key(), pct);
     // the frame rate counter's line too, at once: it is otherwise published by the per-frame copy of the game's size parameters,
     // which may not run while the game's menu is open (a step back up to 50 % on a Tensor G2 phone showed 45 % there)
     gfx::tuning().res_pct.store(phone_res_value(), std::memory_order_relaxed);
@@ -163,6 +175,7 @@ constexpr const char* kAspectNames[kAspectCount + 1] = {"Auto", "16:9", "16:10",
 constexpr int kAniso[] = {0, 2, 4, 8, 16};
 constexpr const char* kAnisoNames[] = {"Game Default", "2x", "4x", "8x", "16x"};
 constexpr const char* kCornerNames[] = {"Top Left", "Top Right", "Bottom Left", "Bottom Right"};   // one shown at a time: four side by side overlap
+constexpr const char* kViewNames[vr::kViews] = {"Big Screen", "Stage", "Behind", "First Person (Experimental)", "Table (Experimental)"};   // in vr::View order
 // In play::PromptStyle order (the row stores the enum's number).
 constexpr const char* kPromptNames[] = {"Switch",      "Xbox",        "PlayStation", "Steam Controller", "Steam Deck", "Nintendo Switch", "Switch 2",
                                         "Wii U",       "Steam Frame", "Valve Index", "Touch",            "Keyboard",   "Automatic"};
@@ -293,6 +306,15 @@ constexpr Row kDisplay[] = {
            ROW_BOOL(display.compile_note)),
     when(key_row("Save Photos to the Gallery", "A photo taken with the camera also goes into the phone's gallery, at the screen's size and without the menus.", settings::Key::PhotoGallery),
          nxrt::host_is_phone),
+    // a VR headset ([vr] view, depth, screen_width_cm, screen_distance_cm; the app's Settings > Headset has the same)
+    when(names("Headset View", "Big Screen, or inside the world: Stage stays in place while your character walks, Behind the Character follows them, First Person looks from their eyes, Table is a piece of the world as a model in your own room. First Person and Table are experimental. "
+               "Also the view the game starts with. While you play, hold the menu button of the left controller and point at one, or press A with it for the next of the first three.",
+               kViewNames, vr::kViews, [](const S&) { return static_cast<int>(vr::view()); }, [](S&, int v) { vr::set_view(static_cast<vr::View>(v)); }),
+         vr::headset),
+    // the rest is on the sheet the menu button of a Touch controller opens (nxrt/vr.h Opt): this tab has no slot left for it
+    when(live_row(number("Screen Depth", "Big Screen: how far apart near and distant things look. 0% is a flat picture.", 0, 20, "%.0f%%", 0, 10, TUNE_ROW(Depth, 0, 10, 20))), vr::headset),
+    when(live_row(number("Screen Width", "Big Screen: how wide the screen is.", 0, 22, "%.1f m", 1.6, 0.2, TUNE_ROW(Width, 160, 20, 22))), vr::headset),
+    when(live_row(number("Screen Distance", "Big Screen: how far away the screen stands.", 0, 24, "%.1f m", 1.2, 0.2, TUNE_ROW(Distance, 120, 20, 24))), vr::headset),
 };
 
 constexpr Row kPerformance[] = {
@@ -522,8 +544,8 @@ template <size_t N>
 constexpr size_t most_shown(const Row (&r)[N]) {
     size_t phone = 0, other = 0;
     for (const Row& x : r) {
-        phone += x.shown != &not_phone;
-        other += x.shown != &nxrt::host_is_phone;
+        phone += x.shown != &not_phone && x.shown != &several_window_modes;   // a phone, and a headset, has one window mode
+        other += x.shown != &nxrt::host_is_phone && x.shown != &vr::headset;
     }
     return std::max(phone, other);
 }
@@ -539,7 +561,10 @@ constinit const RowList kSoundRows = rows_of(kSound), kDisplayRows{kDisplay, sta
                         kControllerRows = rows_of(kController), kGameplayRows = rows_of(kGameplay),
                         kInventoryRows = rows_of(kInventory);
 
-void keep_open_resolution() { if (nxrt::host_is_phone()) g_res_open = phone_res_setting(); }
+void keep_open_values() {
+    if (nxrt::host_is_phone()) g_res_open = phone_res_setting();
+    if (vr::headset()) for (int i = 0; i < static_cast<int>(std::size(g_tune_found)); ++i) g_tune_found[i] = vr::tune(static_cast<vr::Tune>(i));
+}
 
 void refresh_audio_devices() {
     g_devices.clear();

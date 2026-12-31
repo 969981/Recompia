@@ -77,8 +77,9 @@ uint32_t temporal_camera_bytes();
 void temporal_note_gbuffer(const uint32_t* words, size_t n_words, const uint32_t* unjittered = nullptr);
 bool temporal_camera_ready();   // a camera was kept since the last evaluation
 const char* temporal_last_reject_reason();   // why the last G-buffer camera block was rejected (diagnostic log)
-// The camera is taken from the G-buffer draws: a temporal upscaler runs, or our frame generation needs the camera motion (extras/framegen.h).
-bool temporal_camera_wanted();
+// The camera is taken from the G-buffer draws: a temporal upscaler runs, or our frame generation needs the camera motion (extras/framegen.h), or a
+// headset session runs (the caller knows: this is asked for every draw).
+bool temporal_camera_wanted(bool headset = false);
 // No temporal upscaler: this frame's camera (if a G-buffer draw gave one) and the scene depth go to frame generation (framegen::scene)
 // only, with the same camera cuts as the temporal pass. depth_neg_one: NVN depth mode NEAR_IS_MINUS_W.
 void temporal_camera_only(void* gfx_device, VkCommandBuffer cb, VkImageView depth, VkImageLayout depth_layout, VkExtent2D render, bool depth_neg_one);   // a camera was kept since the last evaluation

@@ -45,6 +45,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -60,6 +61,7 @@
 #include "nxrt/memory.h"
 #include "nxrt/tex_patch.h"
 #include "nxrt/text.h"
+#include "nxrt/vr.h"
 #include "prompts.h"
 
 namespace nxrt::games::pkp {
@@ -95,10 +97,48 @@ constexpr const char* kMarker[kSlots] = {
     prompt_icons::kDot,  prompt_icons::kCross, prompt_icons::kDot, prompt_icons::kDot, prompt_icons::kLeft, prompt_icons::kRight,
     prompt_icons::kDot,  prompt_icons::kDot,   prompt_icons::kDot, prompt_icons::kDot, prompt_icons::kDot,  prompt_icons::kDot};
 
+// The headset's own controllers: A, B, X and Y carry the game's letters and keep its glyphs; what they have in place of the others.
+constexpr const char* kTouch[kSlots] = {
+    prompt_icons::kTouchLeft, prompt_icons::kTouchRight, prompt_icons::kTouchUp,    prompt_icons::kTouchDown,  "", "", "", "",
+    prompt_icons::kTouchMenuB, prompt_icons::kTouchMenu, prompt_icons::kTouchGripL, prompt_icons::kTouchGripR, prompt_icons::kTouchTriggerL,
+    prompt_icons::kTouchTriggerR, "", "", "", ""};
+
 struct Want {
     std::string label;    // "E", "Space", "LMB" ... "" = nothing bound: the game's glyph stays
     std::string icon;     // the icon file's name without .png ("keyboard_e"), "" = none
 };
+
+// The prompts show what the headset's table of buttons has for them right now (vr::button_signs).
+constexpr int kSignSlots = 16;
+constexpr uint8_t kHeld = 32;   // os/xr_buttons.h
+constexpr const char* kIns[] = {prompt_icons::kTouchA, prompt_icons::kTouchB, prompt_icons::kTouchX, prompt_icons::kTouchY, "", "", prompt_icons::kTouchTriggerL,
+                                prompt_icons::kTouchTriggerR, prompt_icons::kTouchGripL, prompt_icons::kTouchGripR, prompt_icons::kTouchMenu};
+constexpr int kOther[] = {2, 3, 0, 1, 5, 4, 7, 6, 9, 8, 10};   // a left-handed player's
+void true_signs(std::array<Want, kSlots>& want, bool swap) {
+    for (int i = 0; i < kSignSlots; ++i) {
+        const int out = std::countr_zero(kCodeBit[i]);
+        const uint8_t is = static_cast<uint8_t>(vr::button_signs[out / 8].load(std::memory_order_relaxed) >> out % 8 * 8);
+        const int in = (is & 31) - 1;
+        if (in >= static_cast<int>(std::size(kIns))) continue;
+        if (in < 0) {   // the four ways and minus have the menu button's shift
+            if (i > 3 && i != 8) want[i].icon = prompt_icons::kTouchNone;
+            continue;
+        }
+        const int at = swap ? kOther[in] : in;
+        if (at == 4 || at == 5) {   // a stick pressed: the game's own picture of it, our own for a left-handed player
+            want[i].icon = i == at + 10 ? "" : at == 4 ? prompt_icons::kTouchStickL : prompt_icons::kTouchStickR;
+            continue;
+        }
+        const bool held = is & kHeld;
+        want[i].icon = kIns[at];
+        if (held && !want[i].icon.empty()) want[i].icon += prompt_icons::kTouchHeld;
+    }
+}
+
+// focus_picture: the corner of ZL's sprite in the atlas, 0..1, and how far from there our own picture is.
+std::atomic<float> g_zl[2] = {-1.f, -1.f}, g_own[2] = {0.f, 0.f};
+enum class Focus { Right, Own, None };   // the atlas has it for ZL; our own picture; neither
+std::atomic<Focus> g_focus{Focus::Right};
 
 struct Glyph {
     bool tried = false;        // the sprite was looked up (found or not)
@@ -117,10 +157,16 @@ constexpr std::array<int8_t, kMaxCode> unknown_codes() {
 struct State {
     uint64_t base = mem::kMainBase;
     bool enabled = true;                             // [pkp] kbm_icons
+    bool true_signs = false;                         // true_signs() made the pictures
+    bool touch = false;                              // the headset's own controllers are in use: kTouch
     prompt_icons::Cache icons;                       // keyboard icons from <exe folder>/assets/kbm_icons/, pad icons from the pack
     BakedPrompts baked;                              // the A drawn into the game's art (game thread only)
     play::Settings settings;                         // the last applied settings: bindings for the keyboard style, the pad remap for pad styles
     play::PromptStyle eff = play::PromptStyle::Switch;   // the style that shows now (play::prompts_effective_style)
+    uint64_t signs[2] = {};                          // vr::button_signs as the frame hook last saw them
+    uint32_t again = 0;                              // the game frame at which the pictures go to the GPU once more, 0: nothing to do
+    Glyph own;                                       // the free part of ZL's atlas; tex 0: none
+    std::map<std::string, std::vector<uint8_t>> made;   // the headset's icons as they are in the atlas: encoded once for each size
     bool dots = false;                               // mode 2's markers in the glyphs (touch_mode::visuals() as the frame hook last synced it)
     std::mutex mu;
     std::array<Want, kSlots> want;
@@ -260,6 +306,7 @@ bool resolve_code(::Ctx* c, State& s, uint32_t code, uint32_t action) {
     dump_atlas(s, g.tex);
 #endif
     g.x = r.x, g.y = r.y, g.w = r.w, g.h = r.h;
+    if (slot == 12) g_zl[0].store(static_cast<float>(r.x) / static_cast<float>(ti.width), std::memory_order_relaxed), g_zl[1].store(static_cast<float>(r.y) / static_cast<float>(ti.height), std::memory_order_relaxed);
     const bool ok = ((g.x | g.y | g.w | g.h) & 3u) == 0 && g.w && g.h && g.w <= 256 && g.h <= 256;
     NXLOG_I(kTag, "kbm prompt %s (code %u): sprite %s %ux%u at (%u, %u) of texture #%u (%ux%u, %u levels)%s", kSlotName[slot], code, name, g.w,
             g.h, g.x, g.y, ti.id, ti.width, ti.height, ti.levels, ok ? "" : ", not 4x4 aligned: text only");
@@ -322,14 +369,74 @@ void compute_want_locked(State& s) {
             want[i].icon = play::pad_pack_name(eff, s.settings.pad, s.settings.pad.label_abxy, kCodeBit[i]);
         art = want[5].icon;
     }
+    s.touch = eff == play::PromptStyle::Switch && vr::headset() && vr::touch_pad.load(std::memory_order_relaxed);
+    if (s.touch) {
+        const bool swap = vr::left_handed();   // each hand has the other's buttons then
+        for (int i = 0; i < kSlots; ++i) want[i].icon = kTouch[swap && i >= 10 && i <= 13 ? i ^ 1 : i];
+        if (swap) want[4].icon = "xbox/b", want[5].icon = "xbox/x", want[6].icon = "xbox/a", want[7].icon = "xbox/y";
+        s.true_signs = vr::button_signs[0].load(std::memory_order_relaxed);
+        if (s.true_signs) true_signs(want, swap);
+            for (Want& w : want)
+                if (w.icon.starts_with('@')) w.icon += prompt_icons::kTouchNew;
+    }
     s.want = want;
     s.art_icon = art;
+}
+
+// A part of ZL's atlas as large as its sprite where nothing is, with a block of nothing around it: every block there is the one that is most common. Once.
+void find_own(State& s, const Glyph& zl) {
+    s.own.tried = true;
+    std::vector<uint8_t> px;
+    uint32_t tw = 0, th = 0;
+    if (!gfx::texture_read_bc7_level(reinterpret_cast<const void*>(zl.tex), 0, &px, &tw, &th)) return;
+    using Block = std::array<uint64_t, 2>;
+    const int w = static_cast<int>(tw / 4), h = static_cast<int>(th / 4), nw = static_cast<int>(zl.w / 4) + 2, nh = static_cast<int>(zl.h / 4) + 2;
+    std::vector<Block> b(static_cast<size_t>(w) * h);
+    std::memcpy(b.data(), px.data(), std::min(px.size(), b.size() * sizeof(Block)));
+    std::map<Block, int> count;
+    for (const Block& x : b) ++count[x];
+    const Block none = std::max_element(count.begin(), count.end(), [](const auto& x, const auto& y) { return x.second < y.second; })->first;
+    std::vector<int> down(static_cast<size_t>(w), 0);   // how many blocks of nothing end at this row
+    for (int y = 0; y < h; ++y)
+        for (int x = 0, run = 0; x < w; ++x) {
+            int& d = down[static_cast<size_t>(x)];
+            d = b[static_cast<size_t>(y) * w + x] == none ? d + 1 : 0;
+            run = d >= nh ? run + 1 : 0;
+            if (run < nw) continue;
+            s.own.tex = zl.tex, s.own.w = zl.w, s.own.h = zl.h, s.own.x = static_cast<uint32_t>(x - nw + 2) * 4, s.own.y = static_cast<uint32_t>(y - nh + 2) * 4;
+            g_own[0].store((static_cast<float>(s.own.x) - static_cast<float>(zl.x)) / static_cast<float>(tw), std::memory_order_relaxed);
+            g_own[1].store((static_cast<float>(s.own.y) - static_cast<float>(zl.y)) / static_cast<float>(th), std::memory_order_relaxed);
+            NXLOG_I(kTag, "kbm: a free part of the atlas at (%u, %u) for a picture of our own", s.own.x, s.own.y);
+            return;
+        }
+    NXLOG_W(kTag, "kbm: no free part in the atlas, the Focus row has no picture");
+}
+
+// The picture of the button to hold for "(Hold) Focus". Caller holds s.mu.
+void sync_focus(State& s) {
+    const Glyph& zl = s.glyph[12];
+    const uint8_t is = vr::focus_sign.load(std::memory_order_relaxed), tap = static_cast<uint8_t>(vr::button_signs[1].load(std::memory_order_relaxed));   // the console's 8th bit
+    if (!s.touch || !zl.tex || !tap || tap == is || !s.true_signs) return g_focus.store(Focus::Right);
+    const int in = (is & 31) - 1;
+    const std::string icon = in >= 0 && in < static_cast<int>(std::size(kIns)) ? kIns[vr::left_handed() ? kOther[in] : in] : "";
+    if (!s.own.tried) find_own(s, zl);
+    if (icon.empty() || !s.own.tex) return g_focus.store(Focus::None);
+    std::string target = is & kHeld ? icon + prompt_icons::kTouchHeld : icon;
+    target += prompt_icons::kTouchNew;
+    if (s.own.shown != target) {
+        const std::vector<uint8_t> px = s.icons.pixels(target, s.own.w, s.own.h);
+        if (!gfx::texture_patch_bc7(reinterpret_cast<const void*>(s.own.tex), s.own.x, s.own.y, s.own.w, s.own.h, px.data(), nullptr)) return s.own.tex = 0, g_focus.store(Focus::None);
+        s.own.shown = target;
+        NXLOG_I(kTag, "kbm prompt Focus: icon %s", target.c_str());
+    }
+    g_focus.store(Focus::Own);
 }
 
 // Puts the wanted icon (or the game's pixels) into every glyph that was found. Caller holds s.mu.
 void sync_glyphs_locked(State& s) {
     compute_want_locked(s);
-    const bool patch = s.enabled && s.eff != play::PromptStyle::Switch;
+    sync_focus(s);
+    const bool patch = s.enabled && (s.eff != play::PromptStyle::Switch || s.touch);
     for (int i = 0; i < kSlots; ++i) {
         Glyph& g = s.glyph[i];
         if (!g.tex) continue;
@@ -339,15 +446,21 @@ void sync_glyphs_locked(State& s) {
             target = !fb.empty() && s.icons.have(fb) ? fb : std::string();
         }
         if (target == g.shown) continue;
+        if (s.touch) s.again = s.frames + 45;
         const void* tex = reinterpret_cast<const void*>(g.tex);
         if (!g.shown.empty()) {
             gfx::texture_put_bc7_blocks(tex, g.x, g.y, g.w, g.h, g.saved.data(), g.saved.size());
             g.shown.clear();
         }
+        const std::string made = s.touch && !target.empty() ? target + ' ' + std::to_string(g.w) + 'x' + std::to_string(g.h) : std::string();
+        if (const auto it = s.made.find(made); it != s.made.end() && !it->second.empty() && !g.saved.empty()) {
+            if (gfx::texture_put_bc7_blocks(tex, g.x, g.y, g.w, g.h, it->second.data(), it->second.size())) { g.shown = target; continue; }
+        }
         if (!target.empty()) {
             const std::vector<uint8_t> px = s.icons.pixels(target, g.w, g.h);
             if (gfx::texture_patch_bc7(tex, g.x, g.y, g.w, g.h, px.data(), &g.saved)) {
                 g.shown = target;
+                if (!made.empty()) gfx::texture_get_bc7_blocks(tex, g.x, g.y, g.w, g.h, &s.made[made]);
                 s.patches.fetch_add(1, std::memory_order_relaxed);
                 NXLOG_I(kTag, "kbm prompt %s: icon %s", kSlotName[i], target.c_str());
             } else {
@@ -361,6 +474,13 @@ void sync_glyphs_locked(State& s) {
             }
         }
     }
+    // Pictures that change within one frame can reach the GPU half done and stay so: seen once, an old one next to one of the game's own for seconds. Written
+    // once more a second later, as they are, the whole texture goes there again. ponytail: a cure for what is seen; the cause is in the texture upload.
+    if (!s.again || s.frames < s.again) return;
+    s.again = 0;
+    std::vector<uint8_t> as_is;
+    if (const Glyph& g = s.glyph[12]; g.tex && gfx::texture_get_bc7_blocks(reinterpret_cast<const void*>(g.tex), g.x, g.y, g.w, g.h, &as_is))
+        gfx::texture_put_bc7_blocks(reinterpret_cast<const void*>(g.tex), g.x, g.y, g.w, g.h, as_is.data(), as_is.size());
 }
 
 int hook_tag(::Ctx* c, uint64_t, void*) {
@@ -424,7 +544,10 @@ void frame(::Ctx* c) {
     const bool dots = touch_mode::visuals();
     if (!s.enabled && !dots && !s.dots) return;
     const bool flip = dots != s.dots;   // s.dots is written only here (under s.mu), on this thread
-    if ((++s.frames % 30) != 0 && !flip) return;
+    const uint64_t signs[2] = {vr::button_signs[0].load(std::memory_order_relaxed), vr::button_signs[1].load(std::memory_order_relaxed)};
+    const bool other = signs[0] != s.signs[0] || signs[1] != s.signs[1];   // the headset's buttons mean other things now
+    s.signs[0] = signs[0], s.signs[1] = signs[1];
+    if ((++s.frames % 30) != 0 && !flip && !other) return;
     const play::PromptStyle eff = play::prompts_effective_style();
     // the art with an A drawn into it (title, challenge badge) is looked for while a style other than switch shows, or mode 2's markers
     // (the title's A prompt showed the keyboard's Enter key on a phone)
@@ -436,7 +559,7 @@ void frame(::Ctx* c) {
             NXLOG_I(kTag, "kbm: mode 2 dots %s at game frame %u", dots ? "on" : "off", s.frames);
         }
         bool ready = s.all_resolved;
-        if (!ready && (eff != play::PromptStyle::Switch || s.dots) && s.frame_tries < 400) {
+        if (!ready && (eff != play::PromptStyle::Switch || s.dots || s.touch) && s.frame_tries < 400) {
             const uint64_t mgr = rd<uint64_t>(s.base + kInputMgr);
             if (mgr && rd<uint64_t>(s.base + kTables) && rd<uint64_t>(s.base + kUiMgr)) {
                 ++s.frame_tries;
@@ -486,6 +609,19 @@ void status_text(char* buf, size_t n) {
 }
 
 }  // namespace
+
+bool focus_picture(uint64_t pane) {
+    const Focus f = g_focus.load(std::memory_order_relaxed);
+    const uint64_t rec = f != Focus::Right && guest::ok(pane + layout::kPaneTexture, 8) ? rd<uint64_t>(pane + layout::kPaneTexture) : 0;
+    const float corner[2] = {g_zl[0].load(std::memory_order_relaxed), g_zl[1].load(std::memory_order_relaxed)};
+    if (corner[0] < 0 || !rec || !guest::ok(rec + layout::kTextureUv, 32)) return true;
+    float uv[8], at[2] = {1e9f, 1e9f};
+    for (int i = 0; i < 8; ++i) uv[i] = rd<float>(rec + layout::kTextureUv + 4 * i), at[i & 1] = std::min(at[i & 1], uv[i]);
+    if (std::fabs(at[0] - corner[0]) > 0.002f || std::fabs(at[1] - corner[1]) > 0.002f) return true;   // another sprite, or ours already
+    if (f == Focus::None) return false;
+    for (int i = 0; i < 8; ++i) guest::wr<float>(rec + layout::kTextureUv + 4 * i, uv[i] + g_own[i & 1].load(std::memory_order_relaxed));   // the game fills the row anew in every frame
+    return true;
+}
 
 const Feature kKbmFeature = {
     .name = "kbm",

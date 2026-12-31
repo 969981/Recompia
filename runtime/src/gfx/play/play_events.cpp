@@ -3,10 +3,16 @@
 #include "play_state.h"
 
 #include <cmath>
+#include <SDL3/SDL_gamepad.h>
 #include "../../os/os_android_vibrator.h"
+#include "../../os/xr_controls.h"
+#if defined(__ANDROID__)
+#include "../../os/os_android_xr.h"
+#endif
 #include "nxrt/key_state.h"
 #include "nxrt/notices.h"
 #include "nxrt/perf_report.h"
+#include "nxrt/vr.h"
 
 namespace nxrt::play {
 using namespace detail;
@@ -313,6 +319,24 @@ void device_motor(uint64_t now, bool pad_motors) {
     st.motor_sent_ns = now;
 }
 
+// The Touch controllers' rumble in a headset: the game's left hand on the left one, the right on the right one, each merged as for one motor.
+// They are silent while another pad is played: they lie on the table then.
+void headset_rumble() {
+#if defined(__ANDROID__)
+    G& st = g();
+    float s[2] = {}, hz = 0.f;
+    vr::touch_pad = !st.last_pad || st.last_pad == os::xr_pad();
+    if (vr::touch_pad)
+        for (int h = 0; h < 2; ++h) {
+            hid::VibrationValue v;
+            v.amp_low = st.vib[h][0].load();
+            v.amp_high = st.vib[h][1].load();
+            s[h] = map_rumble_one_motor(v, st.settings.pad, &hz);
+        }
+    os::xr_rumble(s[0], s[1]);
+#endif
+}
+
 // Reads every pad this window plays (own_pads: all the open ones, or in split screen its one), merges them (buttons OR, the stick with the
 // larger deflection wins) and publishes the result to the source.
 void poll_pads(uint64_t now) {
@@ -339,6 +363,13 @@ void poll_pads(uint64_t now) {
     bool pad_motors = false;   // a pad that is read has motors; otherwise the device's own motor plays the rumble (touch controls)
     const uint32_t quit_combo = st.settings.quit.pad;
     bool quit_held = false, overlay_held = false;
+    // In a headset both stick clicks of any pad held for half a second are the next view; let go sooner they put the player back behind the
+    // character inside the world, and on the big screen do what the combination is elsewhere (the overlay's menu). The game gets neither.
+    const bool headset = vr::headset();
+    if (headset && vr::settings_asked.exchange(false)) overlay_held = true;
+    constexpr uint32_t kClicks[2] = {pad_src_bit(PadSrc::LeftStick), pad_src_bit(PadSrc::RightStick)};
+    static os::xr::StickClicks clicks;
+    static uint32_t clicks_pad = 0;
     // [overlay] pad: the same combination as the quit one would open two things at once, so it is ignored (warned about once per pair)
     uint32_t overlay_combo = st.settings.overlay.pad;
     if (overlay_combo && overlay_combo == quit_combo) {
@@ -357,6 +388,19 @@ void poll_pads(uint64_t now) {
         if (!platform::gamepad_poll(infos[i].id, &raw)) continue;
         // the quit combination: every button of it held on this one pad (physical buttons, before [padmap])
         if (quit_combo && (pad_src_held(raw, st.settings.pad) & quit_combo) == quit_combo) quit_held = true;
+        if (headset) {
+            const uint32_t held = pad_src_held(raw, st.settings.pad);
+            const unsigned down = (held & kClicks[0] ? 1u : 0u) | (held & kClicks[1] ? 2u : 0u);
+            if (down) clicks_pad = infos[i].id;
+            raw.buttons &= ~(1u << SDL_GAMEPAD_BUTTON_LEFT_STICK | 1u << SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+            if (infos[i].id == clicks_pad) {
+                const auto what = clicks.step(down, now);
+                if (what == os::xr::StickClicks::Held) vr::next_view();
+                if (what == os::xr::StickClicks::Tapped && vr::inside() && !vr::overlay_up.load(std::memory_order_relaxed)) vr::behind_asked = true;
+                else if (what == os::xr::StickClicks::Tapped && overlay_combo == (kClicks[0] | kClicks[1])) overlay_held = true;
+                raw.buttons |= (clicks.pass & 1 ? 1u << SDL_GAMEPAD_BUTTON_LEFT_STICK : 0u) | (clicks.pass & 2 ? 1u << SDL_GAMEPAD_BUTTON_RIGHT_STICK : 0u);
+            }
+        }
         if (overlay_combo && (pad_src_held(raw, st.settings.pad) & overlay_combo) == overlay_combo) overlay_held = true;
         hid::NpadInput tmp;
         map_pad(raw, st.settings.pad, &tmp);
@@ -365,6 +409,7 @@ void poll_pads(uint64_t now) {
             if (tmp.buttons != 0 || off_centre(tmp.left) || off_centre(tmp.right)) {
                 st.last_dev = LastDevice::Pad;
                 st.last_pad_kind = static_cast<int>(infos[i].kind);
+                st.last_pad = infos[i].id;
                 mm::pointer().on_other_input();
             }
         }
@@ -387,7 +432,10 @@ void poll_pads(uint64_t now) {
             }
         }
         if (infos[i].rumble) pad_motors = true;
-        if (rumble_changed || rumble_refresh) platform::gamepad_rumble(infos[i].id, lo, hi, 250);
+        if (rumble_changed || rumble_refresh) {
+            const bool idle = headset && st.last_pad && infos[i].id != st.last_pad;   // it lies beside the player
+            platform::gamepad_rumble(infos[i].id, idle ? 0 : lo, idle ? 0 : hi, 250);
+        }
     }
     if (rumble_changed || rumble_refresh) {
         st.rumble_lo = lo;
@@ -396,6 +444,7 @@ void poll_pads(uint64_t now) {
     }
     st.look_over.store(look_over, std::memory_order_relaxed);
     device_motor(now, pad_motors);
+    if (headset) headset_rumble();
     // The quit prompt opens on the rising edge of the combination. It opens before the overlay sees this poll, so the combination's buttons
     // are held back from now on (set_keyboard_pad below), and after the prompt closes until they are released. A button of it pressed alone a
     // poll earlier did reach the game.
@@ -419,6 +468,7 @@ void poll_pads(uint64_t now) {
         pf.left = hid::StickValue{};
         pf.right = hid::StickValue{};
     }
+    if (headset) vr::look_y = static_cast<float>(pf.right.y) / 32767.f;
     st.source_owner->set_pad(pf);
 }
 

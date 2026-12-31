@@ -46,6 +46,7 @@
 #include "nvn_work_log.h"
 #include "extras/output_pass.h"
 #include "extras/framegen.h"
+#include "extras/stereo.h"
 
 namespace nxrt::nvn::be::gpu {
 namespace {
@@ -1640,12 +1641,15 @@ void present(Window* window, int index) {
         g_frame_work[n & 3].store(g->reserved.load(), std::memory_order_relaxed);
         g_frame_count.store(n + 1, std::memory_order_release);
     }
+    extras::stereo::game_presented();
     static const int ahead = static_cast<int>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "present_ahead", 1), 0, 3));
     if (ahead == 0 || on_render_thread()) {
         Ref<Window> keep = Ref<Window>::share(window);
         run_on_render_thread([&] {
             extras::present_timing_render_begin(frame);
+            extras::stereo::render_presenting();
             present_on_render_thread(window, index);
+            extras::stereo::render_presented();
         });
         return;
     }
@@ -1661,7 +1665,9 @@ void present(Window* window, int index) {
         std::lock_guard<std::mutex> lk(g->qmu);
         g->queue.push_back([keep, index, frame] {
             extras::present_timing_render_begin(frame);
+            extras::stereo::render_presenting();
             present_on_render_thread(keep.get(), index);
+            extras::stereo::render_presented();
             std::lock_guard<std::mutex> l2(g->pmu);
             --g->presents_pending;
             g->pcv.notify_all();

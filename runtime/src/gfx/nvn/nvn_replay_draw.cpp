@@ -8,7 +8,10 @@
 #include "nxrt/game_render.h"
 #include "nxrt/host_device.h"
 #include "nxrt/platform_facts.h"
+#include "nxrt/qpc.h"
 #include "nxrt/scene_depth.h"
+#include "nxrt/vr.h"
+#include "nxrt/vr_press.h"
 
 namespace nxrt::nvn::be::gpu {
 namespace replay {
@@ -36,6 +39,7 @@ static void bind_index_buffer(VkCommandBuffer cb, VkBuffer buf, VkDeviceSize off
     vkCmdBindIndexBuffer(cb, buf, off, type);
 }
 static bool g_pipe_fbl = false;        // g_cmd.pipe was made for a pass with a feedback loop attachment (GraphicsKey::fb_loop)
+static int g_pipe_hud = 0;        // ... for a draw into a headset's HUD layer (hud_layer_blend)
 static bool g_pipe_unit = false;       // unscaled_shaders() when g_cmd.pipe was chosen (a settings change picks again)
 static bool g_pipe_no_blur = false;    // no_shadow_blur_shaders() when g_cmd.pipe was chosen (a settings change picks again)
 static uint32_t g_key_attr_count = 0;
@@ -102,6 +106,13 @@ VkViewport vk_viewport_of(float x, float y, float w, float h, uint32_t i) {
     return lower_left ? VkViewport{x, y, w, h, S.dr[i][0], S.dr[i][1]} : VkViewport{x, y + h, w, -h, S.dr[i][0], S.dr[i][1]};
 }
 
+static VkRect2D within(const VkRect2D& a, const VkRect2D& b) {
+    const int32_t x = std::max(a.offset.x, b.offset.x), y = std::max(a.offset.y, b.offset.y);
+    const int32_t x1 = std::min(a.offset.x + static_cast<int32_t>(a.extent.width), b.offset.x + static_cast<int32_t>(b.extent.width));
+    const int32_t y1 = std::min(a.offset.y + static_cast<int32_t>(a.extent.height), b.offset.y + static_cast<int32_t>(b.extent.height));
+    return {{x, y}, {static_cast<uint32_t>(std::max(x1 - x, 0)), static_cast<uint32_t>(std::max(y1 - y, 0))}};
+}
+
 static void set_viewports_and_scissors() {
     VkCommandBuffer cb = F->cb;
     VkViewport vp[16];
@@ -120,8 +131,10 @@ static void set_viewports_and_scissors() {
         const float x = vp[i].x, y = vp[i].height < 0 ? vp[i].y + vp[i].height : vp[i].y, w = vp[i].width, h = std::fabs(vp[i].height);
         if (i < S.nsc) sc[i] = scissor_rect(S.sc[i]);
         else sc[i] = {{0, 0}, P.extent};
+        if (g_headset && P.cut_out) sc[i] = within(sc[i], g_cut_out.area);   // the pass has no more; nothing shows past its masks
         if constexpr (facts::kPhone)
             if (i == 0) edge_guard_note(x, y, w, h, sc[0]);   // nvn_replay_edge.cpp
+        if (g_headset && i == 0) sc[0] = piece_scissor(sc[0], vp[0]);
     }
     if (bind_coalesce_on()) {
         // compare the count and the entries in use: nearly always one of the 16
@@ -293,7 +306,7 @@ static void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool ind
     }
     const bool have_depth = P.depth_fmt != VK_FORMAT_UNDEFINED;
     if (dirty & kDynDepth) {
-        const bool dt = have_depth && S.ds.depth_test, dw = have_depth && !P.depth_ro && S.ds.depth_test && S.ds.depth_write;
+        const bool dt = have_depth && S.ds.depth_test, dw = have_depth && !P.depth_ro && S.ds.depth_test && S.ds.depth_write && !g_cmd.glass;
         const VkCompareOp dc = vk_compare_op(S.ds.depth_func ? S.ds.depth_func : NVN_DEPTH_FUNC_LESS);
         const bool dbt = have_depth && S.depth_bounds && device().features().depth_bounds;
         if (ch(g_cmd.dsh.depth_test, static_cast<uint32_t>(dt))) vkCmdSetDepthTestEnable(cb, dt);
@@ -494,6 +507,90 @@ bool shadow_half_clip_clear(VkClearRect* r) {
     return true;
 }
 
+// ---- the Table's clean edge (nxrt/vr_press.h) -----------------------------------------------------------------------------------
+// The blocks of the world are drawn a chunk (32 x 32 columns) and a kind of block at a time, in triangles of 20 byte vertices. The first two
+// floats hold the place: floor(x / 4096) and the rest of x are world units from the chunk's corner to the sides, floor(y / 256) / 4 is the
+// height. The corner is the fifth vec4 of the vertex shader's first uniform block.
+// The vertices of the ground's chunks as the game made them, with other heights, in buffers of our own:
+// made once, again when the piece or the press changes, and looked at again once a second. Every pass that binds the game's buffer gets them,
+// the shadows' too. The game's memory is not touched.
+// Memory the GPU has nothing to do with now; null otherwise. For many calls a picture (cpu_view asks the driver each time).
+static const uint8_t* cut_view(uint64_t addr, uint64_t size) { return addr && size && gw_settled_fast(addr, size) && !out_overlaps(addr, size) ? host_ptr(addr) : nullptr; }
+// The corner of the chunk this draw is of; false: it is none.
+static bool chunk_corner(const P_DrawElements& p, float f[4]) {
+    if (p.instance_count != 1 || S.attr[0].stream != S.attr[1].stream || S.stream[S.attr[0].stream].stride != 20 || S.attr[0].relative_offset != 16 || S.attr[1].relative_offset != 0 ||
+        index_size_bytes(static_cast<int>(p.type)) < 2) return false;
+    const GState::Bind& u = S.ubo[kVertex][0];
+    const uint8_t* at = u.addr && u.size >= 80 ? cut_view(u.addr, 80) : nullptr;
+    if (!at) return false;
+    std::memcpy(f, at + 64, 16);
+    const auto corner = [](float a) { return std::fabs(a) <= 102400 && std::fmod(a, 3200.f) == 0; };
+    return f[1] == 0 && f[3] == 0 && corner(f[0]) && corner(f[2]);
+}
+struct Pressed { gfx::Buffer buffer; VkDeviceSize size = 0; float corner[2] = {}; vr::Press by; uint64_t piece = 0, used = 0; int64_t until = 0; };
+static std::unordered_map<uint64_t, Pressed> g_pressed;   // by the address of the vertices; without a buffer: nothing of it is that high
+static vr::Press g_press;                                 // of this picture
+static const Pressed* pressed(uint64_t addr) {
+    const auto it = g_pressed.find(addr);
+    return it != g_pressed.end() && it->second.buffer.buffer ? &it->second : nullptr;
+}
+static void press_free(Pressed& p) {
+    if (p.buffer.buffer) defer_destroy([old = p.buffer]() mutable { if (active()) device().destroy_buffer(old); });
+    p.buffer = {}, p.size = 0;
+}
+static uint64_t g_press_picture = UINT64_MAX;
+static int64_t g_press_now = 0, g_press_spent = 0;
+static bool press_picture() {   // once a picture; true: there is something to press
+    const uint64_t n = counters().presents.load(std::memory_order_relaxed);
+    if (n == g_press_picture) return g_press.half > 0;
+    g_press_picture = n, g_press_spent = 0;
+    g_press = vr::inside() && vr::view() == vr::View::Table ? vr::press() : vr::Press{};
+    if (g_press.half <= 0 && g_pressed.empty()) return false;
+    g_press_now = static_cast<int64_t>(qpc::now_ns());
+    std::erase_if(g_pressed, [&](auto& e) {
+        if (g_press.half > 0 && n - e.second.used < 300) return false;
+        press_free(e.second);
+        return true;
+    });
+    return g_press.half > 0;
+}
+// Before a draw is set up. True: it is of the ground.
+static bool press_ground(const P_DrawElements& p) {
+    constexpr int64_t kSpend = 3'000'000, kAgain = 1'000'000'000;   // ns a picture for making them: what is over waits for the next
+    constexpr uint64_t kMost = 1 << 20;                                // vertices
+    float corner[4];
+    if (p.mode != NVN_DRAW_PRIMITIVE_TRIANGLES || S.attr_count < 2 || !chunk_corner(p, corner)) return false;
+    const GState::Bind& v = S.vtx[S.attr[0].stream];
+    Pressed& d = g_pressed[v.addr];
+    d.used = g_press_picture;
+    const uint64_t piece = (p.index_address ^ v.size << 40) * 0x100000001b3ull + p.count;
+    const bool other = d.piece != piece || d.corner[0] != corner[0] || d.corner[1] != corner[2];
+    if ((!other && d.by == g_press && g_press_now < d.until) || (!other && g_press_spent > kSpend) || v.size / 20 > kMost) return true;
+    const int64_t from = static_cast<int64_t>(qpc::now_ns());
+    const uint32_t count = static_cast<uint32_t>(v.size / 20);
+    const uint8_t* at = cut_view(v.addr, count * 20ull);
+    if (!at) return true;
+    static std::vector<uint8_t> now;
+    now.assign(at, at + count * 20ull);
+    bool any = false;
+    for (uint32_t k = 0; k < count; ++k) {
+        float a[2];
+        std::memcpy(a, now.data() + k * 20ull, sizeof a);
+        const float x = std::floor(a[0] / 4096), y = std::floor(a[1] / 256), low = std::floor(4 * g_press.height(corner[0] + x, y / 4, corner[2] + a[0] - x * 4096));
+        if (low >= y || !std::isfinite(low)) continue;
+        a[1] = low * 256 + (a[1] - y * 256), any = true;
+        std::memcpy(now.data() + k * 20ull, a, sizeof a);
+    }
+    press_free(d);
+    if (any && device().create_buffer(now.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, gfx::MemoryUse::Upload, &d.buffer, "ground, pressed") == VK_SUCCESS && d.buffer.mapped)
+        std::memcpy(d.buffer.mapped, now.data(), now.size()), d.size = now.size();
+    d.corner[0] = corner[0], d.corner[1] = corner[2], d.by = g_press, d.piece = piece;
+    d.until = g_press_now + kAgain + static_cast<int64_t>(v.addr >> 8 & 0xff) * 2'000'000;
+    g_cmd.dirty |= kVb;
+    g_press_spent += static_cast<int64_t>(qpc::now_ns()) - from;
+    return true;
+}
+
 // Prepares everything a draw needs and binds it. False: skip the draw.
 static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* topo_out) {
     RpScope rp_all(kRpDraw);
@@ -545,8 +642,9 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
     if (g_trace_hooks) trace_note_fs();
     const ProgLayout* pl = g_cmd.pl;
     if (!pl) return false;
+    if (g_headset) glass_note(*pl);
     if (pl->c0_graphics && g_sets.draw_base_instance != g_sets.bank_base_instance) g_cmd.dirty |= kUniform;   // c[0] + 0x644 changed: new sets
-    if (extras::temporal_camera_wanted()) temporal_gbuffer_note();
+    if (extras::temporal_camera_wanted(g_headset)) temporal_gbuffer_note();
     if (scene_depth::wanted()) scene_depth_note();
     // Most draws of a pass bind new uniform buffers and nothing else (the next object of the same material). Their textures, targets and
     // pools are those of the draw before, so nothing has to be prepared or resolved again. Whatever else can change what a binding
@@ -572,6 +670,7 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
         const bool colour = fs && S.ncolor > 0 && S.color_tex[0];
         if (colour && pl->fs_tonemap < 0) pl->fs_tonemap = extras::hdr_is_tonemap(fs->hash, [fs] { return shader_words(fs); }) ? 1 : 0;
         if (colour && pl->fs_stretch < 0) pl->fs_stretch = extras::is_scene_stretch(fs->hash) ? 1 : 0;
+        if (colour && pl->fs_stretch > 0) g_stretched = true;
         if (colour && pl->fs_tonemap > 0) tonemap_for_draw(*pl);
         else if (colour && pl->fs_stretch == 2) scene_sharpen_for_draw(*pl);
         else if (colour && pl->fs_stretch > 0) scene_stretch_for_draw(*pl);
@@ -580,7 +679,8 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
             if (g_su.skip_draw) { g_su.skip_draw = false; return false; }   // the scene upscale wrote this draw's target
     }
     if (g_copies.fb_seen || prepare) feedback_prepare(*pl);
-    capture_before_ui(vs);
+    capture_before_ui(vs, pl->fs_stretch > 0);
+    const int hud = g_headset ? hud_layer_draw() : 0;
     bool pass_ok;
     // [nvn] depth_ro_keep: a draw that writes neither depth nor stencil runs in an open pass whose depth is read-only instead of ending
     // it for the writable layout. Draws that sample depth (read-only) alternating with draws that only test it otherwise cost a pass
@@ -589,16 +689,19 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
     const bool want_ro = g_cmd.want_depth_ro ||
                          (keep_ro && P.open && P.depth_ro && (!S.ds.depth_test || !S.ds.depth_write) && !S.ds.stencil_test);
     { RpScope rp_(kRpPass); pass_ok = ensure_pass(want_ro, g_copies.fbl_want); }
+    g_cut_out.on = false;   // this draw's only (hud_layer_draw)
+    if (pass_ok && g_cut_out.wider) cut_out_widened();
     if (!pass_ok) { log_once(kOnceDrawNoTarget, "draw without a usable render target skipped"); return false; }
-    if (ui_skip_draw(vs)) return false;   // after the pass is begun, so its clears and loads still happen (nxrt/ui_layer.h)
+    if (hud < 0 || ui_skip_draw(vs)) return false;   // after the pass is begun, so its clears and loads still happen (nxrt/ui_layer.h)
     if (!g_drew_2d) note_first_2d();   // the first picture (note_frame_for_loading)
     if (g_cmd.prog_writes || g_xfb.active) { g_bar.pass_unsafe = true; gfx::work_mark(gfx::kWorkStorage); }
     const VkPrimitiveTopology topo = vk_topology(mode);
-    if ((g_cmd.dirty & kPipe) || topo != g_cmd.pipe_topo || !g_cmd.pipe || g_pipe_fbl != (P.fbl != 0) ||
+    if ((g_cmd.dirty & kPipe) || hud != g_pipe_hud || topo != g_cmd.pipe_topo || !g_cmd.pipe || g_pipe_fbl != (P.fbl != 0) ||
         g_pipe_unit != unscaled_shaders() || g_pipe_no_blur != no_shadow_blur_shaders()) {
         RpScope rp_(kRpPipe);
         GraphicsKey key;
         build_key(key, topo);
+        if ((g_pipe_hud = hud)) hud_layer_blend(key, hud);
         key.fb_loop = P.fbl != 0 ? 1 : 0;   // the pass has an attachment in the feedback loop layout
         g_pipe_fbl = key.fb_loop != 0;
         if (g_pipe_unit != unscaled_shaders()) { g_pipe_unit = !g_pipe_unit; g_cmd.dirty |= kDesc; }   // the scales changed: so does the support buffer
@@ -715,6 +818,10 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
                 continue;
             }
             const GState::Bind& vb = S.vtx[binding];
+            if (const Pressed* low = g_press.half > 0 && S.stream[binding].stride == 20 ? pressed(vb.addr) : nullptr) {
+                add(binding, low->buffer.buffer, 0, low->size, 20);
+                continue;
+            }
             BufRef br = vb.addr ? resolve_read(vb.addr, vb.size, kReadVertex) : BufRef{dummy_buffer(), 0, 65536, false};
             VkDeviceSize size = vb.size ? std::min<VkDeviceSize>(vb.size, br.avail) : br.avail;
             VkDeviceSize stride = static_cast<VkDeviceSize>(S.stream[binding].stride);
@@ -851,19 +958,63 @@ void do_draw_arrays(const P_DrawArrays& p) {
     if (g_trace) trace_snap_after_draw();
 }
 
+// The Table's clean edge, of placed things: they have a place each, three rows of four, in a second stream of 48 bytes. Shadows are drawn by other shaders and stay.
+struct Places { const uint8_t *each = nullptr, *own = nullptr; };   // own: one that moves (a door) has its place in the first uniform block
+static Places thing_places(const P_DrawElements& p) {
+    if (p.mode != NVN_DRAW_PRIMITIVE_TRIANGLES || S.attr_count < 2) return {};
+    const int second = S.attr[S.attr_count - 1].stream;
+    if (second == S.attr[0].stream || S.stream[second].stride != 48 || S.stream[second].divisor != 1 || p.instance_count > 4096) return {};
+    const uint8_t* each = cut_view(S.vtx[second].addr + p.base_instance * 48ull, p.instance_count * 48ull);
+    if (!each) return {};
+    const GState::Bind& u = S.ubo[kVertex][0];
+    const uint8_t* at = p.instance_count == 1 && u.addr && u.size >= 160 ? cut_view(u.addr, 160) : nullptr;
+    return {each, at ? at + 28 * 4 : nullptr};
+}
+// The draw without the things the Table's edge leaves out, after begin_draw. False: none are, draw it as always.
+static bool draw_cut(const P_DrawElements& p, const Places& c) {
+    const auto gone = [&](uint32_t i) {
+        for (const uint8_t* at : {c.each + i * 48ull, c.own}) {
+            if (!at) continue;
+            float m[12];
+            std::memcpy(m, at, sizeof m);
+            if (g_press.leaves_out(m[3], m[7], m[11])) return true;
+        }
+        return false;
+    };
+    uint32_t i = 0;
+    while (i < p.instance_count && !gone(i)) ++i;
+    if (i == p.instance_count) return false;
+    const uint32_t isz = index_size_bytes(static_cast<int>(p.type));
+    const BufRef br = resolve_read(p.index_address, static_cast<uint64_t>(p.count) * isz, kReadIndex);
+    if (isz < 2 || !br.ok) return false;
+    bind_index_buffer(F->cb, br.buffer, br.offset, vk_index_type(static_cast<int>(p.type)));
+    for (i = 0; i < p.instance_count; ++i) {
+        const uint32_t from = i;
+        while (i < p.instance_count && !gone(i)) ++i;
+        if (i > from) vkCmdDrawIndexed(F->cb, p.count, i - from, 0, p.base_vertex, p.base_instance + from);
+    }
+    return true;
+}
+
 void do_draw_elements(const P_DrawElements& p) {
     PoolReasonScope pr_(kReasonIndex);
+    const bool press = g_headset && press_picture(), ground = press && press_ground(p);
+    const Places things = press && !ground ? thing_places(p) : Places{};
     count_primitives(p.mode, p.count, p.instance_count);
     g_sets.draw_base_instance = p.base_instance;
     VkPrimitiveTopology topo;
-    if (!begin_draw(static_cast<int>(p.mode), true, static_cast<int>(p.type), &topo)) { counters().draws_skipped.fetch_add(1); return; }
+    g_elements = &p;
+    const bool drawn = begin_draw(static_cast<int>(p.mode), true, static_cast<int>(p.type), &topo);
+    g_elements = nullptr;
+    if (!drawn) { counters().draws_skipped.fetch_add(1); return; }
     if (g_trace) trace_indexed(p);
     if (square_quad_viewport(p)) { g_cmd.dirty |= kDynVp; g_cmd.dsh.nvp = 0; }   // nvn_replay_square.cpp: this draw only; the game's viewport again at the next draw (also after an early return below)
     const uint32_t isz = index_size_bytes(static_cast<int>(p.type));
     const PrimConversion conv = prim_conversion(static_cast<int>(p.mode));
     const uint8_t* src = host_ptr(p.index_address);
     note_draw(p.count, p.instance_count, 0, false);
-    if (conv != PrimConversion::None || isz == 1) {
+    if (things.each && draw_cut(p, things)) {   // done
+    } else if (conv != PrimConversion::None || isz == 1) {
         // widen to 32 bit and/or convert the primitive
         const uint64_t m = bind_prim_indices(conv, p.count, [src, isz](uint32_t i) { return read_index(src, isz, i); });
         if (!m) return;

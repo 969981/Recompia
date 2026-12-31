@@ -52,7 +52,7 @@ static void note_gw(uint64_t addr, uint64_t size) {
     g_gw.next = (g_gw.next + 1) % kGpuWriteRing;
 }
 
-bool gw_settled_fast(uint64_t addr, uint64_t size) {
+bool gw_settled_fast(uint64_t addr, uint64_t size, bool* forgot) {
     static std::vector<GpuWrite> pending;     // ranges of the ring whose submission had not completed at `done`
     static uint64_t gen = UINT64_MAX, done = UINT64_MAX;
     static bool lost = false;
@@ -65,7 +65,8 @@ bool gw_settled_fast(uint64_t addr, uint64_t size) {
         for (size_t i = 0; i < g_gw.count; ++i)
             if (g_gw.ring[i].serial > done) pending.push_back(g_gw.ring[i]);
     }
-    if (lost) return false;
+    if (forgot) *forgot = lost;
+    else if (lost) return false;
     for (const GpuWrite& w : pending)
         if (addr < w.hi && w.lo < addr + size) return false;
     return true;

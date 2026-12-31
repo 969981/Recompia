@@ -71,9 +71,11 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
+#include "core/pkp_tables.h"
 #include "core/pkp_view_offset.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -84,6 +86,8 @@
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "nxrt/qpc.h"
+#include "nxrt/vr.h"
 
 namespace nxrt::games::pkp {
 namespace {
@@ -148,11 +152,17 @@ struct Held {
     uint64_t ch = 0;   // 0: nothing held
     uint16_t action = 0;
     View view;
+    bool exact = false;   // aim::set_cells had set these cells when it started
+    int cells[2][3] = {};
+    uint64_t since = 0;   // qpc::now_ns
+    bool lasts = false;   // a swing: it goes on while its button is held
 };
+constexpr uint64_t kFirstBlowNs = 900'000'000;   // a swing's first blow goes where it was aimed; held longer it follows the cells that are set now
 
 struct State {
     uint64_t base = 0;
     bool own_save = true;   // FeatureInstall::own_save
+    bool camera = true;     // [pkp] camera_aim; off in a headset: the hooks answer for a hand's cells alone
     Held held;
     uint64_t logged = 0;
     uint64_t logged_pitch = 0;
@@ -176,6 +186,8 @@ struct Pointer {
     uint32_t answer_gen = kNoPointer;   // the gen of the last answer; in: its first solid cell is within 1 + extra cells
     bool in = false;
     int cell[3] = {};
+    bool exact = false;                 // set_cells: the target query's answer, [1] for a caller that places
+    int cells[2][3] = {};
 };
 Pointer g_pointer;
 
@@ -189,10 +201,39 @@ bool pointer_view(View& v, uint32_t* gen = nullptr) {
     return true;
 }
 
+std::atomic<uint64_t> g_stand_in{0};   // aim::stand_in
+
+// aim::set_cells' cells while they are set.
+bool live_cells(int out[2][3]) {
+    if (!g_pointer.on.load(std::memory_order_acquire)) return false;
+    std::lock_guard<std::mutex> lock(g_pointer.m);
+    if (g_pointer.exact && out) std::memcpy(out, g_pointer.cells, sizeof g_pointer.cells);
+    return g_pointer.exact && g_pointer.on.load(std::memory_order_relaxed);
+}
+
+uint16_t action_id(uint64_t ch) {
+    const uint64_t act = rd<uint64_t>(ch + kAction);
+    return act ? rd<uint16_t>(act + kActionId) : 0;
+}
+
+// The cells an aim answers with: those a running move began with (its blow lands later, when the hand has let go or the picture has moved
+// on under it), else aim::set_cells' while they are set.
+bool exact_cells(int out[2][3]) {
+    if (g.held.ch && g.held.exact && action_id(g.held.ch) == g.held.action && (!g.held.lasts || qpc::now_ns() - g.held.since < kFirstBlowNs || !live_cells(nullptr))) {
+        if (out) std::memcpy(out, g.held.cells, sizeof g.held.cells);
+        return true;
+    }
+    return live_cells(out);
+}
+
+// Cells beyond the first that an aim may reach: [pkp] camera_aim_reach, or as far as the cells that were set.
+int extra() { return exact_cells(nullptr) ? 40 : g.extra; }
+
 // The follow camera of the local player's character ch while it is the active one, else 0.
 uint64_t follow_camera(uint64_t ch) {
     const uint64_t mgr = rd<uint64_t>(g.base + kPlayerManager);
-    if (!mgr || ch != rd<uint64_t>(mgr + kManagerPlayer)) return 0;
+    if (!mgr || !ch || (ch != rd<uint64_t>(mgr + kManagerPlayer) && ch != g_stand_in)) return 0;
+    if (!g.camera && !exact_cells(nullptr)) return 0;
     if (rd<uint8_t>(ch + kMouseModeOn)) return 0;   // the game's mouse mode aims with its pointer
     const uint64_t cm = rd<uint64_t>(g.base + kCameraManager);
     if (!cm || !mem::is_mapped(cm, kActiveIndex + 1)) return 0;
@@ -212,11 +253,6 @@ View live_view(uint64_t cam, uint32_t* pgen = nullptr) {
     v.eye[0] = fx + vo.x, v.eye[1] = fy + vo.y, v.eye[2] = fz + vo.z;
     v.dir[0] = rd<float>(cam + kLook) - fx, v.dir[1] = rd<float>(cam + kLook + 4) - fy, v.dir[2] = rd<float>(cam + kLook + 8) - fz;
     return v;
-}
-
-uint16_t action_id(uint64_t ch) {
-    const uint64_t act = rd<uint64_t>(ch + kAction);
-    return act ? rd<uint16_t>(act + kActionId) : 0;
 }
 
 // The view the local player's character ch aims with: the one held for the ability action it runs, else the follow camera's. False when
@@ -249,6 +285,14 @@ struct RayHit { int x = 0, y = 0, z = 0, h = 0, bx = 0, bz = 0, bh = 0; };
 // Cells before the ray gets near the character are skipped; past the kReach box only cells in front of the character count. record: the
 // walk is reported to the debug view (not for the nearby-object interaction).
 bool camera_ray(const View& v, uint64_t ch, RayHit& r, int reach, bool record = true) {
+    if (int q[2][3]; exact_cells(q)) {   // aim::set_cells: whoever set them walked the ray
+        const auto out = [&](const int* c) {
+            return std::max(std::abs(c[0] - static_cast<int>(std::floor((rd<float>(ch + kPosition) + 102400.f) / 100.f))),
+                            std::abs(c[2] - static_cast<int>(std::floor((rd<float>(ch + kPosition + 8) + 102400.f) / 100.f))));
+        };
+        r = {q[0][0], q[0][1], q[0][2], out(q[0]), q[1][0], q[1][2], out(q[1])};
+        return true;
+    }
     const float ex = v.eye[0], ey = v.eye[1], ez = v.eye[2];
     const float dx = v.dir[0], dy = v.dir[1], dz = v.dir[2];
     const float px = rd<float>(ch + kPosition), pz = rd<float>(ch + kPosition + 8);
@@ -269,7 +313,7 @@ bool camera_ray(const View& v, uint64_t ch, RayHit& r, int reach, bool record = 
         aim_debug::ray_begin(o, d, p, feet_row(ch), reach);
     }
     using aim_debug::Step;
-    bool near = false;
+    bool close_by = false;
     int lx = 0, lz = 0, lh = -1;   // the last cell tested empty (lh -1: the cell before was not tested)
     for (int n = 0; n < 128; n++) {
         if (tx <= ty && tx <= tz) { x += sx; tx += tdx; }
@@ -277,12 +321,12 @@ bool camera_ray(const View& v, uint64_t ch, RayHit& r, int reach, bool record = 
         else { z += sz; tz += tdz; }
         const int h = std::max(std::abs(x - cx), std::abs(z - cz));
         if (h > reach) {
-            if (near) break;
+            if (close_by) break;
             if (dbg) aim_debug::ray_step(x, y, z, Step::Far);
             lh = -1;
             continue;
         }
-        near = true;
+        close_by = true;
         if (h > kReach && (static_cast<float>(x) * 100.f - 102350.f - px) * dx + (static_cast<float>(z) * 100.f - 102350.f - pz) * dz <= 0.f) {
             if (dbg) aim_debug::ray_step(x, y, z, Step::Behind);
             lh = -1;
@@ -378,7 +422,7 @@ bool aim_hit(uint64_t ch, int base, int lo, int hi, RayHit& r, aim_debug::Use us
                          : !hit              ? "no hit"
                          : placing && h < 0  ? "placing: the cell in front of the hit was not tested"
                          : h < 1             ? (placing ? "placing: the cell in front of the hit is the own column" : "own column")
-                         : h > 1 + g.extra   ? "out of reach (1 + extra cells)"
+                         : h > 1 + extra()   ? "out of reach (1 + extra cells)"
                          : d < lo || d > hi  ? "row outside the hook's range"
                                              : nullptr;
     if (aim_debug::on()) aim_debug::pick(use, hit, r.x, r.y, r.z, r.h, d, reject);
@@ -388,8 +432,8 @@ bool aim_hit(uint64_t ch, int base, int lo, int hi, RayHit& r, aim_debug::Use us
 // Vertical reach: camera aim's range is the same up and down as sideways (1 + extra cells), never less than the game's own rows (the
 // query's bands reach -1..+2 rows from the feet, a swing's shape -1..+3 from its base). A hit past the bands (and inside that range)
 // gets band 0 (hook_pitch) and its row moved in by whole cells: the query's start row, the swing shape's height.
-int rows_down() { return -(1 + g.extra); }
-int rows_up(bool swing) { return std::max(swing ? 3 : 2, 1 + g.extra); }
+int rows_down() { return -(1 + extra()); }
+int rows_up(bool swing) { return std::max(swing ? 3 : 2, 1 + extra()); }
 bool past_bands(int d, bool swing) { return swing ? d < -1 || d > 3 : d < -1 || d > 2; }
 
 // A column move, logged when it differs from the last one logged.
@@ -407,6 +451,14 @@ void log_reach(const char* what, int ox, int oz, const RayHit& r) {
 // interaction keeps the game's forward cell.
 int hook_query_base(::Ctx* c, uint64_t, void*) {
     const uint64_t ch = c->x[kQueryChar], fp = c->x[29];
+    if (int q[2][3]; (placing_query(fp) ? live_cells(q) : exact_cells(q)) && (ch == aim::player() || ch == g_stand_in)) {
+        // what the game itself does here with its mouse pointer's cell (0x3105c8): no step, no raise, no look at the row
+        const int* cell = q[placing_query(fp)];
+        for (int i = 0; i < 3; ++i) wr<int16_t>(fp - 0xb8 + 2 * static_cast<uint64_t>(i), static_cast<int16_t>(cell[i]));
+        c->x[23] = c->x[25] = 0, c->x[24] = 3;
+        wr<uint8_t>(fp - 0xd8, 0), wr<uint32_t>(c->x[31] + 0x8c, 0);
+        return 0;
+    }
     if (interaction(fp)) return 0;
     const int ox = rd<int16_t>(fp - 0xb8), oz = rd<int16_t>(fp - 0xb4);
     RayHit r;
@@ -520,7 +572,7 @@ int hook_pitch(::Ctx* c, uint64_t, void*) {
     if (!hit) why = "nothing near: the game's band";
     else if (r.h == 0 && r.y != row - 1) why = "own column above the floor: the game's band";
     else if (r.h == 0) pitch = t0 - 0.01f, band = aim_debug::kUnder, why = "down extreme: the cell under the character";
-    else if (moves_row && reach_h >= 1 && reach_h <= 1 + g.extra && past_bands(d, swing) && d >= rows_down() && d <= rows_up(swing))
+    else if (moves_row && reach_h >= 1 && reach_h <= 1 + extra() && past_bands(d, swing) && d >= rows_down() && d <= rows_up(swing))
         pitch = (t1 + t2) * 0.5f, band = 0, why = "past the bands: band 0, the row moved to the hit";
     else if (band == -1) pitch = (t0 + t1) * 0.5f, why = "band -1";
     else if (band == 0) pitch = (t1 + t2) * 0.5f, why = "band 0";
@@ -538,16 +590,45 @@ int hook_pitch(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+// After a power-up meal a move has actions of its own, named in the game's tables: the action the plain move has, else id itself.
+uint32_t plain_action(::Ctx* c, uint32_t id) {
+    static std::array<uint16_t, 1024> plain{};   // 0: not asked yet. Game thread
+    if (!layout::kPowerUpTable || !layout::kMoveTable || id >= plain.size()) return id;
+    if (plain[id]) return plain[id];
+    const auto data = [&](uint64_t table, uint32_t row_id, size_t bytes) -> uint64_t {
+        const uint64_t row = row_id ? tables::row(c, g.base, table, row_id) : 0, at = row && guest::ok(row + 8, 8) ? guest::rd<uint64_t>(row + 8) : 0;
+        return guest::ok(at, bytes) ? at : 0;
+    };
+    for (uint32_t i = 1; i <= layout::kPowerUpRows; ++i) {
+        const uint64_t up = data(layout::kPowerUpTable, i, 3);
+        const uint64_t own = up ? data(layout::kMoveTable, guest::rd<uint8_t>(up + layout::kPowerUpOrdinary), layout::kMoveRowBytes) : 0;
+        if (!own) continue;
+        for (const uint64_t at : {layout::kPowerUpStrong, layout::kPowerUpStrongest})
+            if (const uint64_t strong = data(layout::kMoveTable, guest::rd<uint8_t>(up + at), layout::kMoveRowBytes))
+                for (const uint64_t a : layout::kMoveActions)
+                    if (guest::rd<uint16_t>(strong + a) == id) return plain[id] = guest::rd<uint16_t>(own + layout::kMoveAction);
+    }
+    return plain[id] = static_cast<uint16_t>(id);
+}
+
 // An ability's action really starts: its aim is held until it ends (aim_view) and the character turns to it. The game stores the id at
 // kActionId with the next instruction, so the held aim is taken from the live camera here, not through aim_view.
 int hook_action_start(::Ctx* c, uint64_t, void*) {
     const uint32_t id = static_cast<uint32_t>(c->x[28]) & 0xffff;
-    if (id < kFirstAbility || id > kLastAbility) return 0;
+    int q[2][3];
+    const bool exact = live_cells(q);
+    uint32_t plain = id;
+    if (exact) plain = plain_action(c, id);
+    if (plain < kFirstAbility || plain > kLastAbility) return 0;
     const uint64_t ch = rd<uint64_t>(c->x[19] + kActionOwner);
     if (!ch) return 0;
     const uint64_t cam = follow_camera(ch);
-    if (!cam) return 0;
+    if (!cam || !(g.camera || exact)) {
+        if (!g.camera && ch == g.held.ch) g.held = {};   // a new action by a button: not at the cells the hand's last one began with
+        return 0;
+    }
     g.held = {ch, static_cast<uint16_t>(id), live_view(cam)};
+    if (exact && ch == aim::player()) std::memcpy(g.held.cells, q, sizeof q), g.held.exact = true, g.held.since = qpc::now_ns(), g.held.lasts = plain >= layout::kBrickBreakAction;
     if (View p; pointer_view(p)) {   // native touch: the action is aimed by a finger (input/pkp_touch.cpp)
         RayHit r;
         if (camera_ray(p, ch, r, g.reach, false)) NXLOG_I(kTag, "camera aim: action %u starts aimed by the pointer at cell %d,%d,%d", id, r.x, r.y, r.z);
@@ -569,14 +650,15 @@ void install(const FeatureInstall& in) {
     const uint64_t base = in.base;
     g.base = base;
     g.own_save = in.own_save;
-    if (!settings::get_bool(settings::Key::CameraAim)) {
-        NXLOG_I(kTag, "camera aim: off");
-        return;
+    g.camera = settings::get_bool(settings::Key::CameraAim);
+    if (!g.camera) {
+        NXLOG_I(kTag, "camera aim: off%s", vr::headset() ? ", but for what a hand points at" : "");
+        if (!vr::headset()) return;
     }
     in.hooks.add_mid(base + kSwingPreview, &hook_swing_preview);
     in.hooks.add_mid(base + kSwingLive, &hook_swing_live);
     in.hooks.add_mid(base + kActionStart, &hook_action_start);
-    g.extra = static_cast<int>(settings::get_int(settings::Key::CameraAimReach));
+    g.extra = g.camera ? static_cast<int>(settings::get_int(settings::Key::CameraAimReach)) : 0;
     g.reach = std::max(kReach, 1 + g.extra);
     in.hooks.add_mid(base + kHeadingRead, &hook_heading);
     in.hooks.add_mid(base + kPitchRead, &hook_pitch);
@@ -584,7 +666,7 @@ void install(const FeatureInstall& in) {
     in.hooks.add_mid(base + kSwingPreviewPos, &hook_swing_preview_pos);
     in.hooks.add_mid(base + kSwingLivePos, &hook_swing_live_pos);
     in.hooks.add_mid(base + kQueryBase, &hook_query_base);
-    NXLOG_I(kTag, "camera aim: on (hooks main+0x%llx, +0x%llx, +0x%llx, +0x%llx, +0x%llx), reach +%d cells",
+    if (g.camera) NXLOG_I(kTag, "camera aim: on (hooks main+0x%llx, +0x%llx, +0x%llx, +0x%llx, +0x%llx), reach +%d cells",
             static_cast<unsigned long long>(kHeadingRead), static_cast<unsigned long long>(kSwingPreview),
             static_cast<unsigned long long>(kSwingLive), static_cast<unsigned long long>(kPitchRead),
             static_cast<unsigned long long>(kActionStart), g.extra);
@@ -605,8 +687,16 @@ void set_pointer(const float origin[3], const float dir[3]) {
         return;
     std::memcpy(g_pointer.view.eye, origin, sizeof g_pointer.view.eye);
     std::memcpy(g_pointer.view.dir, dir, sizeof g_pointer.view.dir);
+    g_pointer.exact = false;
     ++g_pointer.gen;
     g_pointer.on.store(true, std::memory_order_release);
+}
+
+void set_cells(const float origin[3], const float dir[3], const int hit[3], const int free[3]) {
+    set_pointer(origin, dir);
+    std::lock_guard<std::mutex> lock(g_pointer.m);
+    std::copy(hit, hit + 3, g_pointer.cells[0]), std::copy(free, free + 3, g_pointer.cells[1]);
+    g_pointer.exact = true;
 }
 
 void clear_pointer() {
@@ -627,6 +717,7 @@ uint64_t player() {
     return mgr ? guest::deref(mgr + kManagerPlayer) : 0;
 }
 
+void stand_in(uint64_t character) { g_stand_in = character; }
 bool player_live() { return player() != 0; }
 
 }  // namespace aim

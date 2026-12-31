@@ -97,6 +97,7 @@ enum class Key : uint8_t {
     WorldV2Saves,
     WorldPauseWhenEmpty,
     DevTeleport,
+    FlatResolution,
     Count
 };
 

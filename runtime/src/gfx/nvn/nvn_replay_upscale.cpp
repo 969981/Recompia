@@ -6,6 +6,7 @@
 #include "extras/smaa_scene.h"
 #include "extras/sgsr_spatial.h"
 #include "extras/framegen.h"
+#include "extras/stereo.h"
 
 #include "nxrt/game.h"
 #include "nxrt/game_render.h"
@@ -14,6 +15,7 @@
 #include "nxrt/scene_depth.h"
 
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -168,6 +170,78 @@ void tsr_other_patch(uint8_t* words, size_t bytes) {
 // unjittered they lost the depth test to the jittered prepass at some jitter phases and flickered under a temporal upscaler. Shadow
 // maps (depth only) and stencil masks (no depth write) are not taken. A later G-buffer draw into another depth target replaces a camera
 // taken from a prepass; a frame with no G-buffer draw at all drops it (temporal_run).
+// Tuning::piece: where the piece is in this frame's picture (clip space, left, bottom, right, top), known from the frame's first draw with the
+// camera on, for the draws that fill the same viewport until the scene is enlarged. The sides are a few pixels out: filters read past an edge.
+static struct { bool on = false; float vp[4], at[4]; } g_piece;
+static void piece_note(const float* words) {
+    const gfx::Tuning& t = gfx::tuning();
+    const game::CameraBlock* cb = extras::temporal_camera_block();
+    g_piece.on = false;
+    if (!t.piece_on.load(std::memory_order_relaxed) || !cb || !S.nvp || g_stretched) return;
+    const float* m = words + cb->view_proj;
+    float lo[2] = {1, 1}, hi[2] = {-1, -1};
+    for (int i = 0; i < 8; ++i) {
+        float p[3], c[4];
+        for (int k = 0; k < 3; ++k) p[k] = t.piece[(i >> k & 1) * 3 + k].load(std::memory_order_relaxed);
+        for (int r = 0; r < 4; ++r) c[r] = m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r];
+        if (c[3] < 10.0f) return;   // a corner beside or behind the eye: all of the picture
+        for (int k = 0; k < 2; ++k) lo[k] = std::min(lo[k], c[k] / c[3]), hi[k] = std::max(hi[k], c[k] / c[3]);
+    }
+    for (int k = 0; k < 2; ++k) g_piece.at[k] = std::max(lo[k] - 0.03f, -1.0f), g_piece.at[2 + k] = std::min(hi[k] + 0.03f, 1.0f);
+    std::copy_n(S.vp[0], 4, g_piece.vp);
+    g_piece.on = true;
+    g_cmd.dirty |= kDynVp;
+}
+VkRect2D piece_scissor(const VkRect2D& sc, const VkViewport& vp) {
+    if (!g_piece.on || g_stretched || !S.nvp || std::memcmp(S.vp[0], g_piece.vp, sizeof g_piece.vp) != 0) return sc;
+    // the part of a side, whole pixels outwards, within the scissor
+    const auto side = [](float from, float size, float lo, float hi, int32_t off, uint32_t ext, int32_t& a, uint32_t& n) {
+        const float p = from + (0.5f + 0.5f * lo) * size, q = from + (0.5f + 0.5f * hi) * size;
+        a = std::max(off, static_cast<int32_t>(std::floor(std::min(p, q))));
+        n = static_cast<uint32_t>(std::max(0, std::min(off + static_cast<int32_t>(ext), static_cast<int32_t>(std::ceil(std::max(p, q)))) - a));
+    };
+    VkRect2D out;
+    side(vp.x, vp.width, g_piece.at[0], g_piece.at[2], sc.offset.x, sc.extent.width, out.offset.x, out.extent.width);
+    side(vp.y, vp.height, g_piece.at[1], g_piece.at[3], sc.offset.y, sc.extent.height, out.offset.y, out.extent.height);
+    return out;
+}
+void piece_frame() { g_piece.on = false; }
+
+// The ground's draws have the view-projection where the camera's block has it, but no view matrix after it. With nothing else in the picture that has
+// one, or one far from the origin whose two matrices do not agree to a thousandth (parse_camera), there is no camera, so no depth, and the headset
+// shows the picture flat. The view made of the view-projection (by columns): its last row is the way ahead, the first two are right and up times the lens.
+static void view_of(const float* m, float* v) {
+    double row[3][4], len[3];
+    for (int i = 0; i < 3; ++i) {
+        for (int c = 0; c < 4; ++c) row[i][c] = m[4 * c + (i == 2 ? 3 : i)];
+        if (i < 2) {   // without a jitter, which leans them ahead
+            const double lean = row[i][0] * m[3] + row[i][1] * m[7] + row[i][2] * m[11];
+            for (int c = 0; c < 4; ++c) row[i][c] -= lean * m[4 * c + 3];
+        }
+        len[i] = i < 2 ? std::sqrt(row[i][0] * row[i][0] + row[i][1] * row[i][1] + row[i][2] * row[i][2]) : 1.0;
+    }
+    const double turned = (row[0][1] * row[1][2] - row[0][2] * row[1][1]) * row[2][0] + (row[0][2] * row[1][0] - row[0][0] * row[1][2]) * row[2][1] +
+                          (row[0][0] * row[1][1] - row[0][1] * row[1][0]) * row[2][2];
+    if (turned < 0) len[2] = -1.0;   // a rotation, no mirror
+    for (int c = 0; c < 4; ++c) {
+        for (int i = 0; i < 3; ++i) v[4 * c + i] = static_cast<float>(row[i][c] / len[i]);
+        v[4 * c + 3] = c == 3 ? 1.0f : 0.0f;
+    }
+}
+// Only for the Table (piece_on): the camera's block `w` from a draw of the ground; not a camera's matrix: parse_camera says no.
+static bool ground_camera(float* w) {
+    const game::Render* r = game::info().render;
+    const game::CameraBlock* cb = extras::temporal_camera_block();
+    if (!r || !r->ground || !cb || !gfx::tuning().piece_on.load(std::memory_order_relaxed) || !extras::stereo::active() || S.ncolor < r->ground->colors) return false;
+    bool is = false;
+    for (const char* h : r->ground->vs) is = is || (h && S.stage[kVertex] && S.stage[kVertex]->hash == h);
+    const GState::Bind& u = S.ubo[g_tsr.stage][g_tsr.slot];
+    if (!is || !u.addr || u.size < 64 || !gw_settled_fast(u.addr, 64) || out_overlaps(u.addr, 64)) return false;
+    std::memcpy(w + cb->view_proj, host_ptr(u.addr), 64);
+    view_of(w + cb->view_proj, w + cb->view);
+    return true;
+}
+
 void temporal_gbuffer_note() {
     if (!S.depth_tex || !S.stage[g_tsr.stage]) return;
     const bool gbuf = S.ncolor >= g_tsr.colors;
@@ -185,6 +259,16 @@ void temporal_gbuffer_note() {
         replace = true;
     }
     if (g_tsr_live && !tex_gpu(S.depth_tex.get())) return;               // not attached yet (this draw does it): tsr_jitter would not jitter
+    if (float w[kTsrMaxWords] = {}; gbuf && g_tsr.bytes <= sizeof w && ground_camera(w)) {
+        if (std::exchange(replace, false)) extras::temporal_drop_camera();
+        extras::temporal_note_gbuffer(reinterpret_cast<const uint32_t*>(w), g_tsr.bytes / 4, nullptr);
+        if (extras::temporal_camera_ready()) {
+            piece_note(w);
+            g_tsr_depth = S.depth_tex;
+            g_tsr_from_prepass = false;
+            return;
+        }
+    }
     const GState::Bind& u = S.ubo[g_tsr.stage][g_tsr.slot];
     if (!u.addr || u.size < g_tsr.bytes) {
         ++g_tsr_miss.no_block;
@@ -205,6 +289,7 @@ void temporal_gbuffer_note() {
     std::memcpy(raw, w, n * 4);                                           // the game's own, unjittered (exact still-camera test)
     if (g_tsr_live) tsr_jitter(w, n);                                     // the camera as the draw sees it (tsr_cam_copy jitters the bound copy alike)
     extras::temporal_note_gbuffer(w, n, raw);
+    if (extras::temporal_camera_ready()) piece_note(reinterpret_cast<const float*>(w));
     if (!extras::temporal_camera_ready()) {
         ++g_tsr_miss.rejected;
         std::memcpy(g_tsr_miss.words, raw, n * 4);
@@ -341,10 +426,16 @@ static VkImageView tsr_count_result(VkImageView v) {
 static void framegen_camera_run() {
     if (g_tsr_from_prepass) extras::temporal_drop_camera();   // no G-buffer draw confirmed the prepass camera (as temporal_run)
     g_tsr_from_prepass = false;
-    if (!extras::temporal_camera_ready()) return;
+    if (!extras::temporal_camera_ready()) {
+        static uint32_t without = 0;
+        if (gfx::tuning().piece_on.load(std::memory_order_relaxed) && ++without % 200 == 1)
+            NXLOG_I(kTag, "the Table: %u pictures without a camera, shown flat; draws without its block %u, not readable %u, refused %u (last: %s)", without, g_tsr_miss.no_block, g_tsr_miss.in_flight,
+                    g_tsr_miss.rejected, extras::temporal_last_reject_reason());
+        return;
+    }
     Texture* depth = g_tsr_depth.get();
     // paused by the GPU guard (extras/framegen.h): no pass break, no depth transition; the camera is used up
-    if (!depth || !tex_gpu(depth) || extras::framegen::scene_skipped()) {
+    if (!depth || !tex_gpu(depth) || (extras::framegen::wanted() && extras::framegen::scene_skipped())) {
         extras::temporal_camera_only(nullptr, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED, {}, false);   // the camera is used up
         return;
     }
@@ -559,7 +650,10 @@ void tonemap_for_draw(const ProgLayout& pl) {
         return;
     }
     g_tsr_live = false;
-    if (extras::framegen::wanted()) framegen_camera_run();
+    if (extras::framegen::wanted() || extras::stereo::active()) {
+        framegen_camera_run();
+        if (gpass_on()) gpass_stamp(*F, "eyes' depth", 0);
+    }
     const extras::AaMode aa = extras::aa_mode();
     // SMAA runs when the scene is shown at its own size (an upscaled scene part keeps its upscaler; SMAA does not read a part of an image)
     if (aa != extras::AaMode::Off && (!extras::scene_upscale_wanted() || extras::upscale_scene_scale() >= 100)) {
@@ -735,7 +829,8 @@ void scene_stretch_for_draw(const ProgLayout& pl) {
         // the scene is either a smaller image or the top-left part of a full-size one (scene_part)
         VkExtent2D part{se.width, se.height}, out_tex{};
         const VkExtent2D out{te.width, te.height};
-        if (!scene_part(part, out, &part, &out_tex, r.tex) && se.width >= te.width && se.height >= te.height) {
+        const bool eyes = extras::stereo::wants_enlarge();   // at 100 % too: its outlines pass belongs to it
+        if (!scene_part(part, out, &part, &out_tex, r.tex) && se.width >= te.width && se.height >= te.height && !eyes) {
             if constexpr (facts::kPhone) publish_res(VkExtent2D{se.width, se.height}, out, 0);
             static bool told_whole = false;
             if (!told_whole) {
@@ -744,8 +839,19 @@ void scene_stretch_for_draw(const ProgLayout& pl) {
             }
             return;
         }
-        if (part.width >= te.width && part.height >= te.height) return;
+        if (part.width >= te.width && part.height >= te.height && !eyes) return;
         if constexpr (facts::kPhone) publish_res(part, out, cheap ? (std::string(extras::scene_upscale_name()) == "sgsr" ? 1 : 2) : 0);
+        if (eyes) {   // a headset's view inside the world has its own; the game's draw then serves the HUD only
+            end_pass();
+            tex_ensure_current(r.tex, *F);
+            tex_transition(r.tex, *F, tex_sampled_layout(r.tex));
+            const VkFormat pf = tex_present_format(r.tex);
+            extras::stereo::enlarge(device(), F->cb, tex_present_view(r.tex), tex_sampled_layout(r.tex), pf == VK_FORMAT_R8G8B8A8_SRGB || pf == VK_FORMAT_B8G8R8A8_SRGB, part, VkExtent2D{se.width, se.height});
+            shadow_invalidate();
+            if (gpass_on()) gpass_stamp(*F, "scene upscaler", 0);
+            if constexpr (facts::kPhone) g_su.skip_draw = !hud_masks() && !extras::framegen::needs_capture() && extras::stereo::lean_next();
+            return;
+        }
         const bool extended_input = cheap && extras::hdr_scene_active();
         extras::SpatialUpscaler* su = cheap ? static_cast<extras::SpatialUpscaler*>(cheap) : extras::scene_upscaler(&device(), part, out);
         if (!su) return;
@@ -759,6 +865,7 @@ void scene_stretch_for_draw(const ProgLayout& pl) {
             // its input at uv x fraction, so handing it the result needed an image of out / fraction (at 15 %: an RGBA16F image 6.7 times the screen per side, 1.4 GB,
             // made when the Resolution was lowered: a phone was killed for memory); this needs one of the target's size.
             if (cheap && (part.width < se.width || part.height < se.height)) {
+                if (gpass_on()) gpass_stamp(*F, "gap", 0);
                 if (!shares_image(r.tex, target) && upscale_into_target(*cheap, target, src, part, VkExtent2D{se.width, se.height}, out, extended_input)) {
                     g_su.skip_draw = true;
                     return;
@@ -776,6 +883,7 @@ void scene_stretch_for_draw(const ProgLayout& pl) {
                                 extras::scene_upscale_name(), S.stage[kFragment]->hash.c_str(), part.width, part.height, out.width, out.height, extended_input ? " (HDR input)" : "");
                     }
                 }
+                if (gpass_on()) gpass_stamp(*F, "scene upscaler", 0);
                 return;   // without the blit the game's own stretch draws (bilinear)
             }
         }

@@ -10,6 +10,8 @@
 // renderer, as 0x7101f56180 does). The scan then keeps only layouts drawn lately (g_drawn_frames, see frame_tick).
 #include "ui/pkp_menu_internal.h"
 
+#include "nxrt/vr.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -36,9 +38,23 @@ std::atomic<bool> g_draws_seen{false};        // a pane draw went through the ho
 // of itself on alternate game frames. A fixed 3 frames lasted 4 to 50 ms, so at a fast loop the menu pointer's scan found no layout
 // between two game frames on about a third of its frames (the main menu's click then pressed A "on ''"). The rate is measured over
 // windows of 100 ms; the first window, or one after a pause of a second or more, keeps the plain bar.
+// In a headset two game frames often last longer than that, and the bag was closed and open again several
+// times a second. There "lately" is 250 ms, and g_frame counts milliseconds: the loop stands still for a slow frame and then runs fast, no rate fits both.
 void frame_tick() {
     constexpr double kLatelyMs = 100.0;
+    constexpr uint32_t kSlowMs = 250;
     State& s = st();
+    if (vr::headset()) {
+        static const auto start = std::chrono::steady_clock::now();
+        const auto now = std::chrono::steady_clock::now();
+        const uint32_t was = g_frame.load(std::memory_order_relaxed), ms = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count());
+        const uint32_t f = static_cast<int32_t>(ms - was) > 0 ? ms : was + 1;   // every pass of the loop its own number
+        g_frame.store(f, std::memory_order_relaxed);
+        g_drawn_frames = kSlowMs;
+        s.rate_at = now;
+        s.rate_frame = f;
+        return;
+    }
     const uint32_t f = g_frame.fetch_add(1, std::memory_order_relaxed) + 1;
     const auto now = std::chrono::steady_clock::now();
     const double ms = std::chrono::duration<double, std::milli>(now - s.rate_at).count();

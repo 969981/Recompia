@@ -27,6 +27,7 @@ constexpr uint64_t kCopyParams = M(0x247d40);                                  /
 constexpr uint64_t kReplayViewports = M(0x18fcf38);                            // mid: render-thread pass replay, before SetViewports
 constexpr uint64_t kSetViewport = M(0x18fb34c), kSetViewports = M(0x18fb4f4);     // mid: the command context's SetViewport (x1 rect) / SetViewports (w1 n, x2 rects)
 constexpr uint64_t kRecordViewports = M(0x19066c0);                            // entry: records viewports into the pass state (x0 ctx + 0x10, w1 n, x2 rects)
+constexpr uint64_t kCopyByRect = M(0x12334e4), kCopyByUv = M(0x12386b8);    // return addresses: two scene copies recording their viewport
 constexpr uint64_t kCreateTarget = M(0x18dcab0);                               // entry: KTGL 2D render-target create (w1 width, w2 height, w4 format)
 constexpr double kGameMaxFps = 60.0;                                        // the frame logic's design rate (event hold)
 constexpr uint64_t kFrameMultiplier = layout::kFrameStep;                   // mid: s0 multiplier, s8 frame time

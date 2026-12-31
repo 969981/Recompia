@@ -5,6 +5,8 @@
 #include "nxrt/host_device.h"
 #include "nxrt/notices.h"
 #include "nxrt/present_timing.h"
+#include "extras/stereo.h"
+#include "nxrt/vr.h"
 
 namespace nxrt::play {
 using namespace detail;
@@ -202,6 +204,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
     apply_window_mute();
 
     if (tt::fingers_on()) test_fingers();
+    headset_fingers();
     // events
     input::Event buf[128];
     for (;;) {
@@ -210,6 +213,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
         for (size_t i = 0; i < got; ++i) handle_event(buf[i], now);
     }
     poll_pads(now);
+    extras::stereo::pads_polled();
     // Quit was chosen in the overlay's prompt (keyboard, pad or mouse; the mouse answers on the presenting thread): the process ends here,
     // on the main thread, the way the window's close button does it.
     if (st.overlay && st.overlay->take_quit_confirmed()) quit_now("quit from the menu");
@@ -227,7 +231,10 @@ int update_hook(::Ctx*, uint64_t, void*) {
     // can take 100 ms or more per frame under load) must not read as a menu.
     // Also within 100 ms of host time: a catch-up burst of frame boundaries with no input call (1-2 frames about once a second at ~50 fps)
     // dropped the context to the menu and released the mouse for a moment.
-    const bool in_game = pi != 0 && (st.frames.load() - st.last_pi_frame.load() <= 4 || pi + 100000000ull >= now);
+    // Inside the world of a headset frames of 100 to 900 ms come, and the main loop goes round meanwhile: there 400 ms, or every such frame was a menu
+    // that opened and closed (the buttons change their meaning, the hands stop pointing).
+    const uint64_t grace = vr::headset() ? 400000000ull : 100000000ull;
+    const bool in_game = pi != 0 && (st.frames.load() - st.last_pi_frame.load() <= 4 || pi + grace >= now);
     // The game's part (play_game.h GamePlay::frame): the gyro's pitch-rate scale for this step, the context while in game. This
     // step's length is known here, before the game reads the sample (the timestep hook on the same frame update runs first: hooks of one address run
     // in registration order).
@@ -235,6 +242,8 @@ int update_hook(::Ctx*, uint64_t, void*) {
     // pointer and the mouse capture (with the menu pointer off, play stays play).
     const bool game_menu = gp && gp->menu_in_game && gp->menu_in_game(in_game && st.settings.mouse.menu_cursor) && in_game;
     const bool playing = in_game && !game_menu;
+    vr::in_world.store(playing, std::memory_order_relaxed);
+    if (playing) vr::started.store(true, std::memory_order_relaxed);
     GameFrame gf;
     if (gp && gp->frame) {
         // Without a [time] step the step is the time since the previous frame update, i.e. what the frame limiter's wait above let pass
@@ -274,7 +283,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
 
     if (st.window) {
         platform::set_text_input(st.overlay && st.overlay->keyboard_open());   // typed text for the on-screen keyboard only
-        const bool want = st.capture_mouse && platform::focused() && !platform::minimized() && !overlay_visible && playing &&
+        const bool want = st.capture_mouse && !vr::headset() && platform::focused() && !platform::minimized() && !overlay_visible && playing &&
                           st.capture_state.load() == 0 && !hid::jc2_mouse_wants_pointer();
         if (want != platform::relative_mouse()) {
             platform::set_relative_mouse(want);
@@ -385,8 +394,8 @@ int update_hook(::Ctx*, uint64_t, void*) {
 // presented (the game's name entry: the freeze watchdog fired 10 s after the question, frame count still). update_hook, which pumps the window
 // and feeds the overlay, does not run then. keyboard_service does that part on the window's thread while it is blocked in the kernel
 // (kernel::set_blocked_hook) or about to make an SVC (busy_pump), every 8 ms at most: the window's events and the pads go to the overlay's
-// on-screen keyboard, the mouse is free, typing is on, and the game's last frame is presented again so the keyboard is drawn. Nothing
-// happens while no question is open, or from inside update_hook.
+// on-screen keyboard, a headset's controllers point at it, the mouse is free, typing is on, and the game's last frame is presented again so
+// the keyboard is drawn. Nothing happens while no question is open, or from inside update_hook.
 void keyboard_service() {
     static thread_local uint64_t last_ms = 0;
     const uint64_t t = SDL_GetTicks();
@@ -402,6 +411,7 @@ void keyboard_service() {
         if (platform::relative_mouse()) platform::set_relative_mouse(false);
         platform::set_cursor_visible(true);
     }
+    headset_fingers();
     input::Event buf[64];
     for (;;) {
         const size_t got = input::queue_drain(buf, 64);

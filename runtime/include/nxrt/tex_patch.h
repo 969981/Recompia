@@ -28,6 +28,8 @@ bool guest_texture_info(const void* guest, GuestTexInfo* out);
 //   texture_put_bc7_blocks (`size` bytes) to put back.
 // Both mark the texture written by the CPU, so it is uploaded again before its next use. False: not such a texture or a bad rectangle.
 bool texture_patch_bc7(const void* guest, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>* saved);
+// texture_get_bc7_blocks: the rectangle's blocks as they are now, for texture_put_bc7_blocks.
+bool texture_get_bc7_blocks(const void* guest, uint32_t x, uint32_t y, uint32_t w, uint32_t h, std::vector<uint8_t>* blocks);
 bool texture_put_bc7_blocks(const void* guest, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t* blocks, size_t size);
 
 // A texture known by its content: a w x h (level 0) BC7 texture whose blocks in the rectangle (x, y, w, h) of level 0 (multiples of 4) hash

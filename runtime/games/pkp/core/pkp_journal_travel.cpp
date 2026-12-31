@@ -32,7 +32,6 @@ constexpr uint64_t kRecord = layout::kStageRecord;
 constexpr size_t kRecordBytes = 0x16;
 constexpr uint32_t kIdle = 0xffffffffu;
 constexpr uint32_t kRecordReady = layout::kStageRecordReady;               // a filer files only from phase 5 up (below it the filers refuse silently)
-constexpr uint64_t kFrameState = V300(0x84870ull, 0x84828ull);         // GM: u32, the game frame's state: 1..0x10 boot steps, 0x11 the simulation (P0-RE 889)
 constexpr uint64_t kSessionBackup = 0x10;          // GM: u8 low byte of the u16 the stage entry sets (0xbe5f0 tests & 0x81)
 constexpr uint64_t kTripRequest = V300(0x64ull, 0x48ull);            // GM: the trip request 0xbcde0 fills and 0x113b460 submits (0x48 bytes)
 constexpr size_t kTripRequestBytes = 0x48;
@@ -169,7 +168,7 @@ void poll_record(uint64_t g) {
     rec.in("%s", rec_text(r).c_str());
     if (p.seen) rec.in("was: %s", rec_text(p.rec).c_str());
     rec.out("stage=%u session=0x%02x frame_state=%u", guest::rd<uint8_t>(g + layout::kStateStage), guest::rd<uint8_t>(g + layout::kStateSession),
-            guest::rd<uint32_t>(g + kFrameState));
+            guest::rd<uint32_t>(g + layout::kFrameState));
     if (dt >= 0.0) rec.note("t+%.2f s since the request left idle", dt);
     if (was_active && !active) rec.note("record back to idle");
     rec.step();
@@ -187,7 +186,7 @@ void poll_stage(uint64_t g) {
     Rec rec(kArea, first ? "stage first seen" : "stage changed");
     if (first) rec.in("stage=%u", stage);
     else rec.in("from=%u to=%u", p.stage, stage);
-    rec.out("session=0x%02x frame_state=%u", guest::rd<uint8_t>(g + layout::kStateSession), guest::rd<uint32_t>(g + kFrameState));
+    rec.out("session=0x%02x frame_state=%u", guest::rd<uint8_t>(g + layout::kStateSession), guest::rd<uint32_t>(g + layout::kFrameState));
     if (!first) {
         rec.note("in the previous stage %.2f s", now() - p.since_stage);
         if (p.t0 >= 0.0) rec.note("%.2f s since the record left idle (the trip took that long to change the stage)", now() - p.t0);
@@ -203,7 +202,7 @@ void poll_stage(uint64_t g) {
 void poll_frame_state(uint64_t g) {
     Poll& p = g_poll;
     uint32_t s;
-    if (!guest::read(g + kFrameState, s)) return;
+    if (!guest::read(g + layout::kFrameState, s)) return;
     if (p.frame_seen && s == p.frame_state) return;
     Rec rec(kArea, "frame state");
     if (p.frame_seen) rec.in("from=%u to=%u", p.frame_state, s);

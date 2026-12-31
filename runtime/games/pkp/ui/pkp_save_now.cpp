@@ -79,15 +79,6 @@ struct State {
 
 State g;
 
-// The button of an action (input manager table, [main+0x3561718] +0xcd8), -1 if unknown.
-int button_of(uint16_t act) {
-    const uint64_t im = rd<uint64_t>(g.base + layout::kInputMgr);
-    if (!im || !guest::ok(im + layout::kActionButtons, 16)) return -1;
-    const uint64_t b = rd<uint64_t>(im + layout::kActionButtons), e = rd<uint64_t>(im + layout::kActionButtons + 8);
-    if (!b || e < b || act >= (e - b) / 4 || !guest::ok(b + act * 4ull, 4)) return -1;
-    return rd<uint8_t>(b + act * 4ull);
-}
-
 // The pause menu's key guide is up: the widget that took the pause set still shows it (any thread).
 bool pause_shown() {
     return key_guide::shows(g.widget.load(std::memory_order_acquire), g.set.load(std::memory_order_acquire));
@@ -142,14 +133,14 @@ void part_filled(::Ctx* c, const key_guide::Part& p) {
             if (id == kSaveGuide) continue;
             key_guide::Record rec;
             if (!key_guide::record(key_guide::guide_row(c, id), &rec)) continue;
-            const int b = button_of(rec.action);
+            const int b = key_guide::button_of(rec.action);
             if (b >= 0) used[b] = true;
         }
     }
     if (!has_pause) return;
     int pick = -1;
     for (int i = 0; i < static_cast<int>(std::size(kButtons)) && pick < 0; ++i)
-        if (button_of(kButtons[i].act) == kButtons[i].button && !used[kButtons[i].button]) pick = i;
+        if (key_guide::button_of(kButtons[i].act) == kButtons[i].button && !used[kButtons[i].button]) pick = i;
     g.button.store(pick >= 0 ? static_cast<int>(kButtons[pick].pad) : -1, std::memory_order_release);
     if (pick >= 0) key_guide::set_icon(c, p, kButtons[pick].act);
     const uint32_t lang = language::index(g.base);

@@ -60,6 +60,7 @@
 
 #include "nxrt/log.h"
 #include "nxrt/notices.h"
+#include "nxrt/vr.h"
 
 namespace nxrt::games::pkp::menu_touch {
 namespace {
@@ -82,6 +83,7 @@ constexpr float kSwipe = 0.15f;   // picture heights
 constexpr float kPickerStep = 0.05f;   // picture heights of vertical travel per amount picker step (about 3 mm on a phone)
 constexpr uint64_t kPulseGapNs = 160 * kMs;   // paced pulses (a Settings value, an entry page's tab): a pulse, its release, the game's step
 constexpr uint64_t kPacedWaitNs = 1500 * kMs;
+constexpr uint64_t kTextWaitNs = 350 * kMs;   // a question's choice box reads hidden for up to 320 ms: no A before it had the time to show
 // A list still slides this long after its first row changed (and the kept picture is a frame or two behind the tick): a tap within it
 // is a tap on a moving list.
 constexpr uint64_t kMovingNs = 250 * kMs;
@@ -106,6 +108,7 @@ struct Step {
     bool page_press = false;   // a big box's delayed L / R into the other panel: only while the bag is on top; stamps page_ns
     float knob = -1.f;    // a Settings slider: move its knob to this place of the bar (0..1), row: the row's layout instance
     uint64_t row = 0;
+    bool text = false;    // A on a talk window whose arrow was not seen, once it is sure that no choice box opens (kTextWaitNs)
     bool resolve = false; // a tap that landed while the bag's page changed: resolved again at its landing point once the page rests
     float u = 0, v = 0, aspect = 0;   // resolve: that tap's landing point (the finger's own, never a later finger's)
     int page = -1;        // drop: the bag page shown at the pick-up (a pad L / R meanwhile shows another page's stack at that index)
@@ -123,6 +126,7 @@ struct State {
     std::deque<Step> steps;
     uint32_t ticket = 0;                // the head step's select, asked and not finished
     uint64_t wait_since = 0;            // the head step waits for the carry since then
+    uint64_t text_ns = 0;               // the first tap a text step waits from (0: none waits): more taps meanwhile do not put it off
     uint64_t step_ns = 0;               // when the last step ended (paced steps wait kPulseGapNs from it)
     uint64_t pin_until = 0;             // the dropped stack stays at the lift point until the bag puts it down, at most till then
     int knob_phase = 0;                 // the head knob step: 0 read the knob and press once, 1 wait for the picture of its move
@@ -275,6 +279,16 @@ void run_steps(play::GameHost* host, const touch_map::Snapshot& snap, uint64_t n
             continue;
         }
         g.wait_since = 0;
+        if (s.text) {
+            if (now - g.text_ns < kTextWaitNs) return;
+            g.text_ns = 0;
+            g.steps.pop_front();
+            const touch_map::Where w = touch_map::at(s.u, s.v, s.aspect);
+            if (snap.top.kind == Kind::Talk && (w.text || w.dialog)) pulse(host, Act::BtnA, "tap on a text");
+            else NXLOG_I(kTag, "menu touch: the text ended or a choice opened, nothing pressed");
+            g.step_ns = now;
+            continue;
+        }
         if (s.knob >= 0.f) {   // a slider: one press, its step size read off the knob's move, then the presses left
             const auto t = std::chrono::steady_clock::now();
             if (now - g.step_ns < kPulseGapNs) return;
@@ -479,12 +493,18 @@ void tap(play::GameHost* host, const touch_map::Snapshot& snap, uint64_t now, co
             break;
         case Hit::Nothing:   // still a text waiting for A now, at the lift (a choice box may have begun to open since)
             if (w.dialog && touch_map::at(g.u0, g.v0, g.aspect).dialog) pulse(host, Act::BtnA, "tap on a dialog");
-            else if (!w.dialog)
+            else if (w.dialog || w.text) {
+                if (!vr::headset()) break;
+                if (!g.text_ns || now - g.text_ns > kPacedWaitNs) g.text_ns = now;
+                Step t;
+                t.text = true, t.what = "text", t.u = g.u0, t.v = g.v0, t.aspect = g.aspect;
+                g.steps.push_back(t);
+            } else
                 NXLOG_I(kTag, "menu touch: tap on no entry inside the %s screen (top class 0x%x), nothing pressed", screens::kind_name(w.target.screen),
                         snap.top.cls);
             break;
         case Hit::Unmapped:   // mode 2: a wheel slot (no cursor to walk): the stick toward it, then A (ui/pkp_wheel_touch.h)
-            if (!touch_mode::visuals() || !wheel_touch::start(w.pane)) menu_walk::start(w.pane, Act::BtnA);
+            if (!touch_mode::drags() || !wheel_touch::start(w.pane)) menu_walk::start(w.pane, Act::BtnA);
             break;
     }
 }
@@ -516,7 +536,7 @@ void outside_check(const touch_map::Snapshot& snap, uint64_t now) {
 // stepped, d-pad down (-) for every kPickerStep it falls, paced as the game takes them. Mode 2 only. True while the finger steps it.
 bool picker_drag(const touch_map::Snapshot& snap) {
     if (!g.stepping) {
-        if (!touch_mode::visuals() || snap.top.cls != layout::kClsAmountPicker || g.at.hit == Hit::Prompt || g.at.hit == Hit::PageButton ||
+        if (!touch_mode::drags() || snap.top.cls != layout::kClsAmountPicker || g.at.hit == Hit::Prompt || g.at.hit == Hit::PageButton ||
             g.drop || g.held || std::fabs(g.v - g.v0) <= kTapSlop || std::fabs(g.v - g.v0) < std::fabs((g.u - g.u0) * g.aspect))
             return false;
         g.stepping = true;
@@ -647,7 +667,7 @@ void lift(play::GameHost* host, const touch_map::Snapshot& now, uint64_t up_ns, 
     // it is one d-pad step its way (dragged right: d-pad right; the larger of the two moves), as mode 1's left-zone d-pad drag. Not on a
     // wheel (its slots take a tap), a list a drag scrolls, the amount picker (picker_drag), a class of layout::kClsNoOutside (a step
     // could change a value there) or a prompt; an L / R swipe stays L / R (above).
-    if (touch_mode::visuals() && now.top.kind == Kind::Other && now.top.cls != layout::kClsWheel && now.top.cls != layout::kClsAmountPicker &&
+    if (touch_mode::drags() && now.top.kind == Kind::Other && now.top.cls != layout::kClsWheel && now.top.cls != layout::kClsAmountPicker &&
         std::find(std::begin(layout::kClsNoOutside), std::end(layout::kClsNoOutside), now.top.cls) == std::end(layout::kClsNoOutside) &&
         g.at.hit == Hit::Unmapped && !g.scroll.ok && std::hypot(dx, dy) > kTapSlop) {
         drop_steps();

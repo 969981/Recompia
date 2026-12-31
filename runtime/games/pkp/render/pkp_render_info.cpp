@@ -109,10 +109,17 @@ constexpr game::ComputeVariant kComputeVariants[] = {
 // Standing still the far half changes in about 0.01 % of its texels from frame to frame, the near half in 2-3 % (animated casters).
 constexpr game::ShadowHalves kShadowHalves = {true};
 
+// The ground: the far pieces in flat colours, the near ones.
+constexpr game::Ground kGround = {{"c45683d54b9ad5f7", "9db11a48549dac4b"}, 5};
+
+constexpr game::Person kPerson = {22, 60, 32, 44, {-20, 10, 40, 80}};
+
 constexpr game::Render kRender = {&kReadbackDefer, &kCamera, kToneMaps, sizeof kToneMaps / sizeof kToneMaps[0],
                                   kLoopGuards, sizeof kLoopGuards / sizeof kLoopGuards[0], true, kSceneStretch, sizeof kSceneStretch / sizeof kSceneStretch[0], kSceneScaleMin,
                                   kSquareQuadFs, kMarkerVs, kMarkerFs, kComputeVariants, sizeof kComputeVariants / sizeof kComputeVariants[0],
-                                  &kShadowHalves, kPreAaFs, 2, 27};
+                                  &kShadowHalves, kPreAaFs, 2, 27, "a26763a4bdd7b361", &kGround,
+                                  {"f71d519514735a7b", "34902520b8a4a9b0"},   // the windows of houses, large and small
+                                  &kPerson};
 
 }  // namespace
 

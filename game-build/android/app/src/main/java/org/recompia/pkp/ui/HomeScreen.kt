@@ -5,7 +5,9 @@ import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -45,11 +47,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -57,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import org.recompia.pkp.BuildConfig
+import org.recompia.pkp.Paths
 import org.recompia.pkp.Profiles
 import org.recompia.pkp.R
 import org.recompia.pkp.Storage
@@ -70,14 +75,17 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
     val coop = remember { coopSaves() }   // read again each time Home comes back from Co-op
     val profiles = remember { loadProfiles() }   // read again each time Home comes back from Players
     ArtBackground(sharp = true) {
-        val hero: @Composable ColumnScope.() -> Unit = { Hero(vm, ui, job, nav, coop, profiles) }
+        var chosen by remember { mutableIntStateOf(0) }
+        val here = LocalContext.current
+        val headset = remember { org.recompia.pkp.GameLauncher.isHeadset(here) }
+        val hero: @Composable ColumnScope.() -> Unit = { Hero(vm, ui, job, nav, coop, profiles) { chosen++ }; androidx.compose.runtime.key(chosen) { HeadsetCard() } }
         val more: @Composable ColumnScope.() -> Unit = {
             PhotoStack { nav.navigate(Routes.PHOTOS) }
             UpdateCard { nav.navigate(Routes.UPDATE) }
             HeapNotice(ui)
             ProfilesEntry(profiles) { nav.navigate(Routes.PROFILES) }
             if (BuildConfig.SHOW_COOP) CoopEntry(coop) { nav.navigate(Routes.COOP) }
-            ControllerCard()
+            if (!headset) ControllerCard()   // its own controllers are in the player's hands
             Menu(nav, ui)
         }
         if (wide) {
@@ -101,8 +109,35 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
 }
 
 @Composable
-private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.BuildState, nav: NavHostController, coop: List<org.recompia.pkp.Coop.Profile>, profiles: Profiles.Store) {
+private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.BuildState, nav: NavHostController, coop: List<org.recompia.pkp.Coop.Profile>, profiles: Profiles.Store, onChosen: () -> Unit) {
     val act = activity()
+    val headset = remember { org.recompia.pkp.GameLauncher.isHeadset(act) }
+    // the first Play on a headset asks how to play
+    var asking by remember { mutableStateOf(false) }
+    // the flat window without a gamepad: say what the headset's controllers can do there, before each start
+    var flat by remember { mutableStateOf(false) }
+    val pads = rememberControllers()
+    val start = {
+        if (headset && runCatching { SettingsModel.vrFirstStart(Profiles.playerSettings(act).effectivePkp(Paths.dataRoot)) }.getOrDefault(false)) asking = true
+        else if (headset && pads.isEmpty() && org.recompia.pkp.GameLauncher.running(act) == null && runCatching { SettingsModel.vrMode(Profiles.playerSettings(act).effectivePkp(Paths.dataRoot)) }.getOrNull() == SettingsModel.VR_FLAT) flat = true
+        else play(act, vm)
+    }
+    if (flat) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { flat = false },
+        containerColor = Rc.solidRaised,
+        title = { Text(stringResource(R.string.ui_set_vr_mode_flat), style = MaterialTheme.typography.headlineSmall) },
+        text = { Text(if (pads.isEmpty()) stringResource(R.string.ui_set_vr_flat_note) else pads.joinToString(", "), style = MaterialTheme.typography.bodyLarge, color = Rc.text2) },
+        confirmButton = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RcButton(stringResource(R.string.ui_play), { flat = false; play(act, vm) }, Modifier.fillMaxWidth().initialFocus(), kind = Kind.PRIMARY)
+                RcButton(stringResource(R.string.ui_set_vr_mode_screen), { flat = false; chooseHeadsetView(act, "0") { onChosen(); play(act, vm) } }, Modifier.fillMaxWidth())
+            }
+        },
+    )
+    if (asking) HeadsetStart({ asking = false }) { mode ->
+        asking = false
+        chooseHeadsetView(act, mode) { onChosen(); play(act, vm) }
+    }
     val pickShaders = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::importShaders) }
     Image(painterResource(R.drawable.ui_logo), stringResource(R.string.ui_app_name), Modifier.widthIn(max = 380.dp).fillMaxWidth())
     val adreno = remember { GpuDriver.isAdreno() }
@@ -132,8 +167,8 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
             val v = ui.supported.builds.firstOrNull { it.id == c.build }?.versionText?.substringBefore(' ') ?: c.version
             if (v.isNotEmpty()) Pill(stringResource(R.string.ui_dump_version_pill, v), Rc.text2, Rc.surface2, Icons.Rounded.Storage)
         }
-        // the driver the game will start with (chosen in Settings; "missing" only on Adreno, where the system driver shows black)
-        if (driver != null) Pill(stringResource(R.string.ui_gpu_home, driverName(driver)), Rc.text2, Rc.surface2, Icons.Rounded.Memory)
+        // the driver the game will start with (chosen in Settings; "missing" only on Adreno, where the system driver shows black). Not on a headset: there it is always there
+        if (driver != null) { if (!headset) Pill(stringResource(R.string.ui_gpu_home, driverName(driver)), Rc.text2, Rc.surface2, Icons.Rounded.Memory) }
         else if (adreno && driverRead) Pill(stringResource(R.string.ui_gpu_none_pill), Rc.warn, Rc.tintWarn, Icons.Rounded.Warning)
     }
     // Adreno without a custom driver: the stock driver shows a black picture in this game (Mesa Turnip is the supported path)
@@ -142,7 +177,7 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
         RcButton(stringResource(R.string.ui_gpu_home_fix), { nav.navigate(Routes.SETTINGS) }, icon = Icons.Rounded.Memory)
     }
     when (ui.status) {
-        GameStatus.READY -> PlayButton(stringResource(R.string.ui_play), Icons.Rounded.PlayArrow) { play(act, vm) }
+        GameStatus.READY -> PlayButton(stringResource(R.string.ui_play), Icons.Rounded.PlayArrow) { start() }
         GameStatus.READY_FAKE -> {
             PlayButton(stringResource(R.string.ui_play), Icons.Rounded.PlayArrow, enabled = false) {}
             Text(stringResource(R.string.ui_fake_cannot_play), style = MaterialTheme.typography.bodyMedium, color = Rc.warn)
@@ -164,7 +199,7 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
         GameStatus.SHADERS_MISSING -> {
             PlayButton(stringResource(R.string.ui_shaders_title), Icons.Rounded.Palette) { nav.navigate(Routes.BUILD) }
             Text(stringResource(R.string.ui_shaders_needed), style = MaterialTheme.typography.bodyMedium, color = Rc.text2)
-            RcButton(stringResource(R.string.ui_play_anyway), { play(act, vm) }, icon = Icons.Rounded.PlayArrow, kind = Kind.QUIET)
+            RcButton(stringResource(R.string.ui_play_anyway), { start() }, icon = Icons.Rounded.PlayArrow, kind = Kind.QUIET)
         }
         GameStatus.BUSY -> {
             Meter(job.percent, org.recompia.pkp.build.BuildService.stepLabel(LocalContext.current, job), "")
@@ -176,7 +211,7 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
             // the game as it is until the build finishes: the installed library and a usable cache, when there are both
             val ctx = LocalContext.current
             if (remember(job.run) { org.recompia.pkp.GameLauncher.hasGameLibrary(ctx) && org.recompia.pkp.build.BuildService.shaderCachePresent() })
-                RcButton(stringResource(R.string.ui_play_anyway), { play(act, vm) }, icon = Icons.Rounded.PlayArrow, kind = Kind.QUIET)
+                RcButton(stringResource(R.string.ui_play_anyway), { start() }, icon = Icons.Rounded.PlayArrow, kind = Kind.QUIET)
         }
     }
     // with game files in use, a stopped job (an add-on unpack, or new game files) is still one press away
@@ -207,7 +242,7 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
             confirmButton = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     RcButton(stringResource(R.string.ui_gpu_use_system), { loopDismissed = true; vm.useSystemDriver() }, Modifier.fillMaxWidth().initialFocus(), kind = Kind.PRIMARY)
-                    RcButton(stringResource(R.string.ui_try_again), { loopDismissed = true; vm.resetDriverFailures(); play(act, vm) }, Modifier.fillMaxWidth())
+                    RcButton(stringResource(R.string.ui_try_again), { loopDismissed = true; vm.resetDriverFailures(); start() }, Modifier.fillMaxWidth())
                     RcButton(stringResource(R.string.ui_gpu_install_other), { loopDismissed = true; vm.resetDriverFailures(); nav.navigate(Routes.SETTINGS) }, Modifier.fillMaxWidth())
                 }
             },
@@ -239,6 +274,49 @@ private fun PlayButton(text: String, icon: androidx.compose.ui.graphics.vector.I
     RcButton(text, onClick, Modifier.fillMaxWidth().widthIn(max = 480.dp).height(76.dp).initialFocus(text), icon = icon, kind = Kind.PRIMARY, big = true, enabled = enabled)
 }
 
+/** The first Play on a headset: the two ways to begin with, each with a picture; the others are in Settings. `onChoice`: SettingsModel.VR_MODE_ROW's value. */
+@Composable
+private fun HeadsetStart(onDismiss: () -> Unit, onChoice: (String) -> Unit) {
+    val ways = listOf(
+        listOf(R.drawable.vr_start_screen, R.string.ui_set_vr_mode_screen, R.string.vr_start_screen),
+        listOf(R.drawable.vr_start_stage, R.string.ui_set_vr_view_stage, R.string.vr_start_stage))
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 880.dp).fillMaxWidth(0.94f),
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        containerColor = Rc.solidRaised,
+        title = { Text(stringResource(R.string.vr_start_title), style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    ways.forEachIndexed { view, (picture, name, what) ->
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Image(painterResource(picture), null, Modifier.fillMaxWidth().aspectRatio(1.6f).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).clickable { onChoice("$view") })
+                            RcButton(stringResource(name), { onChoice("$view") }, if (view == 0) Modifier.fillMaxWidth().initialFocus() else Modifier.fillMaxWidth(), kind = if (view == 0) Kind.PRIMARY else Kind.SECONDARY)
+                            Text(stringResource(what), style = MaterialTheme.typography.bodyMedium, color = Rc.text2, modifier = Modifier.padding(horizontal = 12.dp))
+                        }
+                    }
+                }
+                Text(stringResource(R.string.vr_start_note), style = MaterialTheme.typography.bodySmall, color = Rc.text3)
+            }
+        },
+        confirmButton = {},
+    )
+}
+
+/** On a headset: how Play starts the game (Settings, Headset). */
+@Composable
+private fun HeadsetCard() {
+    val ctx = LocalContext.current
+    if (!remember { org.recompia.pkp.GameLauncher.isHeadset(ctx) }) return
+    val row = SettingsModel.VR_MODE_ROW
+    var mode by remember { mutableStateOf(runCatching { SettingsModel.vrMode(Ini.load(Paths.pkpIni)) }.getOrDefault(row.def)) }
+    GlassCard(Modifier.fillMaxWidth(), strong = false, padding = 6.dp) {
+        // the flat window is a choice of Settings; it is named here only while it is the one in force
+        ChoiceRow(stringResource(row.label), choiceOptions(row, mode).filter { it.first != SettingsModel.VR_FLAT || mode == SettingsModel.VR_FLAT }, mode, { mode = it; writeSetting(ctx, row, it) })
+    }
+}
+
 /** The controls in use, and the touch controls switch (OverlayPrefs, the same key as Settings): the whole card toggles it. */
 @Composable
 private fun ControllerCard() {
@@ -257,7 +335,7 @@ private fun ControllerCard() {
 }
 
 @Composable
-fun optionText(o: SettingsModel.Option) = if (o.label != 0) stringResource(o.label) else o.text
+fun optionText(o: SettingsModel.Option) = (if (o.label != 0) stringResource(o.label) else o.text).let { if (o.experimental) stringResource(R.string.ui_named_experimental, it) else it }
 
 /** A choice's options plus the current value as one more chip when the ini holds a value the list does not have ("62%"), so the
  *  current value is always highlighted. */

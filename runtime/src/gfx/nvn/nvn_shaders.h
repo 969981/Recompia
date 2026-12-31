@@ -435,7 +435,13 @@ private:
     mutable std::mutex lock_;
     std::string dir_;
     bool open_ = false;
-    std::string results_;                                                   // results.tsv, read once
+    std::string results_;                                                   // results.tsv, read once; with results_map only the rows added since
+    std::string_view results_map_;                                          // [nvn] results_map: the file as it was at the start, mapped (its pages can be dropped)
+    size_t results_size() const { return results_map_.size() + results_.size(); }
+    std::string_view result_row(const std::pair<size_t, size_t>& at) const {   // lock_ held
+        const size_t m = results_map_.size();
+        return at.first < m ? results_map_.substr(at.first, at.second) : std::string_view(results_).substr(at.first - m, at.second);
+    }
     int resources_col_ = -1;                                                // column index of "resources"
     std::unordered_map<std::string, std::pair<size_t, size_t>> lines_;     // hash -> (offset, length) in results_
     std::unordered_map<std::string, std::unique_ptr<ShaderInfo>> by_hash_; // null: no usable .spv (logged once)

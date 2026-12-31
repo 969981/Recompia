@@ -5,12 +5,15 @@
 // ceiling waits for the next start.
 #pragma once
 
+#include "core/pkp_settings.h"
+
 namespace nxrt::games::pkp {
 
 constexpr int kPhoneResMin = 15;      // lowest percent of the screen per side
 int phone_res_ceiling();              // the highest percent this start renders (the targets' size); 100 before the game set it up
 int phone_res_max();                  // the highest percent at all: the screen, or its presented share ([gfx] present_scale)
-int phone_res_setting();              // [pkp] resolution as set, clamped to [kPhoneResMin, phone_res_max()]
+settings::Key phone_res_key();        // the setting in use: resolution, or flat_resolution in a headset's flat window
+int phone_res_setting();              // that one as set, clamped to [kPhoneResMin, phone_res_max()]
 int phone_res_value();                // the percent in force: the setting clamped to the ceiling
 void phone_res_pixels(int pct, int* w, int* h);   // the 3D picture's size in pixels at that percent of the screen
 

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher on a headset (MainActivity): the texts that say "phone" elsewhere. Machine translation -->
+    <string name="ui_tagline">Sua própria cópia do jogo, recompilada para rodar nativamente neste headset.</string>
+    <string name="ui_welcome_body">O Recompia transforma sua própria cópia do jogo em um programa que roda nativamente neste headset. O jogo é compilado aqui, neste headset, a partir dos seus arquivos.</string>
+    <string name="ui_welcome_no_download">O Recompia nunca baixa dados do jogo e não inclui arquivos do jogo. Tudo fica neste headset.</string>
+    <string name="ui_welcome_time">A compilação demora bastante em um headset. Mantenha-o na tomada e em um lugar fresco.</string>
+    <string name="ui_dump_found">Encontrados neste headset</string>
+    <string name="ui_dump_in_place">Usados onde estão: os arquivos não são movidos, o que economiza %1$s neste headset.</string>
+    <string name="ui_build_body">O jogo é compilado neste headset a partir dos seus arquivos. O trabalho concluído é mantido: se a compilação parar, ela continua de onde parou.</string>
+    <string name="ui_build_tune_sub">Cerca de 3 a 5 por cento mais fps. O jogo então só roda neste headset. Sem tempo extra de compilação.</string>
+    <string name="ui_pgo_session_body">A versão de teste está compilada. Agora o jogo inicia e joga sozinho por cerca de 10 a 20 minutos, em uma cópia do seu save, para aprender como ele funciona. Deixe o headset no carregador e não mexa nele: o jogo fecha sozinho. Depois volte aqui e continue a compilação.</string>
+    <string name="ui_build_long">Esta é a etapa mais demorada em um headset.</string>
+    <string name="ui_shaders_needed">O jogo também precisa do cache de shaders dele: traduza-o neste headset ou importe-o de uma instalação do Recompia em um PC.</string>
+    <string name="ui_heat_warm">Headset quente: a compilação pode ficar mais lenta</string>
+    <string name="ui_heat_hot">Headset lento pelo calor: deixe esfriar</string>
+    <string name="ui_plug_in">Ligue o headset na tomada: uma compilação gasta muita energia.</string>
+    <string name="ui_shaders_no_setup">Falta o setup.json no cache de shaders deste headset. Importe-o de novo da instalação no PC, ou verifique-o aqui: cada shader é comparado com a lista do cache, que é marcado como pronto quando não falta nada.</string>
+    <string name="ui_shaders_check_short">A lista de shaders contém %1$d dos %2$d blocos de shaders do jogo: o cache está incompleto. Importe-o de novo da instalação no PC, ou traduza neste headset.</string>
+    <string name="ui_help_6">Uma biblioteca do jogo para Android compilada em um PC (libpkpgame.so) vai em Recompia/build no headset (/sdcard/Recompia/build/libpkpgame.so): a etapa Compilação a encontra lá, verifica e oferece usá-la.</string>
+    <string name="ui_heap_file_short">Este headset usa cerca de %1$d GB de armazenamento livre como memória extra para o jogo, e agora há menos espaço livre. O jogo inicia sem ela e pode ficar menos estável: libere espaço para obter os melhores resultados.</string>
+    <string name="ui_defaults_cautious">Os valores padrão são cautelosos para este headset; aumente Resolução em Configurações se o jogo rodar bem.</string>
+    <string name="ui_gpu_what">Um driver Vulkan personalizado como o Mesa Turnip faz o jogo ser exibido corretamente, e muitas vezes mais rápido, em GPUs Adreno, nas quais o driver do próprio headset pode mostrar uma imagem preta.</string>
+    <string name="ui_gpu_not_adreno">Drivers personalizados são para GPUs Qualcomm Adreno. Este headset tem uma GPU diferente, então o jogo usa o driver do próprio headset.</string>
+    <string name="ui_gpu_recommend">Necessário neste headset: o jogo mostra uma imagem preta com o driver do próprio headset. O Mesa Turnip é o driver compatível.</string>
+    <string name="ui_gpu_err_arch">%1$s não foi compilado para este headset (é necessário Arm de 64 bits).</string>
+    <string name="ui_gpu_skip_text">Neste headset, o jogo mostra uma imagem preta com o driver do próprio headset. Um driver pode ser instalado depois em Configurações &gt; Driver da GPU.</string>
+    <string name="ui_gpu_home_missing">Sem driver de GPU personalizado: o jogo mostra uma imagem preta com o driver deste headset.</string>
+    <string name="ui_shaders_translate">Traduzir neste headset</string>
+    <string name="ui_gpu_fell_back">Não foi possível carregar o driver da GPU, então o jogo usou o driver do próprio headset: %1$s</string>
+    <string name="ui_help_title">Como colocar os arquivos do jogo no headset</string>
+    <string name="ui_help_detail">Copie seu próprio dump para este headset</string>
+    <string name="ui_help_2">Cerca de 7,3 GB para os arquivos do jogo, 2,6 GB enquanto o jogo é compilado (0,6 GB permanecem) e 6,6 GB para os shaders. Compilar os shaders no headset precisa de 12 GB livres no início.</string>
+    <string name="ui_help_3_title">Copie a pasta para o headset</string>
+    <string name="ui_help_3">Conecte o headset ao PC com um cabo USB, escolha Transferência de arquivos no headset e copie a pasta inteira para a pasta Download do headset. Um cartão microSD ou uma unidade USB também funciona. Copie em modo binário: uma cópia por FTP em modo texto danifica os arquivos.</string>
+    <string name="ui_help_4">Em Arquivos do jogo, uma pasta que esteja em Download ou no primeiro nível do armazenamento do headset aparece em Encontrados neste headset. Caso contrário, aperte Escolher uma pasta e selecione-a. Os arquivos são lidos onde estão; nada é copiado.</string>
+    <string name="ui_help_5">Uma instalação do Recompia em um PC tem uma pasta shader_cache. Copie-a para Recompia/shader_cache no headset (/sdcard/Recompia/shader_cache, sem a pasta corpus dela): o Recompia a encontra lá e a verifica, o que evita a longa tradução de shaders no headset.</string>
+    <string name="ui_storage_where">Este headset</string>
+    <string name="ui_storage_shaders_detail">Necessário para jogar. Depois de excluir, traduza-o de novo neste headset ou importe-o de um PC.</string>
+    <string name="ui_confirm_shaders">O cache de shaders é excluído. Ele precisa ser traduzido neste headset ou importado de novo para o jogo aparecer corretamente. Os saves e os arquivos do jogo permanecem.</string>
+</resources>

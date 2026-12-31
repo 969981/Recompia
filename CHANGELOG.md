@@ -4,6 +4,39 @@
 
 - **Report a bug** (F1): the empty line now says what helps ("In a few words: what happened, and where?"), and **Send** needs more than a letter or two.
 
+### Play in VR on Meta Quest 3
+
+Put on the headset and step into the game. It is the same Android app as on a phone: no PC and no streaming.
+
+**To start:** copy the APK to the headset, prepare the game as on a phone and press **Play**. The app asks how you want to play; **Settings > Headset** changes it later. While you play, hold both sticks for half a second for the next view, or hold the **menu button** for all views, all buttons and the settings.
+
+**Ways to play**
+
+- **Big screen**: the game on a large screen with real depth.
+- **Stage**: the world as a miniature in front of you. Lean in, grab it with both grips to move, turn or resize it, or fly over it.
+- **Behind the character**: you stand in the world, a few steps behind your character.
+- **First person** (experimental): you see through your character's eyes.
+- **Table** (experimental): a piece of the world on the real table in your room.
+- **Flat window**: the game as a normal app window of 1920 × 1080, without VR. The scene is drawn at 65% and scaled up, which you can change under **Flat window** in Settings. Connect a Bluetooth controller for it. The headset's own controllers only point there: the left stick walks, the right one turns the camera, and you tap the on-screen buttons. The app says so when you press **Play** without a controller.
+
+**With the controllers**
+
+- **Build by hand:** lift your index finger off the trigger to point, squeeze the right grip to take a block, press **A** to place it. Keep **A** held and move the beam to place a row. This needs game version 3.0.0 and the move that breaks blocks.
+- **Point at menus**, the bag and dialogs, and pull the trigger to choose. All buttons of a gamepad are there too.
+- **The controllers in your hands have a face.** They look around, react to what you do and doze off when you put them down. The face is read from your own game files. **Controllers with a face** in Settings turns it off.
+
+**Comfort:** turning in steps, darker edges while you move, a left-handed layout, a **Picture** setting from Smoother to Sharper, and **Power** to save battery.
+
+**Good to know**
+
+- The game runs at about 20 to 37 frames a second, depending on view and place, measured with the headset's GPU set to a fixed high speed. Looking around stays smooth, because the headset turns the picture with your head.
+- **Still not:** a perfect picture beside near things. Their edges can look warped where one eye sees past them.
+- **Still not:** building by hand during story scenes or in someone else's world.
+- **Still not:** pointing everywhere in a new game. Choose the language and your look with the left stick and **A**.
+- **Still not:** other headsets. Only Meta Quest 3 was tested.
+- The app asks a headset for hand tracking. Your hands are not read; without the permission the headset can put a message over the game when the controllers sleep.
+- Phones and PCs without a headset play as before.
+
 ### Android
 
 - Adreno phones: less GPU work for shadows, lighting and terrain, with the same picture. The first session after the update can stutter a little while shaders are prepared again.

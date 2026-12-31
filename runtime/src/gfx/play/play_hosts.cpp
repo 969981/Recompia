@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Play mode: what the game module (GameHost) and the settings page (UiHost) get from play mode.
 #include "play_state.h"
+#include "extras/stereo.h"
 #include "../../os/os_app_message.h"
 
 namespace nxrt::play {
@@ -52,6 +53,7 @@ public:
         st.last_pi_ns.store(now);
         st.last_pi_frame.store(st.frames.load());
         st.pi_calls++;
+        extras::stereo::game_read();
         *dx = *dy = 0;
         if (st.update_seq != st.aim_seq) {                // the first input tick since the frame boundary takes the mouse counts
             st.aim_seq = st.update_seq;

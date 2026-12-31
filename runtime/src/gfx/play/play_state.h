@@ -137,6 +137,7 @@ struct G {
     // pads
     uint64_t last_rumble_ns = 0;
     uint16_t rumble_lo = 0, rumble_hi = 0;
+    uint32_t last_pad = 0;               // the pad with the last press or push, 0 none yet
     // the device's own motor (no pad took the rumble): what it plays now and when it was last told
     float motor_strength = 0.f, motor_hz = 0.f;
     uint64_t motor_sent_ns = 0;
@@ -215,6 +216,7 @@ bool key_sink(const char* name, bool down);
 int key_scancode_by_name(const char* name);   // play_events.cpp: for nxrt/key_state.h
 bool photo_provider(screenshot::Photo&& photo);   // nxrt/screenshot.h photo
 bool screenshot_provider(const char* path, bool bare, void*);   // nxrt/screenshot.h: registered at start whenever there is a renderer
+void headset_fingers();   // a headset controller that points at a menu, as a finger (os_android_xr.h xr_touch); main thread, once a frame
 void test_fingers();   // the test tooling's scripted fingers (nxrt/tt.h poll_fingers) as a touch screen's events; main thread, once a frame
 
 // play_hosts.cpp

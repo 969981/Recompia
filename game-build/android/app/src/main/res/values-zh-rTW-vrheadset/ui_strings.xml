@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher on a headset (MainActivity): the texts that say "phone" elsewhere. Machine translation -->
+    <string name="ui_tagline">你自己的遊戲副本，重新建置後可在這支頭戴裝置上原生執行。</string>
+    <string name="ui_welcome_body">Recompia 會把你自己的遊戲副本轉換成可在這支頭戴裝置上原生執行的程式。遊戲會使用你的檔案，直接在這支頭戴裝置上建置。</string>
+    <string name="ui_welcome_no_download">Recompia 絕不下載遊戲資料，也不包含任何遊戲檔案。一切都只留在這支頭戴裝置上。</string>
+    <string name="ui_welcome_time">在頭戴裝置上建置需要很長時間。請保持接上充電器，並放在涼爽的地方。</string>
+    <string name="ui_dump_found">在這支頭戴裝置上找到</string>
+    <string name="ui_dump_in_place">在原位置使用：檔案留在原處，可為這支頭戴裝置節省 %1$s。</string>
+    <string name="ui_build_body">遊戲會使用你的檔案在這支頭戴裝置上建置。已完成的工作會保留：如果建置中斷，會從中斷處繼續。</string>
+    <string name="ui_build_tune_sub">fps 提高約 3 到 5%。遊戲之後只能在這支頭戴裝置上執行。不增加建置時間。</string>
+    <string name="ui_pgo_session_body">測試版已建置完成。接下來遊戲會啟動，並使用你的存檔副本自動遊玩約 10 到 20 分鐘，以學習遊戲的執行方式。請讓頭戴裝置保持接上充電器，不要操作它：遊戲會自行關閉。之後請回到這裡繼續建置。</string>
+    <string name="ui_build_long">在頭戴裝置上，這個步驟花的時間最長。</string>
+    <string name="ui_shaders_needed">遊戲還需要著色器快取：請在這支頭戴裝置上轉換，或從電腦上安裝的 Recompia 匯入。</string>
+    <string name="ui_heat_warm">頭戴裝置溫度偏高：建置可能變慢</string>
+    <string name="ui_heat_hot">頭戴裝置因過熱降速：請讓它降溫</string>
+    <string name="ui_plug_in">請將頭戴裝置接上充電器：建置會消耗大量電力。</string>
+    <string name="ui_shaders_no_setup">這支頭戴裝置上的著色器快取缺少 setup.json。請從電腦版重新匯入，或在此處檢查：會將其中每個著色器與清單比對，沒有缺少時就把快取標記為就緒。</string>
+    <string name="ui_shaders_check_short">遊戲共有 %2$d 個著色器區塊，清單中只有 %1$d 個：快取不完整。請從電腦版重新匯入，或在這支頭戴裝置上轉換。</string>
+    <string name="ui_help_6">在電腦上建置的 Android 遊戲函式庫（libpkpgame.so）要放到頭戴裝置的 Recompia/build（/sdcard/Recompia/build/libpkpgame.so）：「建置」步驟會在那裡找到它、檢查它，並詢問是否使用。</string>
+    <string name="ui_heap_file_short">這支頭戴裝置會使用約 %1$d GB 的可用儲存空間作為遊戲的額外記憶體，而目前的可用空間不足。遊戲會在沒有它的情況下啟動，穩定性可能較差：若要獲得最佳效果，請釋放一些空間。</string>
+    <string name="ui_defaults_cautious">這支頭戴裝置的預設值較為保守；如果執行順暢，可在「設定」中提高解析度。</string>
+    <string name="ui_gpu_what">Mesa Turnip 等自訂 Vulkan 驅動程式能讓遊戲在 Adreno GPU 上正確算繪，而且通常更快；在這些 GPU 上，頭戴裝置本身的驅動程式可能會顯示黑畫面。</string>
+    <string name="ui_gpu_not_adreno">自訂驅動程式適用於 Qualcomm Adreno GPU。這支頭戴裝置使用不同的 GPU，因此遊戲會使用頭戴裝置本身的驅動程式。</string>
+    <string name="ui_gpu_recommend">這支頭戴裝置需要它：使用頭戴裝置本身的驅動程式時，遊戲會顯示黑畫面。支援的驅動程式是 Mesa Turnip。</string>
+    <string name="ui_gpu_err_arch">%1$s 不是為這支頭戴裝置建置的（需要 64 位元 Arm）。</string>
+    <string name="ui_gpu_skip_text">在這支頭戴裝置上，使用頭戴裝置本身的驅動程式時，遊戲會顯示黑畫面。之後可以在「設定 &gt; GPU 驅動程式」中安裝驅動程式。</string>
+    <string name="ui_gpu_home_missing">沒有自訂 GPU 驅動程式：使用這支頭戴裝置本身的驅動程式時，遊戲會顯示黑畫面。</string>
+    <string name="ui_shaders_translate">在這支頭戴裝置上轉換</string>
+    <string name="ui_gpu_fell_back">無法載入 GPU 驅動程式，因此遊戲使用了頭戴裝置本身的驅動程式：%1$s</string>
+    <string name="ui_help_title">如何把遊戲檔案放到頭戴裝置上</string>
+    <string name="ui_help_detail">將你自己的傾印複製到這支頭戴裝置</string>
+    <string name="ui_help_2">遊戲檔案約需 7.3 GB，建置遊戲時需要 2.6 GB（之後保留 0.6 GB），著色器需要 6.6 GB。在頭戴裝置上建置著色器時，開始時需要 12 GB 可用空間。</string>
+    <string name="ui_help_3_title">將資料夾複製到頭戴裝置</string>
+    <string name="ui_help_3">用 USB 傳輸線將頭戴裝置連接到電腦，在頭戴裝置上選擇「檔案傳輸」，然後把整個資料夾複製到頭戴裝置的 Download 資料夾。也可以使用 microSD 卡或 USB 隨身碟。請以二進位模式複製：以文字模式進行 FTP 複製會損壞檔案。</string>
+    <string name="ui_help_4">在「遊戲檔案」中，位於 Download 或頭戴裝置儲存空間最上層的資料夾會列在「在這支頭戴裝置上找到」之下。如果沒有列出，請按「選擇資料夾」並選取它。檔案會在原位置讀取，不會複製任何內容。</string>
+    <string name="ui_help_5">電腦上安裝的 Recompia 有一個 shader_cache 資料夾。請將它複製到頭戴裝置的 Recompia/shader_cache（/sdcard/Recompia/shader_cache，不含其中的 corpus 資料夾）：Recompia 會在那裡找到並檢查它，省去在頭戴裝置上漫長的著色器轉換。</string>
+    <string name="ui_storage_where">這支頭戴裝置</string>
+    <string name="ui_storage_shaders_detail">遊玩時需要。刪除後，請在這支頭戴裝置上重新轉換，或從電腦匯入。</string>
+    <string name="ui_confirm_shaders">著色器快取將被刪除。必須在這支頭戴裝置上轉換或重新匯入，遊戲畫面才會正確。存檔和遊戲檔案會保留。</string>
+</resources>

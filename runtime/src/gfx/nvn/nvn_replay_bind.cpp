@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Descriptor sets of the replay: the set memo, driver banks, set building per binding kind, render-scale support buffers, set binding.
+#include "extras/stereo.h"
 #include "nvn_replay_internal.h"
 #include "nxrt/extras.h"
 #include "nxrt/game.h"
 #include "nxrt/game_render.h"
 #include "nxrt/perf_report.h"
 #include "nxrt/platform_facts.h"
+#include "nxrt/vr.h"
 
 namespace nxrt::nvn::be::gpu {
 namespace replay {
@@ -34,6 +36,35 @@ static float ufs_scale_for(const BindingDesc& d, int idx) {
     const float sc = t.ufs_scale.load(std::memory_order_relaxed);
     if (sc == 1.0f || !d.shader || std::strtoull(d.shader->hash.c_str(), nullptr, 16) != want) return 1.0f;
     return sc;
+}
+
+// Inside the world a thing the game fades is whole or gone. The game leaves out pixels where a 4x4 table in
+// the shader's constants is not below the thing's alpha; near the eyes that is a coarse mesh. The shaders with such a table get a copy of their
+// constants with one level in all 16 places (constant_data_buffer): no shader changes, and no picture without a headset session.
+bool g_headset = false, g_whole = false;
+void whole_update() {
+    g_headset = extras::stereo::active();
+    const bool now = g_headset && vr::inside();
+    // Stage: what fades stands before the character, so it goes soon. Third and First: it stays until the game has nearly taken it away.
+    if (now) fade_level(vr::view() == vr::View::Stage ? 0.75f : 0.25f);
+    if (now == g_whole) return;
+    g_whole = now;
+    NXLOG_I(kTag, "fading things: %s", now ? "whole or gone" : "in the game's dots");
+}
+
+// Window glass leaves no depth. The game blends a pane over what is behind it and writes the pane's depth. The
+// eyes take theirs after that, so all that is seen through a window stood on the pane: wrong between the eyes and at every move of the head.
+void glass_note(const ProgLayout& pl) {
+    bool now = false;
+    if (S.ncolor == 1 && (S.color.blend_enable_mask & 1) && S.stage[kFragment]) {
+        if (pl.fs_glass < 0) {
+            pl.fs_glass = 0;
+            if (const game::Render* r = game::info().render)
+                for (const char* h : r->glass_fs) if (h && S.stage[kFragment]->hash == h) pl.fs_glass = 1;
+        }
+        now = pl.fs_glass > 0;
+    }
+    if (now != g_cmd.glass) g_cmd.glass = now, g_cmd.dirty |= kDynDepth;
 }
 
 // Descriptor set number `set` of the bound program: the one of the last draw (SetMemo below), a set of this submission with the same contents (g_sets.cache), or a new one.
@@ -514,10 +545,43 @@ void prepare_texel_buffers(const ProgLayout& pl) {
     if (barrier) memory_barrier(F->cb);     // the copies before the shaders that read them
 }
 
+// Where a material reads the scene drawn so far (water and what lies in it: the half-size copies), its own block holds {scale x, scale y, limit x,
+// limit y}: the scene's part of its targets, and the last texel of it. The game takes both sides from the part's height, right while the part has
+// the targets' shape. For a part of another shape the x ones are too large: the water showed the
+// scene from further right, with a hard upright edge where the part ends. `fix`: the block's copy, whose values become the part's own.
+// True if the block has such a group. ponytail: found by its values (both scales the part's height but for the rounding, limits just below).
+bool part_width(int stage, int slot, uint64_t addr, uint64_t size, uint8_t* fix) {
+    if (stage != kFragment) return false;
+    float fx = 1.f, fy = 1.f;
+    extras::scene_fraction(&fx, &fy);
+    if (std::fabs(fx - fy) <= 0.01f) return false;
+    // A full list of GPU writes does not refuse the block (its values prove that the game wrote it), and the values
+    // may be as far off as the game's own rounding puts them: it cuts the part to even pixels of a 1920x1080 frame (992 of 1620 rows: 660 of 1080)
+    if (slot != 0) return false;
+    const uint64_t n = std::min<uint64_t>(size, 2048) & ~uint64_t{15};
+    bool forgot = false;
+    if (!n || !gw_settled_fast(addr, n, &forgot) || out_overlaps(addr, n)) return false;
+    const uint8_t* const from = host_ptr(addr);
+    bool any = false;
+    for (uint64_t o = 0; o < n; o += 16) {
+        float v[4];
+        std::memcpy(v, from + o, sizeof v);
+        const auto below = [&](float limit, float scale) { return limit < scale && scale - limit < 0.012f; };
+        if (std::fabs(v[1] - fy) > 0.002f || std::fabs(v[0] - fy) > 0.004f || !below(v[2], v[0]) || !below(v[3], v[1])) continue;
+        any = true;
+        if (!fix) break;
+        const float part[4] = {fx, fy, fx - (v[0] - v[2]), fy - (v[1] - v[3])};
+        std::memcpy(fix + o, part, sizeof part);
+    }
+    return any;
+}
+
 // [upscale] skip_game_fxaa (On, or Auto under a temporal upscaler): this fragment uniform block is the game's pre-stretch anti-aliasing switch
 // (game::Render::pre_aa_fs), bound from a copy with the switch at 0. Returns the switch's float index, else -1.
+// The Stage does without it too. A thing has far fewer pixels there than on the big
+// screen, and FXAA takes bricks, leaves and other small detail for stairs and bends them into worms.
 static int pre_aa_off(int nvn_stage, int idx, uint64_t size) {
-    const extras::FxaaSkip skip = extras::upscale_skip_game_fxaa();
+    const extras::FxaaSkip skip = g_headset && vr::stage_clear() ? extras::FxaaSkip::On : extras::upscale_skip_game_fxaa();
     if (nvn_stage != kFragment || skip == extras::FxaaSkip::Off || (skip == extras::FxaaSkip::Auto && !extras::temporal_wanted()) ||
         !S.stage[kFragment]) return -1;
     const game::Render* gr = game::info().render;
@@ -592,7 +656,7 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
                     break;
                 case NvnSource::ConstantData: {
                     VkDeviceSize range = 0;
-                    VkBuffer buf = constant_data_buffer(d.shader, &range);
+                    VkBuffer buf = constant_data_buffer(d.shader, &range, g_whole && d.nvn_stage != kCompute);
                     if (buf) bi = {buf, 0, range};
                     break;
                 }
@@ -623,9 +687,10 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
                             tsr_other = bo.ok && tsr_other_wanted(d.nvn_stage, idx, bind.addr, std::min<uint64_t>(bind.size ? bind.size : 65536, bo.avail));
                         }
                         const int aa_off = pre_aa_off(d.nvn_stage, idx, bind.size);
-                        if (ufs == 1.0f && !tsr && !tsr_other && !marker && aa_off < 0 && uniform_snapshot(bind.addr, bind.size, align, &bi)) break;   // from video memory
+                        const bool part = g_headset && part_width(d.nvn_stage, idx, bind.addr, bind.size, nullptr);
+                        if (ufs == 1.0f && !tsr && !tsr_other && !marker && !part && aa_off < 0 && uniform_snapshot(bind.addr, bind.size, align, &bi)) break;   // from video memory
                         BufRef br = resolve_read(bind.addr, bind.size, kReadUniform);
-                        if (br.ok && (ufs != 1.0f || tsr || tsr_other || marker || aa_off >= 0)) {
+                        if (br.ok && (ufs != 1.0f || tsr || tsr_other || marker || part || aa_off >= 0)) {
                             // the game's scale on some floats of this block (nxrt/gfx_tuning.h): bound from a patched copy in the upload ring
                             const VkDeviceSize n = std::min<VkDeviceSize>({bind.size ? bind.size : 65536, br.avail, 65536});
                             UploadAlloc u = F->upload(n, std::max<VkDeviceSize>(align, 256));
@@ -634,6 +699,7 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
                                 if (tsr && n >= g_tsr.bytes) std::memcpy(u.ptr, tsr_words, g_tsr.bytes);   // temporal upscaling: the jittered camera
                                 if (marker && n >= 64) std::memcpy(u.ptr, marker_vp, sizeof marker_vp);   // ... and the marker's projection
                                 if (tsr_other) tsr_other_patch(static_cast<uint8_t*>(u.ptr), static_cast<size_t>(n));   // ... and its copies elsewhere
+                                if (part) part_width(d.nvn_stage, idx, bind.addr, n, static_cast<uint8_t*>(u.ptr));
                                 if (aa_off >= 0 && static_cast<VkDeviceSize>(aa_off + 1) * 4 <= n) std::memset(static_cast<uint8_t*>(u.ptr) + aa_off * 4, 0, 4);
                                 const uint32_t mask = ufs == 1.0f ? 0u : d.nvn_stage == kCompute ? nxrt::gfx::tuning().csr_mask.load(std::memory_order_relaxed)
                                                                                  : nxrt::gfx::tuning().ufs_mask.load(std::memory_order_relaxed);

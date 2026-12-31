@@ -26,7 +26,7 @@ fun rememberControllers(): List<String> {
     val ctx = LocalContext.current
     val im = remember { ctx.getSystemService(InputManager::class.java) }
     fun scan() = InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }
-        .filter { !it.isVirtual && (it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD || it.sources and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK) }
+        .filter { !it.isVirtual && it.vendorId != 0x2833 && (it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD || it.sources and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK) }
         .map { it.name }.distinct()
     var pads by remember { mutableStateOf(scan()) }
     DisposableEffect(im) {

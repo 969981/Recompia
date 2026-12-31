@@ -26,7 +26,7 @@ constexpr uint64_t kWidgetState = 0x90;          // i32: 1 or 2 while shown, 4 w
 constexpr uint64_t kWidgetEntries = 0xb0, kWidgetCount = 0xb8, kEntrySize = 0x360;
 constexpr uint64_t kWidgetSet = 0xf0;            // u8: set id while laying out a set from kFillSet; 0 for per-guide additions
 constexpr uint32_t kIconSlot = 3;
-constexpr int kMaxClients = 8;                   // title, sort, craft, save now, touch map, touch guide, prompt scale: room for one more
+constexpr int kMaxClients = 10;                  // title, sort, craft, save now, touch map, touch guide, prompt scale, two of the headset: room for one more
 constexpr int kMaxWidgets = 4;                   // one widget per player
 
 using guest::ok;
@@ -189,6 +189,14 @@ bool shows(uint64_t widget, uint32_t set) {
 }
 
 void take_set(::Ctx* c, uint64_t widget, uint32_t set) { guest::call(c, g.base + kFillSet, widget, set); }
+
+int button_of(uint16_t act) {
+    const uint64_t im = rd<uint64_t>(g.base + layout::kInputMgr);
+    if (!im || !guest::ok(im + layout::kActionButtons, 16)) return -1;
+    const uint64_t b = rd<uint64_t>(im + layout::kActionButtons), e = rd<uint64_t>(im + layout::kActionButtons + 8);
+    if (!b || e < b || act >= (e - b) / 4 || !guest::ok(b + act * 4ull, 4)) return -1;
+    return rd<uint8_t>(b + act * 4ull);
+}
 
 void set_icon(::Ctx* c, const Part& p, uint16_t action) {
     guest::call(c, g.base + kSetIcon, p.part + 0x30, kIconSlot, action, 0, 0, call_sp(c));

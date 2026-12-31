@@ -443,6 +443,7 @@ void prepare_textures(const ProgLayout& pl) {
 }
 
 void TexCopies::end_submit(uint64_t serial) {
+    whole_update();
     if ((serial & 127) == 0 && !fb_clone.empty()) {
         fb_use.clear();       // raw pointers into the copies: none is in use between two submissions
         for (auto it = fb_clone.begin(); it != fb_clone.end();) {

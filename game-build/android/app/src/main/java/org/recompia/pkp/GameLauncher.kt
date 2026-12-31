@@ -10,18 +10,39 @@ object GameLauncher {
     /** String array extra: extra runtime arguments appended after `--game <dataRoot>`. */
     const val EXTRA_ARGS = "args"
 
-    fun launch(context: Context, args: Array<String> = emptyArray()) {
-        val intent = Intent(context, GameActivity::class.java).putExtra(EXTRA_ARGS, args)
+    /** Version 1 of head tracking: some older phones have the feature too, at version 0. */
+    fun isHeadset(context: Context) = context.packageManager.run {
+        hasSystemFeature("android.hardware.vr.headtracking", 1) || hasSystemFeature("oculus.hardware.standalone_vr")
+    }
+
+    /** On a headset the game's VR screen, or its flat window with `[vr] screen = 0`; anywhere else its normal window. */
+    private fun activity(context: Context): Class<out GameActivity> = when {
+        !isHeadset(context) -> GameActivity::class.java
+        else -> running(context) ?: if (org.recompia.pkp.ui.Ini.load(Paths.pkpIni).get("vr", "screen")?.trim() != "0") VrActivity::class.java else GameActivity::class.java
+    }
+
+    /** The game's activity while its process lives: Play goes back to it. The other mode's would start a second game in the same process. */
+    fun running(context: Context): Class<out GameActivity>? {
+        if (!processLives(context)) return null
+        val am = context.getSystemService(android.app.ActivityManager::class.java)
+        val open = am.appTasks.mapNotNull { t -> runCatching { t.taskInfo }.getOrNull()?.takeIf { it.numActivities > 0 }?.baseActivity?.className }
+        return listOf(VrActivity::class.java, GameActivity::class.java).firstOrNull { it.name in open }
+    }
+
+    private fun processLives(context: Context) = context.getSystemService(android.app.ActivityManager::class.java)
+        .runningAppProcesses.orEmpty().any { it.processName == context.packageName + ":game" }
+
+    fun launch(context: Context, args: Array<String> = emptyArray()) = start(context) { it.putExtra(EXTRA_ARGS, args) }
+
+    private fun start(context: Context, extras: (Intent) -> Intent) {
+        val intent = extras(Intent(context, activity(context)))
         if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }
 
     /** A Recompia: Co-op start of co-op save `group` (Coop): GameActivity sets the launcher's environment. startAs: auto | host | visit. */
-    fun launchCoop(context: Context, group: String, startAs: String) {
-        val intent = Intent(context, GameActivity::class.java).putExtra(Coop.EXTRA_GROUP, group).putExtra(Coop.EXTRA_START_AS, startAs)
-        if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-    }
+    fun launchCoop(context: Context, group: String, startAs: String) =
+        start(context) { it.putExtra(Coop.EXTRA_GROUP, group).putExtra(Coop.EXTRA_START_AS, startAs) }
 
     /** String extra: the optimized build's play-test session (BuildState.session, the driver's @@SESSION JSON). */
     const val EXTRA_SESSION = "pgo_session"

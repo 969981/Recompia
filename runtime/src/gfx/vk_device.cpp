@@ -20,6 +20,7 @@
 #include <tuple>
 
 #include "nxrt/config.h"
+#include "extras/stereo.h"
 #include "nxrt/gauge.h"
 #include "nxrt/host_device.h"
 #include "nxrt/memguard.h"
@@ -850,6 +851,8 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     const bool x_gpl = has_dext(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) && has_dext(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) &&
                        add_ext(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME, &agpl);
     if (x_gpl) dev_exts.push_back(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR afsr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
+    const bool x_fsr = extras::stereo::active() && add_ext(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME, &afsr);
     // display extras: HDR metadata and the latency extensions (low_latency2 needs present_id; neither is used unless the settings ask)
     const bool x_hdrmd = !headless && has_dext(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     if (x_hdrmd) dev_exts.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
@@ -964,6 +967,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     features_.extended_dynamic_state3 = x_eds3;
     features_.vertex_input_dynamic_state = x_vids && avids.vertexInputDynamicState;
     features_.dynamic_rendering_unused_attachments = x_drua && adrua.dynamicRenderingUnusedAttachments;
+    features_.shading_rate = x_fsr && afsr.pipelineFragmentShadingRate;
     features_.transform_feedback = x_tfb && atfb.transformFeedback;
     features_.index_type_uint8 = x_u8 && au8.indexTypeUint8;
     features_.attachment_feedback_loop = x_fbl && afbl.attachmentFeedbackLoopLayout;
@@ -1030,13 +1034,13 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     qci[0].pQueuePriorities = prio;
     // our frame generation: a second queue of the main family for the generated frames, so the GPU can run one between the scene's own
     // work (Mali-G710: about 3 ms from submit to done while the scene keeps the GPU busy).
-    if (our_framegen) {
+    if (our_framegen || extras::stereo::active()) {   // or a headset's eyes (extras/stereo.h)
         uint32_t nqf = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nqf, nullptr);
         std::vector<VkQueueFamilyProperties> qfp(nqf);
         vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nqf, qfp.data());
         if (queue_family_ < nqf && qfp[queue_family_].queueCount >= 2) qci[0].queueCount = 2;
-        NXLOG_I(kTag, "frame generation: %s (the main queue family has %u)", qci[0].queueCount == 2 ? "a second queue for the generated frames" : "no second queue, generated frames go on the main queue",
+        NXLOG_I(kTag, "frame generation or a headset: %s (the main queue family has %u)", qci[0].queueCount == 2 ? "a second queue for the generated frames" : "no second queue, generated frames go on the main queue",
                 queue_family_ < nqf ? qfp[queue_family_].queueCount : 0u);
     }
     // [gfx] gpu_keepalive (extras/gpu_keepalive.h): one more queue, on a compute-only family, so the keep-alive's work runs beside the

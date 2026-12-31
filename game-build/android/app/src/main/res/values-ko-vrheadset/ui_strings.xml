@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher on a headset (MainActivity): the texts that say "phone" elsewhere. Machine translation -->
+    <string name="ui_tagline">본인의 게임 사본을 이 헤드셋에서 네이티브로 실행되도록 다시 빌드합니다.</string>
+    <string name="ui_welcome_body">Recompia는 본인의 게임 사본을 이 헤드셋에서 네이티브로 실행되는 프로그램으로 바꿉니다. 게임은 본인의 파일로 이 헤드셋에서 직접 빌드됩니다.</string>
+    <string name="ui_welcome_no_download">Recompia는 게임 데이터를 절대 다운로드하지 않으며 게임 파일을 포함하지 않습니다. 모든 것은 이 헤드셋에만 남습니다.</string>
+    <string name="ui_welcome_time">헤드셋에서 빌드하려면 시간이 오래 걸립니다. 충전기를 연결한 채 시원한 곳에 두세요.</string>
+    <string name="ui_dump_found">이 헤드셋에서 찾음</string>
+    <string name="ui_dump_in_place">지금 위치에서 그대로 사용합니다. 파일이 옮겨지지 않아 이 헤드셋에서 %1$s의 공간을 절약합니다.</string>
+    <string name="ui_build_body">본인의 파일로 이 헤드셋에서 게임을 빌드합니다. 끝낸 작업은 유지되므로 빌드가 멈춰도 멈춘 곳에서 이어집니다.</string>
+    <string name="ui_build_tune_sub">fps가 약 3~5퍼센트 올라갑니다. 그러면 게임이 이 헤드셋에서만 실행됩니다. 추가 빌드 시간은 없습니다.</string>
+    <string name="ui_pgo_session_body">테스트 버전이 빌드되었습니다. 이제 게임이 시작되어 실행 방식을 학습하기 위해 세이브의 사본으로 약 10~20분 동안 스스로 플레이합니다. 헤드셋을 충전기에 연결한 채 건드리지 마세요. 게임은 저절로 닫힙니다. 그런 다음 여기로 돌아와 빌드를 계속하세요.</string>
+    <string name="ui_build_long">헤드셋에서는 이 단계가 가장 오래 걸립니다.</string>
+    <string name="ui_shaders_needed">게임에는 셰이더 캐시도 필요합니다. 이 헤드셋에서 변환하거나 PC에 설치된 Recompia에서 가져오세요.</string>
+    <string name="ui_heat_warm">헤드셋이 따뜻함: 빌드가 느려질 수 있음</string>
+    <string name="ui_heat_hot">열 때문에 느려짐: 헤드셋을 식혀 주세요</string>
+    <string name="ui_plug_in">헤드셋을 충전기에 연결하세요. 빌드는 전력을 많이 사용합니다.</string>
+    <string name="ui_shaders_no_setup">이 헤드셋의 셰이더 캐시에 setup.json이 없습니다. PC 설치본에서 다시 가져오거나 여기서 확인하세요. 캐시의 모든 셰이더를 목록과 비교하고, 빠진 것이 없으면 준비된 것으로 표시합니다.</string>
+    <string name="ui_shaders_check_short">셰이더 목록에 게임의 셰이더 블록 %2$d개 중 %1$d개만 있어 캐시가 불완전합니다. PC 설치본에서 다시 가져오거나 이 헤드셋에서 변환하세요.</string>
+    <string name="ui_help_6">PC에서 빌드한 Android용 게임 라이브러리(libpkpgame.so)는 헤드셋의 Recompia/build에 넣습니다(/sdcard/Recompia/build/libpkpgame.so). 빌드 단계가 그곳에서 찾아 확인한 뒤 사용할지 묻습니다.</string>
+    <string name="ui_heap_file_short">이 헤드셋은 여유 저장 공간 약 %1$d GB를 게임의 추가 메모리로 사용하는데, 지금은 여유 공간이 그보다 적습니다. 게임은 추가 메모리 없이 시작되며 덜 안정적일 수 있습니다. 가장 좋은 결과를 얻으려면 공간을 확보하세요.</string>
+    <string name="ui_defaults_cautious">이 헤드셋의 기본값은 보수적으로 잡혀 있습니다. 잘 실행되면 설정에서 해상도를 올리세요.</string>
+    <string name="ui_gpu_what">Mesa Turnip 같은 사용자 지정 Vulkan 드라이버를 쓰면 Adreno GPU에서 게임이 올바르게, 그리고 대개 더 빠르게 렌더링됩니다. Adreno GPU에서는 헤드셋 자체 드라이버로 검은 화면이 나올 수 있습니다.</string>
+    <string name="ui_gpu_not_adreno">사용자 지정 드라이버는 Qualcomm Adreno GPU용입니다. 이 헤드셋은 GPU가 다르므로 게임이 헤드셋 자체 드라이버를 사용합니다.</string>
+    <string name="ui_gpu_recommend">이 헤드셋에 필요합니다. 헤드셋 자체 드라이버로는 게임이 검은 화면으로 나옵니다. 지원되는 드라이버는 Mesa Turnip입니다.</string>
+    <string name="ui_gpu_err_arch">이 헤드셋용으로 빌드되지 않았습니다: %1$s(64비트 Arm 필요).</string>
+    <string name="ui_gpu_skip_text">이 헤드셋에서는 자체 드라이버로 게임이 검은 화면으로 나옵니다. 드라이버는 나중에 설정 &gt; GPU 드라이버에서 설치할 수 있습니다.</string>
+    <string name="ui_gpu_home_missing">사용자 지정 GPU 드라이버 없음: 이 헤드셋의 자체 드라이버로는 게임이 검은 화면으로 나옵니다.</string>
+    <string name="ui_shaders_translate">이 헤드셋에서 변환</string>
+    <string name="ui_gpu_fell_back">GPU 드라이버를 불러오지 못해 게임이 헤드셋 자체 드라이버를 사용했습니다: %1$s</string>
+    <string name="ui_help_title">게임 파일을 헤드셋으로 옮기는 방법</string>
+    <string name="ui_help_detail">본인의 덤프를 이 헤드셋에 복사</string>
+    <string name="ui_help_2">게임 파일에 약 7.3 GB, 게임을 빌드하는 동안 2.6 GB(이후 0.6 GB는 계속 사용), 셰이더에 6.6 GB가 필요합니다. 헤드셋에서 셰이더를 빌드하려면 시작할 때 여유 공간 12 GB가 필요합니다.</string>
+    <string name="ui_help_3_title">폴더를 헤드셋에 복사하기</string>
+    <string name="ui_help_3">헤드셋을 USB 케이블로 PC에 연결하고 헤드셋에서 ‘파일 전송’을 선택한 다음, 폴더 전체를 헤드셋의 Download 폴더에 복사하세요. microSD 카드나 USB 드라이브도 됩니다. 바이너리 모드로 복사하세요. FTP 텍스트 모드로 복사하면 파일이 손상됩니다.</string>
+    <string name="ui_help_4">Download 안이나 헤드셋 저장소의 최상위에 있는 폴더는 ‘게임 파일’의 ‘이 헤드셋에서 찾음’에 나옵니다. 나오지 않으면 ‘폴더 선택’을 눌러 선택하세요. 파일은 지금 위치에서 그대로 읽으며 아무것도 복사하지 않습니다.</string>
+    <string name="ui_help_5">PC에 설치된 Recompia에는 shader_cache 폴더가 있습니다. 이 폴더를 헤드셋의 Recompia/shader_cache(/sdcard/Recompia/shader_cache)에 복사하되, 안에 있는 corpus 폴더는 빼세요. Recompia가 그곳에서 찾아 확인하므로 헤드셋에서 오래 걸리는 셰이더 변환을 하지 않아도 됩니다.</string>
+    <string name="ui_storage_where">이 헤드셋</string>
+    <string name="ui_storage_shaders_detail">플레이에 필요합니다. 삭제한 뒤에는 이 헤드셋에서 다시 변환하거나 PC에서 가져오세요.</string>
+    <string name="ui_confirm_shaders">셰이더 캐시가 삭제됩니다. 이 헤드셋에서 변환하거나 다시 가져와야 게임이 올바르게 보입니다. 세이브와 게임 파일은 남습니다.</string>
+</resources>

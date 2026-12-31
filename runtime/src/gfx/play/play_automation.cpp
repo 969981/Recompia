@@ -2,6 +2,10 @@
 // Play mode: test automation sinks (scripted pointer and keys, virtual pad, screenshot) and the self-test's window onto play mode.
 #include "play_state.h"
 #include "nxrt/qpc.h"
+#include "nxrt/vr.h"
+#if defined(__ANDROID__)
+#include "../../os/os_android_xr.h"
+#endif
 
 namespace nxrt::play {
 using namespace detail;
@@ -53,6 +57,56 @@ bool key_sink(const char* name, bool down) {
     return true;
 }
 
+namespace {
+// One step of a finger (d down, m moved, u up, c canceled) as the events a touch screen makes; `mouse`: also the mouse events SDL makes
+// from its first finger.
+void push_finger(char kind, uint64_t id, float x, float y, uint64_t ticks_ns, bool mouse) {
+    input::Event e;
+    e.type = kind == 'd'   ? input::EventType::FingerDown
+             : kind == 'u' ? input::EventType::FingerUp
+             : kind == 'c' ? input::EventType::FingerCancel
+                           : input::EventType::FingerMotion;
+    e.u.finger = {id, x, y};
+    e.timestamp_ns = ticks_ns;
+    input::queue_push(e);
+    if (!mouse) return;
+    if (kind == 'c') {   // no point of its own: the button is let go where the finger was
+        input::Event b;
+        b.type = input::EventType::MouseButtonUp;
+        b.flags = input::kFlagTouch;
+        b.u.button = {1, 1, 0.f, 0.f};
+        input::queue_push(b);
+        return;
+    }
+    input::Event m;
+    m.type = input::EventType::MouseMotion;
+    m.flags = input::kFlagTouch;
+    m.u.motion.x = x;
+    m.u.motion.y = y;
+    input::queue_push(m);
+    if (kind == 'm') return;
+    input::Event b;
+    b.type = kind == 'd' ? input::EventType::MouseButtonDown : input::EventType::MouseButtonUp;
+    b.flags = input::kFlagTouch;
+    b.u.button = {1, 1, x, y};
+    input::queue_push(b);
+}
+}  // namespace
+
+void headset_fingers() {
+#if defined(__ANDROID__)
+    if (!os::xr_ready()) return;
+    const bool overlay = g().overlay && g().overlay->blocks_game();   // its menu and its prompts are drawn over the whole window
+    vr::overlay_up.store(overlay, std::memory_order_relaxed);
+    os::xr_touches(overlay || vr::menu_takes_touches.load(std::memory_order_relaxed));
+    const mm::Rect r = mm::picture_rect(frame_geometry());
+    os::XrTouch t[16];
+    for (size_t n; (n = os::xr_touch(t, std::size(t))) > 0;)
+        for (size_t i = 0; i < n; ++i)
+            push_finger(t[i].kind, 1ull << 40, static_cast<float>(r.x + t[i].u * r.w), static_cast<float>(r.y + t[i].v * r.h), t[i].ns, true);   // an id no touch screen gives
+#endif
+}
+
 // Scripted fingers: each command becomes the events a touch screen makes, at the picture point it names (window pixels through the
 // picture rectangle, so a point means the same on any window shape). Finger 0 also moves and clicks the pointer, as SDL does for the first
 // finger of a touch screen, and those mouse events carry kFlagTouch as the platform layer marks SDL's (touch_route.h). A cancel ('c')
@@ -79,38 +133,12 @@ void test_fingers() {
                 }
                 continue;
             }
-            input::Event e;
-            e.type = c.kind == 'd'   ? input::EventType::FingerDown
-                     : c.kind == 'u' ? input::EventType::FingerUp
-                     : c.kind == 'c' ? input::EventType::FingerCancel
-                                     : input::EventType::FingerMotion;
-            e.u.finger = {c.id, x, y};
+            uint64_t at = 0;
             if (c.t_ns) {   // the line's arrival on the events' clock (SDL_GetTicksNS), as a touch screen's event carries its own time
                 const uint64_t ticks = SDL_GetTicksNS(), age = qpc::now_ns() - std::min(qpc::now_ns(), c.t_ns);
-                e.timestamp_ns = ticks > age ? ticks - age : 0;
+                at = ticks > age ? ticks - age : 0;
             }
-            input::queue_push(e);
-            if (c.id != 0) continue;
-            if (c.kind == 'c') {   // no point of its own: the button is let go where the finger was
-                input::Event b;
-                b.type = input::EventType::MouseButtonUp;
-                b.flags = input::kFlagTouch;
-                b.u.button = {1, 1, 0.f, 0.f};
-                input::queue_push(b);
-                continue;
-            }
-            input::Event m;
-            m.type = input::EventType::MouseMotion;
-            m.flags = input::kFlagTouch;
-            m.u.motion.x = x;
-            m.u.motion.y = y;
-            input::queue_push(m);
-            if (c.kind == 'm') continue;
-            input::Event b;
-            b.type = c.kind == 'd' ? input::EventType::MouseButtonDown : input::EventType::MouseButtonUp;
-            b.flags = input::kFlagTouch;
-            b.u.button = {1, 1, x, y};
-            input::queue_push(b);
+            push_finger(c.kind, c.id, x, y, at, c.id == 0);
         }
     }
 }

@@ -17,7 +17,7 @@ import org.recompia.pkp.overlay.TouchOverlay
  * `<filesDir>/game/libpkpgame.so` and calls its `SDL_main`. Runs in its own process (":game")
  * so SDL's static state and the runtime's address-space reservation start fresh on every launch.
  */
-class GameActivity : SDLActivity() {
+open class GameActivity : SDLActivity() {
     /** Why the game cannot start, shown by SDL's error dialog instead of a crash. */
     private var problem: String? = null
     /** This start is the optimized build's play-test session (GameLauncher.EXTRA_SESSION). */
@@ -35,6 +35,8 @@ class GameActivity : SDLActivity() {
         // Environment for this start, set in ONE place below (NXRT_<SECTION>_<KEY> overrides pkp.ini; the runtime reads it at SDL_main;
         // the ":game" process is new for every start, so nothing carries over between starts).
         val env = linkedMapOf<String, String>()
+        if (this is VrActivity) { env["NXRT_VR_ACTIVE"] = "1"; env["NXRT_HDR_MODE"] = "off" }
+        else if (GameLauncher.isHeadset(this)) env["NXRT_HEADSET_WINDOW"] = "1"   // platform.cpp gamepad_opened
         // Vulkan's swapchain dataspace tells Android how to composite the surface.
         // Pass the activity display's capabilities before SDL starts the renderer.
         hdrDisplayCapabilities(display)?.let { hdr ->

@@ -130,6 +130,7 @@ struct DeviceFeatures {
     // memory moved onto AHardwareBuffers is imported instead of copied (nvn_gpu_pool.cpp, pool_ahb)
     bool ahb_import = false;
     bool dynamic_rendering_unused_attachments = false;
+    bool shading_rate = false;            // VK_KHR_fragment_shading_rate, per draw; asked for only with a headset (extras/stereo.cpp)
     bool transform_feedback = false, transform_feedback_queries = false;   // VK_EXT_transform_feedback (the feedback queries: transformFeedbackQueries)
     bool index_type_uint8 = false;        // VK_EXT/KHR_index_type_uint8 (8-bit index buffers, indexTypeUint8)
     bool attachment_feedback_loop = false;   // VK_EXT_attachment_feedback_loop_layout (attachmentFeedbackLoopLayout): a draw may sample its own colour attachment

@@ -36,6 +36,7 @@
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "nxrt/vr.h"
 #include "play_game.h"
 #include "play_types.h"
 
@@ -75,6 +76,7 @@ using layout::kPaneKind;
 using layout::kTextPane;
 constexpr uint64_t kPaneIndex = M(0xb54c84);     // the slot to pane lookup (with layout::kLayoutOf)
 constexpr uint32_t kPaneWidth = 0xf0;         // int16, text pane
+constexpr int16_t kSliderTextWide = 640;      // for a name with (Experimental) behind it
 constexpr int16_t kSliderTextWidth = 420;     // room for the longest value name above the slider
 constexpr uint8_t kFirstId = ids::kFirst;
 constexpr uint8_t kNoGroup = 0xee;            // a slot not used by the current tab
@@ -92,7 +94,7 @@ struct Tab {
     int8_t icon = -1;       // ours: the icon tools/settings_tab_icons.py baked for it (its place in kOurTabs)
 };
 
-StaticTab g_sound{kSoundRows, &refresh_audio_devices}, g_display{kDisplayRows, &keep_open_resolution}, g_performance{kPerformanceRows}, g_graphics{kGraphicsRows},
+StaticTab g_sound{kSoundRows, &refresh_audio_devices}, g_display{kDisplayRows, &keep_open_values}, g_performance{kPerformanceRows}, g_graphics{kGraphicsRows},
     g_picture{kPictureRows}, g_mouse{kMouseRows}, g_controller{kControllerRows}, g_gameplay{kGameplayRows},
     g_inventory{kInventoryRows};
 JoinedTab g_inventory_items{g_inventory, items_tab()};
@@ -467,11 +469,13 @@ uint64_t text_pane(::Ctx* c, uint64_t widget, uint32_t slot);
 
 void set_slider_text(::Ctx* c, uint64_t widget, const TabModel& model, int row, int pos) {
     // The number pane is too narrow for the longer captions used by the PC sliders.
-    if (const uint64_t pane = text_pane(c, widget, kSliderSlot)) {
-        if (rd<int16_t>(pane + kPaneWidth) < kSliderTextWidth) wr<int16_t>(pane + kPaneWidth, kSliderTextWidth);
-    }
     char buf[128];
-    set_text(c, widget, kSliderSlot, model.value_text(row, pos, buf, sizeof buf));
+    const char* const text = model.value_text(row, pos, buf, sizeof buf);
+    const int16_t wide = vr::headset() && std::strlen(text) > 20 ? kSliderTextWide : kSliderTextWidth;
+    if (const uint64_t pane = text_pane(c, widget, kSliderSlot)) {
+        if (rd<int16_t>(pane + kPaneWidth) < wide) wr<int16_t>(pane + kPaneWidth, wide);
+    }
+    set_text(c, widget, kSliderSlot, text);
 }
 
 void hook_row_drawn(::Ctx* c, uint64_t, void*) {
@@ -506,7 +510,10 @@ int hook_text_by_id(::Ctx* c, uint64_t, void*) {
     if (!m) return 1;
     char buf[512];
     std::snprintf(buf, sizeof buf, "%s%s", m->desc(row), m->restart(row) ? " Applies after a restart." : "");
-    set_text(c, c->x[0], static_cast<uint32_t>(c->x[1]), buf);
+    std::string text = buf;
+    if (vr::headset())
+        for (size_t at = 0; (at = text.find("phone", at)) != std::string::npos; at += 7) text.replace(at, 5, "headset");
+    set_text(c, c->x[0], static_cast<uint32_t>(c->x[1]), text.c_str());
     return 1;
 }
 

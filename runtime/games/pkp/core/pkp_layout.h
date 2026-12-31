@@ -89,6 +89,7 @@ inline constexpr ParentCompare kParentCompares[] = {
 constexpr uint64_t kSeenFromScript = V300(0x501188, 0x4ab268);
 constexpr uint64_t kGameState = M(0x36e3c50);     // the game state (stage, session)
 constexpr uint64_t kStateStage = V300(0x30ull, 0x18ull);           // game state: u8, the stage the player is in
+constexpr uint64_t kFrameState = V300(0x84870ull, 0x84828ull);   // game state: u32, the game frame's state: 1..0x10 boot steps, 0x11 the simulation (P0-RE 889)
 constexpr uint64_t kStateStageReady = 0x12;      // game state: u8, set once the stage is up; the cell writers ask the host only then
 // game state: u32 whose world the stage was entered as, from the trip request: 0 the player's own, 1 another's, 2 a Cloud Island. Logged.
 constexpr uint64_t kStateWorldKind = V300(0x40ull, 0x28ull);
@@ -170,6 +171,7 @@ constexpr uint64_t kActionButtons = V300(0xd38ull, 0xcd8ull);
 constexpr uint64_t kActionButton = M(0x126cc78);
 
 // ---- character (a player's) ----
+constexpr uint64_t kTalkRecord = M(0x35facf0);   // main + : -> -> the talk-busy record (u8 +0x10 on, u16 +0x18 actor, u16 +0x1a talker)
 constexpr uint64_t kPosition = V300(0x2200ull, 0x20c0ull);           // world position (vec4; 3 floats, Y up; vtable slot 2 0x71002e40d8 returns it)
 constexpr uint64_t kHeading = V300(0x25acull, 0x2404ull);          // heading (radians, atan2(x, z)), a copy of the movement controller's (vtable slot 3 0x71002e4478)
 // The local player's class (vtable main+0x322fda8) overrides both getters (0x71002e4084, 0x71002e4420): while its mode word at +0x5a34 is 0
@@ -1084,6 +1086,13 @@ constexpr uint32_t kLayHeader = 1538580510u, kHeaderTabStem = 1461005959u;
 // handy bag row's slot n. kSetSlot(player character, slot) stores it; the HUD follows after kItemBarRefresh(player index, 1, 1).
 constexpr uint64_t kSelectedSlot = V300(0x140de60ull, 0x13e0990ull), kSetSlot = M(0x317340);
 constexpr uint32_t kHandySlot0 = 0x78;
+// kSlotOfItem(player, &item slot {vtable, u32 word, u8 count}, 1, 1) -> u16 the bag or handy slot that holds the item, for kSetSlot; 0xffff
+// none (the game goes on with that slot when a placed stack runs out). kBagUse(player, &item slot, that slot, 1): that many leave the bag,
+// as after the player's placing. kPlayerPutOk: u8, the held part may go where the game shows it (read while placing).
+constexpr uint64_t kSlotOfItem = V300(0x317118ull, 0ull), kBagUse = V300(0x316eacull, 0ull);
+constexpr uint64_t kPlayerPutOk = V300(0x3895ull, 0ull);
+// kPlayerThingOk: u8, the same for a whole thing (a table, a cone); kPlayerPutOk stays 0 for those.
+constexpr uint64_t kPlayerThingOk = V300(0x349bull, 0ull);
 // ---- from a finger to a target (ui/pkp_touch_map.cpp) ----
 // Layout ids (stable across runs and devices) of the entry panes the touch map reads, with the entry pane names it numbers.
 constexpr uint32_t kLayBagGrid = 4084873301u;    // item slots (kStemItemSlot) numbered NN = 30 * page + slot
@@ -1260,6 +1269,13 @@ constexpr uint64_t kWidgetHide = M(0xf691c0);
 // put-away prompt), 121 (action 141, label 142, the put-in-bag prompt), 175}.
 // Id 0 is the in-hand item's verb (its use prompt), whose text the game sets by another path than the key guide fill.
 constexpr uint16_t kGuideChangeMoves = 175, kGuideTakeOut = 250, kGuideItemVerb = 0;
+// The put-away prompt of that row, and a place verb of the interaction cross (action 6, A).
+constexpr uint16_t kGuidePutAway = 128, kGuidePlace = 170;
+// "Switch" (its own action is not the bar's), and the action of the right stick pressed.
+constexpr uint16_t kGuideSwitch = 23, kActionRightStick = 247;
+// Of the world's prompt list: "Run" (action 55, B held) and "(Hold) Focus" (action 141, ZL, as the take-out's). Action 54 is the left stick pressed: while
+// walking it runs, too, and goes on until the stick is let go.
+constexpr uint16_t kGuideRun = 7, kGuideFocus = 15, kActionRunStick = 54;
 
 // ---- gimmick ownership, the tester log (pkp_coop_owner.cpp) ----
 constexpr uint64_t kPlacedObjects = M(0x36e3c30);      // [main+]: the placed-object manager (its map at +0x46d0)
@@ -1567,6 +1583,7 @@ constexpr uint64_t kCellRecordSize = 0x1c;
 // does not count the cell as taken. kPartFits(world, &{u16 part, x, y, z, .., +kPartFitsFacing u8}, &look, 0) is the question it asks
 // first (a look of kPartFitsLook bytes, of which only the flags at kPartFitsFlags are read; it writes nothing): 0 fits, 1 above the top
 // of the world, 2 too many parts in the world, 9 something stands in the way, 0xb a cell not loaded or nothing to stand on.
+// Its x3, where it is not 0, is an out s16[6]: the cells the part fills turned that way, first corner and past the last.
 constexpr uint64_t kPartFits = V300(0x21b6dc, 0x2041bc), kPartFitsFacing = 0xa, kPartFitsLook = 0x44, kPartFitsFlags = 0x42;
 constexpr uint16_t kPartFitsFromRecord = 0x44;   // the flags kCellApply asks with
 constexpr uint64_t kCellRecordFacing = 0x10;     // in kCellApply's record
@@ -1591,6 +1608,15 @@ constexpr uint64_t kBreakDrop = M(0x47851c);
 // (world, x, y, z, block id, upper, &record 0x16 bytes, flag) for the placed block; the writer's return address lies inside
 // [kPlaceBlock, kPlaceBlockEnd).
 constexpr uint64_t kPlaceBlock = M(0x5fb190), kPlaceBlockEnd = M(0x5fc0c0), kCellWriter = M(0x14a5a0);
+// kPlaceForbidden(&s16[6] the cells, first corner and past the last, x1 out u8 why, 0, w3 part id or 0, 0xff, 2, w6 facing, 0) -> 0 allowed: the
+// places the game keeps free (kPlaceBlock asks it with its x4). Reads only.
+constexpr uint64_t kPlaceForbidden = V300(0x82fe00ull, 0ull);
+// kPlaceAllowed(&ptr[kPlaceAllowedRoom] out, room, &ptr[] out, room, &u32 out count, w5 the kind of surface (0x40 acts on the player), x6 player, w7 item id;
+// stack: &s16[3] cell, u8 facing, -, &s16[6] out area, &u32 out error, &u8 out why, u8 1 as the game's put asks it, u16 0, u8 0) -> 0 it may be placed.
+constexpr uint64_t kPlaceAllowed = V300(0x5f20e4ull, 0ull), kPlaceAllowedRoom = 0x80;
+// The same for an object: (world, x1 out cell, x2 out u8, x3 out u16, x4 item stack, x5 cell, w6 facing, x7 the cells as below, [sp] out record,
+// [sp+8] out u8, [sp+0x10] player, u8 [sp+0x18], u8 [sp+0x20], u16 [sp+0x28]) -> 0 placed.
+constexpr uint64_t kPlacePart = V300(0x5fc0c0ull, 0ull);
 constexpr uint64_t kPlaceRecordBytes = V300(0x18, 0x16);
 // The bag drop (player, w1 count) -> w0 1 dropped: takes the bag slot under the player's pad cursor (kBarSlotOf(save root + kSaveCommon,
 // pad = player + kPlayerModeByte): u16 cursor at save root + kSelectedSlot for pad 0) from the bag, spawns it on the ground (kDropSpawn
@@ -3010,6 +3036,10 @@ constexpr uint64_t kMsgClosable = 0x366;
 // M6: native block outline renderer, and ability wheel/setter:
 constexpr uint64_t kResidentDespawnRef = V300(0x3cc0, 0x3a50);
 constexpr uint64_t kOutlineMgrOff = 0x20, kOutlineClear = M(0x9f50c0), kOutlineAdd = M(0x9f4c40), kOutlineGroundClear = M(0x9f5508);
+// Once a frame for the player, (marks, player, s0 = seconds): the two below and the prompt's. The preview of what the hand holds asks the player for kPlayerHandState (2) and
+// kPlayerHandItem (then the bag's chosen slot), the target query for the cell; marks + kMarksPreview: u8, 1 once this call has put one somewhere.
+// kMarksShown: the blocks it shows (kMarksShownHandle: u16, 0xffff none); their look: bit 1 it fits, bit 2 it does not.
+constexpr uint64_t kTargetMarks = V300(0x30ba30, 0), kMarksPreview = V300(0xbe0, 0), kMarksShown = V300(0x10, 0), kMarksShownStride = 0xd0, kMarksShownCount = 9, kMarksShownLook = 0xc9, kMarksShownHandle = 0x8, kPlayerHandPart = V300(0xb82a, 0);
 constexpr uint64_t kTargetAbilityShape = M(0x44cb64), kTargetPlaceGhost = M(0x44cd00), kTargetFollowPrompt = M(0x44eb88);
 constexpr uint64_t kGotTargetActive = M(0x35fa560), kGotTargetUiGate = M(0x35fa820), kGotTargetOutlineRoot = M(0x35fa5d0);
 constexpr uint64_t kGotEventQueueMgr = M(0x35fa8e0), kEventQueueSlot0Count = 0x20e08;
@@ -3039,6 +3069,15 @@ constexpr uint64_t kVolumeRegister = V300(0x472260ull, 0x426ec0ull);
 // Native tool shape immediately before construction. Diagnostic reads only.
 constexpr uint64_t kToolPitchSite = M(0x77ab38), kToolPitchReturn = M(0x75cb98);
 constexpr uint64_t kToolShapeFrame = V300(0x80, 0x80), kVolumeMaskFrame = V300(68, 68);
+// The damage of one cell (a virtual of the damage manager, which a swing calls for each cell its shape touches): (x0 unused, record, out
+// 0xa1 bytes) -> 1 broken. The record: u16 actor, kDamageFlags, kDamageCell, +0x1a u16 tool, +0x1c u16 power, +0x28 u8 kind (kHitMoves), +0x29
+// u8 level.
+constexpr uint64_t kDamageHit = V300(0x474d08ull, 0ull);
+// What it asks on the way, for a cell and without a hit: what fills it (x, y, z, u16 block, 12 bytes part, 12 bytes box, u16, u8, stack: u16) -> its
+// row, 0 none; whether a move does not break that there: too hard, or a kept place (x, y, z, part, box, row, tool, player or 0: no messages, stack:
+// a byte of the record + 0x1e, u8 level, u8 out: too hard, u8 kind, 0, 0) -> not 0: it stays; whether the player breaks a too hard one all the
+// same (0, u16 actor, kind).
+constexpr uint64_t kCellFills = V300(0x193954ull, 0ull), kHitStays = V300(0x452468ull, 0ull), kHitStrong = V300(0x476418ull, 0ull);
 constexpr uint64_t kDamageFlags = V300(4, 4), kDamageCell = V300(12, 12);
 constexpr uint64_t kToolShapeSite = M(0x75cd50);
 constexpr uint64_t kVolumeEnabled = V300(0x12, 0x12);
@@ -3099,6 +3138,7 @@ constexpr uint64_t kEditOnlineSite = V300(0x276c98, 0x257e54), kEditVisitorSite 
 constexpr uint64_t kLiquidUptakeReturn = V300(0x443b10, 0x3fc2cc), kLiquidReleaseReturn = V300(0x1ff094, 0x1e87ac);
 // The largest block id a cell holds (the cell's low 11 bits). pass-liquid1 showed an uptake writer call asking for 2047 at a part cell.
 constexpr uint16_t kBlockIdMax = 0x7ff;
+constexpr uint16_t kObjectBlockFirst = 1158;   // from here to kBlockIdMax a cell holds an object, such as a fence, a path or tall grass
 // The byte at kChangeBlockMessage + kChangeBlockFlag14 holds the descriptor's bit 14 (written by the writer's visitor arm; reader unmapped).
 constexpr uint64_t kChangeBlockFlag14 = 0x30;
 // The byte kSendGate returns, at **(main + kOwnMemberIndexRef) + kSendGateFlag (bit 0 set: the writer applies locally, does not send).

@@ -5,10 +5,43 @@
 #include "nxrt/ab_switch.h"
 #include "nxrt/notices.h"
 #include "nxrt/platform_facts.h"
+#include "nxrt/vr.h"
+
+#include <imgui_internal.h>   // the scrolled window, ClearActiveID
 
 namespace nxrt::gfx {
 using namespace overlay_detail;
 namespace {
+
+// A headset's controller has no wheel: held and moved mostly up or down it takes the page along, and what it was pressed on is let go. After
+// the menu's windows, with the overlay's lock held.
+void drag_scroll() {
+    static bool decided = false;
+    static ImGuiWindow* page = nullptr;   // the one that moves; only while the button stays down
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    if (!g.IO.MouseDown[0]) {
+        decided = false, page = nullptr;
+        return;
+    }
+    if (g.IO.MouseClicked[0]) {
+        page = g.HoveredWindow;
+        while (page && page->ScrollMax.y <= 0 && page->ParentWindow) page = page->ParentWindow;
+        if (page && (page->ScrollMax.y <= 0 || g.ActiveId == ImGui::GetWindowScrollbarID(page, ImGuiAxis_Y))) page = nullptr;
+    }
+    if (!page || !page->Active) return;
+    const ImVec2 d = {g.IO.MousePos.x - g.IO.MouseClickedPos[0].x, g.IO.MousePos.y - g.IO.MouseClickedPos[0].y};
+    if (!decided) {
+        if (std::hypot(d.x, d.y) < g.IO.DisplaySize.y * 0.02f) return;
+        decided = true;
+        if (std::fabs(d.y) <= std::fabs(d.x)) {   // a slider's
+            page = nullptr;
+            return;
+        }
+        ImGui::ClearActiveID();
+        g.MovingWindow = nullptr;
+    }
+    ImGui::SetScrollY(page, std::clamp(page->Scroll.y - g.IO.MouseDelta.y, 0.f, page->ScrollMax.y));
+}
 
 ImGuiKey map_key(int sc) {
     if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) return static_cast<ImGuiKey>(ImGuiKey_A + (sc - SDL_SCANCODE_A));
@@ -311,6 +344,7 @@ void Overlay::draw(const FrameInfo& f) {
     s.again_ok = false;
     s.px_per_mm(f);   // logged here, not only when a layer draws: the line says the scale before any control uses it
     const bool counter_on = s.counter_show.load(std::memory_order_relaxed);
+    if (!counter_on && vr::headset()) vr::counter_at.store({}, std::memory_order_relaxed);   // its piece of the panel goes with it; a picture without it for a screenshot keeps the piece
     const auto now = std::chrono::steady_clock::now();
     const double now_s = std::chrono::duration<double>(now.time_since_epoch()).count();
     const bool note_on = s.note_visible(now_s) && (s.counter_in_shots.load(std::memory_order_relaxed) || !s.ctx.renderer->capture_pending());
@@ -370,7 +404,10 @@ void Overlay::draw(const FrameInfo& f) {
     s.retire_notice_textures(notices_on || !notices::any() ? &notice_list : nullptr);
     if (layer_on) s.draw_game_layer(f);   // the background list: under everything below
     // the keyboard and the quit prompt are modal: the menu (and a keyboard under the prompt) comes back once they are answered
-    if (menu_vis && !kb_on && !quit_on) s.build_ui();
+    if (menu_vis && !kb_on && !quit_on) {
+        s.build_ui();
+        if (vr::headset()) drag_scroll();
+    }
     if (kb_on) s.draw_keyboard(now_s);
     if (quit_on) s.draw_quit_prompt();
     if (show_counter) s.draw_counter(f, now_s);

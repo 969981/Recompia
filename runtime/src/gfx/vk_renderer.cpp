@@ -17,6 +17,7 @@
 
 #include "nxrt/config.h"
 #include "extras/dlssg.h"
+#include "extras/stereo.h"
 #include "extras/framegen.h"
 #include "nxrt/extras.h"
 #include "nxrt/frame_limiter.h"
@@ -138,6 +139,7 @@ struct Renderer::Impl {
     Device* dev = nullptr;
     RendererDesc desc;
     bool headless = false;
+    bool eyes_on = false;       // a headset: headless here, extras/stereo.h shows the pictures
 
     PresentMode requested = PresentMode::Fifo, active = PresentMode::Fifo;
     std::vector<VkPresentModeKHR> supported_modes;
@@ -529,6 +531,7 @@ struct Renderer::Impl {
 
     bool recreate(uint32_t want_w, uint32_t want_h, const char* why) {
         pacer.drain();
+        if (eyes_on) extras::stereo::forget();
         dev->wait_idle();
         if (dev->device_lost()) return false;
         if (headless) {
@@ -543,13 +546,13 @@ struct Renderer::Impl {
                 if (dev->image_supported(probe)) { want_fmt = probe.format; got = wanted; }
             }
             set_kind(got, got == extras::OutputKind::Hdr10 ? VK_COLOR_SPACE_HDR10_ST2084_EXT : got == extras::OutputKind::ScRgb ? VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT : VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, want_fmt);
-            const uint32_t count = desc.frames_in_flight + 1;
+            const uint32_t count = eyes_on ? extras::stereo::kPictures : desc.frames_in_flight + 1;
             for (uint32_t i = 0; i < count; ++i) {
                 ImageDesc id;
                 id.format = format;
                 id.width = want_w;
                 id.height = want_h;
-                id.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+                id.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | (eyes_on ? VK_IMAGE_USAGE_SAMPLED_BIT : 0);
                 id.name = "headless color";
                 Target t;
                 std::string why;
@@ -814,6 +817,7 @@ struct Renderer::Impl {
     }
 
     void destroy_all() {
+        if (eyes_on) extras::stereo::stop(*dev);
         pacer.drain();
         dev->wait_idle();
         pacer.stop();
@@ -849,9 +853,16 @@ std::unique_ptr<Renderer> Renderer::create(Device& dev, const RendererDesc& desc
     const std::string cfg_pm = config_get_str("gfx", "present_mode", "");
     if (!cfg_pm.empty() && !parse_present_mode(cfg_pm.c_str(), &pm)) NXLOG_W(kTag, "unknown [gfx] present_mode '%s'", cfg_pm.c_str());
     s.requested = pm;
-    s.headless = dev.headless();
+    s.eyes_on = !dev.headless() && extras::stereo::active();
+    s.headless = dev.headless() || s.eyes_on;
     s.headless_w = desc_in.headless_width;
     s.headless_h = desc_in.headless_height;
+    if (s.eyes_on) {
+        int w = 0, h = 0;
+        platform::pixel_size(&w, &h);
+        s.headless_w = static_cast<uint32_t>(w);
+        s.headless_h = static_cast<uint32_t>(h);
+    }
     s.decide_output();
     s.latency = std::make_unique<extras::LowLatency>(dev);
     extras::lowlat_set(s.latency.get());
@@ -1021,7 +1032,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     }
     Impl::Slot& slot = s.slots[s.cur_slot];
     Impl::Target& t = s.targets[s.cur_image];
-    s.cap_frame = s.cap_pending.load(std::memory_order_acquire) && (s.headless || s.capture_supported);
+    s.cap_frame = s.cap_pending.load(std::memory_order_acquire) && (s.headless || s.capture_supported) && !(s.eyes_on && extras::stereo::whole_next());
     s.cap_frame_bare = s.cap_frame && s.cap_bare.load(std::memory_order_relaxed);
     if (s.overlay) s.overlay(s.info);
     const bool x_here = s.x_open;
@@ -1076,6 +1087,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     } else if (!s.headless) {
         barrier(slot.cmd, t.image, kColorAtt, kPresent);
     }
+    if (s.eyes_on) extras::stereo::publish(*s.dev, slot.cmd, s.cur_image, t.image, t.view, s.extent, cap ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     if (slot.queries) {
         vkCmdWriteTimestamp2(slot.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, slot.queries, 1);
         slot.ts_pending = true;
@@ -1439,6 +1451,10 @@ bool Renderer::set_present_mode(PresentMode m) {
     const bool have = s.headless ? !s.targets.empty() : s.swapchain != VK_NULL_HANDLE;
     if (m == s.requested && have && !s.dirty) {
         NXLOG_I(kTag, "present mode %s asked again: swapchain kept (active %s)", present_mode_name(m), present_mode_name(s.active));
+        return true;
+    }
+    if (s.eyes_on && !s.targets.empty()) {   // a headset: its pictures have no present mode, and the eyes go on reading them until the next one
+        s.requested = s.active = m;
         return true;
     }
     s.requested = m;

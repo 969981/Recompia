@@ -60,7 +60,6 @@ namespace nxrt::games::pkp::journal {
 
 namespace {
 
-constexpr uint64_t kTalkBusy = M(0x35facf0);       // main + : -> -> the talk-busy record (u8 +0x10 on, u16 +0x18 actor, u16 +0x1a talker)
 constexpr uint64_t kPlayerActor = V300(0x2a10ull, 0x27feull);      // player character: u16 its actor id
 // 3.0.0 moved the request, the selector and the talk event call out of the talk start 0x348880 (frame 0x30 + 0x360) into its helper
 // 0x51d054 (frame 0x90, req at its sp+8): req = entry sp - 0x390 - 0x90 + 8. 2.0.1a: sp+8 after 0x3180e0's 0x3a0 frame.
@@ -178,7 +177,7 @@ bool stub_kind(uint16_t k) { return k == kStubKindA || k == kStubKindB; }
 
 // The game's own busy test of 0x3180e0, recomputed at entry from the same fields.
 bool game_busy(uint8_t slot, uint16_t actor) {
-    const uint64_t t = guest::deref(guest::deref(base() + kTalkBusy));
+    const uint64_t t = guest::deref(guest::deref(base() + layout::kTalkRecord));
     uint8_t on = 0;
     uint16_t who = 0, talker = 0;
     if (!t || !guest::read(t + 0x10, on) || !on || !guest::read(t + 0x18, who) || who != actor) return false;

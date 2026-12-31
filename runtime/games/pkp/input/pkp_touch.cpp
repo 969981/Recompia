@@ -77,6 +77,7 @@
 
 #include "nxrt/frame_limiter.h"
 #include "nxrt/log.h"
+#include "nxrt/vr.h"
 
 namespace nxrt::games::pkp {
 namespace {
@@ -101,6 +102,7 @@ using touch_world::side_name;
 using touch_world::Track;
 
 struct State {
+    struct { uint64_t at = 0, on = 0; } pointed;   // the headset's pointer over a menu: where, and the pane under it (0 none)
     play::GameHost* host = nullptr;
     uint64_t base = 0;
     screens::Top top{};   // the top screen last logged, and its entry count (game thread only)
@@ -304,6 +306,14 @@ void frame(bool, double, play::GameFrame*) {
         touch_pinch::reset();   // mode 2 came or went: no step left to fire later
     }
     menu_picture::keep(!off);
+    vr::menu_takes_touches.store(!off && !stale && snap.menu_up() && snap.top.kind != screens::Kind::Photo, std::memory_order_relaxed);   // photo mode: the triggers are the camera's
+    if (const uint64_t at = vr::menu_point.load(std::memory_order_relaxed); !at || off || stale) g.pointed = {};
+    else if (at != g.pointed.at) {   // the headset's pointer: another entry or button under it than before
+        const touch_map::Where w = touch_map::at(static_cast<float>((at >> 16) - 1) / 65535.f, static_cast<float>(at & 0xffff) / 65535.f, 16.f / 9.f);
+        const uint64_t on = w.hit == touch_map::Hit::Entry || w.hit == touch_map::Hit::Prompt || w.hit == touch_map::Hit::PageButton || w.hit == touch_map::Hit::Unmapped ? w.pane : 0;
+        if (on && on != g.pointed.on) vr::menu_met.fetch_add(1, std::memory_order_relaxed);
+        g.pointed = {at, on};
+    }
     // Off: the fingers are still taken every frame (play mode collects them only from the first call on) and dropped, so none waits
     // for a swap; one that lands now is tracked without a gesture, so it stays without one after a swap until it lifts
     play::Finger f[kMaxFingers];
@@ -483,6 +493,7 @@ void settings_changed(const play::Settings& s) { touch_controls::settings(s); }
 
 void remove() {
     menu_picture::keep(false);
+    vr::menu_takes_touches = false;
     menu_touch::reset(nullptr, nullptr);
     touch_drag::remove();
     touch_photo::reset();

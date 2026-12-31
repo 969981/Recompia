@@ -251,4 +251,8 @@ bool spirv_frag_ubo_groups(const std::vector<uint32_t>& in, std::vector<uint32_t
 // All of them in order (nvn_spirv_frag_passes.cpp). They depend on the words only, so the key file's stand-in shaders get the same module.
 bool spirv_frag_passes(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 
+// A picture as large as the target, read at the place of the pixel being drawn through one scale for both sides (the lights in the lighting,
+// the depth in a decal): the pixel itself, right for a scene part of any shape (nvn_spirv_frag_part.cpp). False (out untouched): no such read.
+bool spirv_own_pixel(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+
 }  // namespace nxrt::nvn::be::gpu

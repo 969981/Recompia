@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Temporal upscaling: the camera from the G-buffer uniform block, the input pass (motion vectors, depth and colour copies) and the
 // backend call (temporal.h).
+#include "extras/stereo.h"
 #include "extras/temporal.h"
 #include "extras/dlssg.h"
 #include "extras/framegen.h"
@@ -41,6 +42,14 @@ struct Camera {
     double p22 = 0, p23 = 0, p32 = -1;
     double fwd[3] = {}, pos[3] = {}, right[3] = {}, up[3] = {};
 };
+
+stereo::Camera stereo_camera(const Camera& c) {
+    stereo::Camera o;
+    for (int i = 0; i < 3; ++i) o.pos[i] = c.pos[i], o.right[i] = c.right[i], o.up[i] = c.up[i], o.fwd[i] = c.fwd[i];
+    o.tan[0] = 1.0 / std::fabs(c.proj_u.at(0, 0)), o.tan[1] = 1.0 / std::fabs(c.proj_u.at(1, 1));
+    o.jitter[0] = c.jit[0] * 0.5, o.jitter[1] = c.jit[1] * (c.proj_u.at(1, 1) > 0 ? -0.5 : 0.5);
+    return o;
+}
 
 // The block's length in words, every one of them a finite float: the view-projection and the view matrix and whatever lies before them.
 uint32_t camera_words(const game::CameraBlock& cb) { return std::max(cb.view_proj, cb.view) + 16; }
@@ -406,7 +415,7 @@ void temporal_drop_camera() {
     s.have_cam = false;
 }
 
-bool temporal_camera_wanted() { return (upscale_temporal() || framegen::wanted()) && temporal_camera_block(); }
+bool temporal_camera_wanted(bool headset) { return (headset || upscale_temporal() || framegen::wanted()) && temporal_camera_block(); }
 
 void temporal_camera_only(void* gfx_device, VkCommandBuffer cb, VkImageView depth, VkImageLayout depth_layout, VkExtent2D render, bool depth_neg_one) {
     State& s = st();
@@ -433,8 +442,10 @@ void temporal_camera_only(void* gfx_device, VkCommandBuffer cb, VkImageView dept
         const float jitter[2] = {0.0f, 0.0f};   // no temporal upscaler: the camera is not jittered
         const float zmap[2] = {depth_neg_one ? 2.0f : 1.0f, depth_neg_one ? -1.0f : 0.0f};
         const double a32 = std::fabs(cur.p32);
+        const float ab[2] = {static_cast<float>(cur.p22 * cur.zsgn / a32), static_cast<float>(cur.p23 / a32)};
+        stereo::scene(*static_cast<gfx::Device*>(gfx_device), cb, depth, depth_layout, render, zmap, ab, stereo_camera(cur));
         const bool inverted = (cur.p22 * cur.zsgn + cur.p23) / a32 > (cur.p22 * cur.zsgn * 1000.0 + cur.p23) / (a32 * 1000.0);
-        framegen::scene(*static_cast<gfx::Device*>(gfx_device), cb, depth, depth_layout, render, reproj, jitter, zmap, inverted, reset);
+        if (framegen::wanted()) framegen::scene(*static_cast<gfx::Device*>(gfx_device), cb, depth, depth_layout, render, reproj, jitter, zmap, inverted, reset);
     }
     s.prev = cur;
     s.have_prev = true;
@@ -595,6 +606,8 @@ VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView 
     {   // frame generation: the depth moved forward half a frame along this camera motion (extras/framegen.h)
         const double ndc_near = (cur.p22 * cur.zsgn + cur.p23) / std::fabs(cur.p32), ndc_far = (cur.p22 * cur.zsgn * 1000.0 + cur.p23) / (std::fabs(cur.p32) * 1000.0);
         framegen::scene(dev, cb, depth, depth_layout, render, pc.reproj, pc.jitter, pc.zmap, ndc_near > ndc_far, reset);
+        const float ab[2] = {static_cast<float>(cur.p22 * cur.zsgn / std::fabs(cur.p32)), static_cast<float>(cur.p23 / std::fabs(cur.p32))};
+        stereo::scene(dev, cb, depth, depth_layout, render, pc.zmap, ab, stereo_camera(cur));
     }
     if (!fused) {
         for (Target* t : {&s.color, &s.depth, &s.motion}) {

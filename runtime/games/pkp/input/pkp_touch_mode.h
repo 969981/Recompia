@@ -24,6 +24,7 @@ enum class Setting : uint8_t { Auto, Hybrid, Full, Off };   // the order of [pkp
 
 Mode now();                  // any thread: one relaxed atomic load (Off before the first update)
 bool visuals();              // any thread: setting full, now() == Full and no pad (InputDevices::pads == 0) at the last update: mode 2 runs
+bool drags();                // any thread: visuals(), or a headset's controller is the finger: it can also drag where a pad has the d-pad and pick a wheel's slot
 Setting setting();           // main thread: the setting last read
 bool touch_known();          // any thread: InputDevices::touch at the last update (the Settings row's when())
 uint32_t swaps();            // any thread: how many times now() changed since start, the first decision not counted

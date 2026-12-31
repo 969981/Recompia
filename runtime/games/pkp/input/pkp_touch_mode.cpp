@@ -13,6 +13,7 @@
 
 #include "nxrt/log.h"
 #include "nxrt/notices.h"
+#include "nxrt/vr.h"
 
 namespace nxrt::games::pkp::touch_mode {
 namespace {
@@ -74,6 +75,7 @@ void take_app_pick(play::GameHost* host, uint64_t now_ns) {
 
 Mode now() { return g.mode.load(std::memory_order_relaxed); }
 bool visuals() { return g.visuals.load(std::memory_order_relaxed); }
+bool drags() { return visuals() || (vr::headset() && now() != Mode::Off); }
 Setting setting() { return g.setting; }
 bool touch_known() { return g.touch.load(std::memory_order_relaxed); }
 uint32_t swaps() { return g.swaps.load(std::memory_order_relaxed); }

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher on a headset (MainActivity): the texts that say "phone" elsewhere -->
+    <string name="ui_tagline">Your own copy of the game, rebuilt to run natively on this headset.</string>
+    <string name="ui_welcome_body">Recompia turns your own copy of the game into a program that runs natively on this headset. The game is built here, on this headset, from your files.</string>
+    <string name="ui_welcome_no_download">Recompia never downloads game data and includes no game files. Everything stays on this headset.</string>
+    <string name="ui_welcome_time">Building takes a long time on a headset. Keep it plugged in and somewhere cool.</string>
+    <string name="ui_dump_body">Choose the folder with your game files (exefs and romfs, or base and updates), or a single .nup file. A .nup file on this headset’s storage is mostly read where it is.</string>
+    <string name="ui_dump_found">Found on this headset</string>
+    <string name="ui_dump_in_place">Used in place: the files stay where they are, which saves %1$s on this headset.</string>
+    <string name="ui_nup_delete_source_text">%1$s is deleted from the headset. The unpacked game files stay; to set them up again later you need the .nup file or your game folder.</string>
+    <string name="ui_build_body">The game is built on this headset from your files. Finished work is kept: if the build stops, it continues where it left off.</string>
+    <string name="ui_build_tune_sub">About 3 to 5 percent more fps. The game then only runs on this headset. No extra build time.</string>
+    <string name="ui_pgo_session_body">The test version is built. Next the game starts and plays by itself for about 10 to 20 minutes, on a copy of your save, to learn how the game runs. Keep the headset on the charger and leave it alone: the game closes by itself. Then come back here and continue the build.</string>
+    <string name="ui_build_long">This step takes the longest on a headset.</string>
+    <string name="ui_shaders_needed">The game also needs its shader cache: translate it on this headset, or import it from a Recompia install on a PC.</string>
+    <string name="ui_err_no_space">Not enough free space: %1$s needed, %2$s free. Free up space on the headset, then try again.</string>
+    <string name="ui_nup_err_damaged">This .nup file is damaged or incomplete. Copy it onto the headset again, then choose it.</string>
+    <string name="ui_nup_err_not_local">This .nup file cannot be read where it is (it may be in the cloud). Copy it onto this headset first, for example into Download, then choose it.</string>
+    <string name="ui_nup_err_no_access">Recompia can no longer read files on this headset. Allow storage access again, then choose the file.</string>
+    <string name="ui_nup_err_read">This .nup file could not be read. Copy it onto the headset again, then choose it.</string>
+    <string name="ui_heat_warm">Headset is warm: building may slow down</string>
+    <string name="ui_heat_hot">Headset is throttling: let it cool down</string>
+    <string name="ui_plug_in">Plug the headset in: a build uses a lot of power.</string>
+    <string name="ui_shaders_no_setup">The shader cache on this headset is missing its setup.json. Import it again from the PC install, or check it here: every shader in it is compared with its list, and the cache is marked ready when nothing is missing.</string>
+    <string name="ui_shaders_check_short">The shader list holds %1$d of the game\'s %2$d shader blocks: the cache is incomplete. Import it again from the PC install, or translate on this headset.</string>
+    <string name="ui_help_6">An Android game library built on a PC (libpkpgame.so) goes to Recompia/build on the headset (/sdcard/Recompia/build/libpkpgame.so): the Build step finds it there, checks it and offers to use it.</string>
+    <string name="ui_heap_file_short">This headset uses about %1$d GB of free storage as extra memory for the game, and there is less free now. The game starts without it and may be less stable: free some space for the best results.</string>
+    <string name="ui_defaults_cautious">Defaults are cautious for this headset; raise Resolution in Settings if it runs well.</string>
+    <string name="ui_gpu_what">A custom Vulkan driver such as Mesa Turnip makes the game render correctly, and often faster, on Adreno GPUs, where the headset’s own driver can show a black picture.</string>
+    <string name="ui_gpu_not_adreno">Experimental on this GPU. This headset has no Qualcomm Adreno GPU, so no driver is included and the headset’s own driver is the safe choice. A driver zip built for this GPU (such as Mesa PanVK for Mali) can be installed below. If it does not load, the game starts with the headset’s own driver and Home says so. If the game no longer starts or looks wrong, choose Use the system driver.</string>
+    <string name="ui_gpu_recommend">Needed on this headset: the game shows a black picture with the headset’s own driver. Mesa Turnip is the supported driver.</string>
+    <string name="ui_gpu_err_arch">%1$s is not built for this headset (64-bit Arm needed).</string>
+    <string name="ui_gpu_skip_text">On this headset the game shows a black picture with the headset’s own driver. A driver can be installed later in Settings &gt; GPU driver.</string>
+    <string name="ui_gpu_home_missing">No custom GPU driver: the game shows a black picture with this headset’s own driver.</string>
+    <string name="ui_shaders_translate">Translate on this headset</string>
+    <string name="ui_gpu_fell_back">The GPU driver could not be loaded, so the game used the headset’s own driver: %1$s</string>
+    <string name="ui_help_title">How to get your game files onto the headset</string>
+    <string name="ui_help_detail">Copy your own dump to this headset</string>
+    <string name="ui_help_2">About 8.25 GB for the game files, 2.6 GB while the game is built (0.6 GB stay), and 6.6 GB for the shaders. Translating the shaders on the headset needs 12 GB free at the start.</string>
+    <string name="ui_help_3_title">Copy the folder or .nup file to the headset</string>
+    <string name="ui_help_3">Connect the headset to the PC with a USB cable, choose File transfer on the headset, and copy the whole folder into the headset’s Download folder. A microSD card or a USB drive works too. Copy in binary mode: a text-mode FTP copy damages the files.</string>
+    <string name="ui_help_4">In Game files, a folder in Download or at the top of the headset’s storage is listed under Found on this headset. Otherwise press Choose a folder and pick it. With storage access allowed, a folder is read where it is and nothing is copied; without it, the folder is copied into Recompia/dump.\n\nA .nup file in Download or at the top of the storage is listed there too; otherwise press Choose a .nup file. With storage access allowed, the game reads most of a .nup file on this headset where it is, and only its compressed part is unpacked into Recompia/dump: keep the .nup file then, or press Unpack everything in Game files to be able to delete it. Otherwise (no storage access, or a .nup file in a cloud folder) it is unpacked whole into Recompia/dump, which needs about 9.3 GB free; once that is done, the .nup file can be deleted. Add-ons (DLC) in it are always unpacked, and a .nup file with add-ons only adds them to the game files already set up.</string>
+    <string name="ui_help_5">A Recompia install on a PC has a shader_cache folder. Copy it to Recompia/shader_cache on the headset (/sdcard/Recompia/shader_cache, without its corpus folder): Recompia finds it there and checks it, which saves the long shader translation on the headset.</string>
+    <string name="ui_storage_where">This headset</string>
+    <string name="ui_storage_shaders_detail">Needed to play. After deleting, translate it again on this headset or import it from a PC.</string>
+    <string name="ui_confirm_shaders">The shader cache is deleted. It must be translated on this headset or imported again before the game looks right. Saves and game files stay.</string>
+</resources>

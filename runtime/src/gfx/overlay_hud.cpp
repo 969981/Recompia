@@ -5,13 +5,19 @@
 #include "frame_pacer.h"   // generated_shown_total
 
 #include <cstring>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include <imgui_internal.h>   // RegisterUserTexture, UnregisterUserTexture
 
 #include "../diag/perf_system.h"
+#include "nxrt/ab_switch.h"
+#include "nxrt/config.h"
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/memguard.h"
 #include "nxrt/present_timing.h"
+#include "nxrt/vr.h"
 #include "../os/os_android_thermal.h"
 
 namespace nxrt::gfx {
@@ -190,6 +196,7 @@ void Overlay::Impl::refresh_counter_text(double now_s) {
 
 // Draws the counter with the foreground draw list: no window, so it never takes mouse or keyboard input.
 void Overlay::Impl::draw_counter(const FrameInfo& f, double now_s) {
+    if (vr::headset()) return draw_counter_headset(f, now_s);
     refresh_counter_text(now_s);
     ImFont* font = ImGui::GetFont();
     const float size = std::clamp(std::round(static_cast<float>(f.extent.height) / 45.f), 14.f, 40.f);
@@ -220,6 +227,83 @@ void Overlay::Impl::draw_counter(const FrameInfo& f, double now_s) {
         const float x = right ? x0 + box_w - pad - lines_w[i] : x0 + pad;
         const float y = y0 + pad + static_cast<float>(i) * (line_h + gap);
         dl->AddText(font, size, ImVec2(x, y), counter_colors[i], counter_lines[i].c_str());
+    }
+}
+
+// In a headset outlined; the frame rate alone, or with [vr] counter_full all the facts [fps] detail asks for, a row for each kind, about a third of the
+// picture wide, so that it stays low (stereo_panel.cpp cut_panel hangs its piece beside the panel).
+void Overlay::Impl::draw_counter_headset(const FrameInfo& f, double now_s) {
+    if (vr::menu_fills.load(std::memory_order_relaxed)) return vr::counter_at.store({.on = 1}, std::memory_order_relaxed);   // it would lie on the menu's own text
+    const bool inside = vr::inside();   // the world is all around: small, at the rim
+    refresh_counter_text(now_s);
+    ImFont* font = ImGui::GetFont();
+    static const bool all = config_get_bool("vr", "counter_full", true);
+    const bool full = counter_n > 1 && all;
+    const float W = static_cast<float>(f.extent.width), H = static_cast<float>(f.extent.height);
+    float size = std::clamp(std::round(H / (!inside && !full ? 45.f : full && counter_n > 2 ? 34.f : 28.f)), 14.f, 40.f);
+    std::vector<std::pair<std::string, ImU32>> rows;
+    for (; full; size -= 1.f) {   // a row for each kind of fact, two where one is too long
+        rows.clear();
+        struct Fact { std::string text; ImU32 colour; };
+        std::vector<Fact> kind[7];   // frames; GPU; CPU; memory; heat; picture; display and lag
+        for (int i = 0; i < counter_n; ++i) {
+            int k = i < 4 ? 0 : 5;
+            for (std::string_view left = counter_lines[i]; !left.empty();) {
+                const size_t cut = std::min(left.find("  "), left.size());
+                const std::string_view fact = left.substr(0, cut);
+                k = fact.starts_with("GPU") ? 1 : fact.starts_with("CPU") ? 2 : fact.starts_with("Mem") || fact.starts_with("avail") ? 3 : fact.starts_with("Heat") ? 4 : fact.starts_with("Display") || fact.starts_with("Lag") ? 6 : k;
+                if (!fact.empty()) kind[k].push_back({std::string(fact), counter_colors[i]});
+                left.remove_prefix(cut);
+                left.remove_prefix(std::min(left.find_first_not_of(' '), left.size()));
+            }
+        }
+        const int most = static_cast<int>(0.37f * W / (0.5f * size));
+        for (const std::vector<Fact>& facts : kind) {
+            int used = most + 1;   // letters in this row, each fact in steps of 4: a digit more or less must not move the others to another row
+            for (const Fact& one : facts) {
+                const int letters = (static_cast<int>(one.text.size()) + 5) / 4 * 4;
+                if (used + letters <= most) rows.back().first += "  " + one.text, used += letters;
+                else rows.emplace_back(one.text, one.colour), used = letters;
+            }
+        }
+        if (size <= 14.f || static_cast<float>(rows.size()) * size * 1.15f < 0.2f * H) break;
+    }
+    if (!full && counter_n > 0) rows.emplace_back(counter_lines[0], counter_colors[0]);
+    const float edge = std::max(std::round(size * 0.07f), 1.f);
+    const float pad = full ? size * 0.4f : edge + 1.f;
+    const float gap = size * 0.15f;
+    constexpr float margin = 2.f;   // a line at the very top: over the bubbles, which the game holds below it
+    const int n = static_cast<int>(rows.size());
+    std::vector<float> lines_w(rows.size());
+    float line_h = 0, text_w = 0;
+    for (int i = 0; i < n; ++i) {
+        const ImVec2 sz = font->CalcTextSizeA(size, FLT_MAX, 0.0f, rows[i].first.c_str());
+        lines_w[i] = sz.x;
+        line_h = std::max(line_h, sz.y);
+        text_w = std::max(text_w, sz.x);
+    }
+    if (full && n > 1) text_w = std::max(text_w, 0.33f * W);   // the same width all the time: its middle hangs in one place
+    const float box_w = text_w + 2.f * pad;
+    const float box_h = static_cast<float>(n) * line_h + static_cast<float>(n - 1) * gap + 2.f * pad;
+    const int corner = counter_corner.load(std::memory_order_relaxed);
+    const bool right = corner == 1 || corner == 3;
+    const bool bottom = corner >= 2;
+    const float x0 = right ? W - margin - box_w : margin;
+    const bool apart = inside && !right && !bottom && vr::counter_apart.load(std::memory_order_relaxed);
+    const bool under = apart || (full && !inside && !right && !bottom);   // the big screen too: its picture has the card of a place in that corner
+    const float y0 = bottom ? H - margin - box_h : under ? 0.47f * H : margin;   // under the names of places, over the button hints
+    using At = vr::CounterAt;
+    vr::counter_at.store(apart ? At{At::part((x0 + box_w + 2.f) / W), At::part((y0 - 2.f) / H), At::part((y0 + box_h + 2.f) / H), 1} : At{.on = 1}, std::memory_order_relaxed);
+
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    // Seven rows of thin letters are not to be read over a town or a tree. Nothing shows through it: no scenery can be cut out with it.
+    if (full) dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + box_w, y0 + box_h), IM_COL32(20, 22, 36, 255), size * 0.5f);
+    for (int i = 0; i < n; ++i) {
+        const float x = right ? x0 + box_w - pad - lines_w[i] : x0 + pad;
+        const float y = y0 + pad + static_cast<float>(i) * (line_h + gap);
+        for (int k = 0; k < 9; ++k)
+            if (k != 4) dl->AddText(font, size, ImVec2(x + static_cast<float>(k % 3 - 1) * edge, y + static_cast<float>(k / 3 - 1) * edge), IM_COL32(0, 0, 0, 255), rows[i].first.c_str());
+        dl->AddText(font, size, ImVec2(x, y), rows[i].second, rows[i].first.c_str());
     }
 }
 

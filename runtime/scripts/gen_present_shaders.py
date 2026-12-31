@@ -1,7 +1,7 @@
 # Compiles the present pass shaders (GLSL below) with glslc (Vulkan SDK) into src/gfx/nvn/present_shaders.inc (uint32 arrays).
 # The .inc is committed, so building the runtime does not need the SDK. Run: python -I scripts/gen_present_shaders.py
 # The present pass draws a source image (a game's window texture) stretched over the swapchain or frame image. The fragment
-# shader outputs the texel unchanged (no colour space conversion), alpha forced to 1; letterbox bars are black.
+# shader outputs the texel unchanged (no colour space conversion), alpha forced to 1 (or a headset's HUD layer: 1 - alpha); letterbox bars are black.
 import os, shutil, struct, subprocess, tempfile
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -24,19 +24,20 @@ layout(set = 0, binding = 0) uniform sampler2D u_src;
 layout(push_constant) uniform PushConstants {
     vec4 pic;    // the picture rectangle in destination UV: origin xy, size zw (0,0,1,1 when the picture fills the target)
     vec4 crop;   // the source crop in texels: origin xy, size zw
-    vec4 src;    // xy: the whole source size in texels, z: 1 = flip the picture vertically
+    vec4 src;    // xy: the whole source size in texels, z: 1 = flip the picture vertically, w: 1 = a HUD layer
 } pc;
 void main() {
     vec2 local = (v_dst - pc.pic.xy) / pc.pic.zw;
     if (any(lessThan(local, vec2(0.0))) || any(greaterThan(local, vec2(1.0)))) {
-        o_color = vec4(0.0, 0.0, 0.0, 1.0);   // letterbox bar
+        o_color = vec4(0.0, 0.0, 0.0, 1.0 - pc.src.w);   // letterbox bar
         return;
     }
     if (pc.src.z > 0.5) local.y = 1.0 - local.y;   // flip: a window with the lower-left origin mode is presented upside down otherwise
     // texel-space position inside the crop; clamped to the crop's texel centres so a linear filter never reads outside it
     vec2 texel = pc.crop.xy + local * pc.crop.zw;
     texel = clamp(texel, pc.crop.xy + 0.5, pc.crop.xy + pc.crop.zw - 0.5);
-    o_color = vec4(textureLod(u_src, texel / pc.src.xy, 0.0).rgb, 1.0);
+    vec4 t = textureLod(u_src, texel / pc.src.xy, 0.0);
+    o_color = vec4(t.rgb, 1.0 - t.a * pc.src.w);
 }
 """
 

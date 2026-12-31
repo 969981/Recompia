@@ -19,7 +19,8 @@ object DeviceFacts {
         val b = runCatching { ctx.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds }.getOrNull()
         return PhoneDefaults.Facts(kb.values.sum() * 1024, glRenderer(), turnip,
             ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE), ctx.cacheDir.absolutePath,
-            b?.let { maxOf(it.width(), it.height()) } ?: 0, b?.let { minOf(it.width(), it.height()) } ?: 0, (kb["MemTotal:"] ?: 0L) * 1024)
+            b?.let { maxOf(it.width(), it.height()) } ?: 0, b?.let { minOf(it.width(), it.height()) } ?: 0, (kb["MemTotal:"] ?: 0L) * 1024,
+            org.recompia.pkp.GameLauncher.isHeadset(ctx))
     }
 
     /**

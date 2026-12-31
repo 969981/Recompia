@@ -6,9 +6,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <array>
 #include <cstdint>
 #include <cstring>
 
+#include "render/pkp_far_view.h"
+#include "nxrt/game.h"
+#include "nxrt/vr.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 
@@ -30,7 +34,7 @@ namespace nxrt::games::pkp::play_detail {
 // The UI's screen-layout camera (0x1fbab60(out, eye, int size[2]): an orthographic camera whose P[0][0] / P[1][1] are 2 / w, 2 / h of the size,
 // origin at the canvas centre) gets a size of the display's shape when it is asked for the 1920x1080 canvas (mid hook 0x1fbab98, x2 the size):
 // the 16:9 layouts stay 16:9, centred over the wider (or taller) scene.
-constexpr size_t kCamFov = 328, kCamAspect = 332, kCamView = 128, kCamProj = 192, kCamViewProj = 256;
+constexpr size_t kCamNear = 320, kCamFar = 324, kCamFov = 328, kCamAspect = 332, kCamView = 128, kCamProj = 192, kCamViewProj = 256;
 
 Wide& wide() {
     static Wide w;
@@ -97,19 +101,98 @@ void fix_camera(uint64_t cam) {
 
 void taller_fields(uint64_t cam);   // [pkp] taller_fov, below
 
-int hook_cam_submit(::Ctx* c, uint64_t, void*) {
-    const uint64_t cam = c->x[20];
-    if (!cam || !mem::is_mapped(cam, 360)) return 0;
-    remember_cam(cam);
-    fix_camera(cam);
-    if (wide().taller_fov && wide().aspect < kAspect169) taller_fields(cam);   // the next projection build is taller at the source
-    return 0;
-}
-
 int cam_index(uint64_t cam) {
     for (int i = 0; i < 8; ++i)
         if (wide().cams[i].load(std::memory_order_relaxed) == cam) return i;
     return -1;
+}
+
+// Inside the world (nxrt/vr.h) the scene's camera reaches as far around as the headset shows, or a part of that (vr::reach); the shape stays
+// the same, and ours are few, so a FOV tells by itself whether it is one of them.
+constexpr float kHeadAspect = vr::kViewTanX / vr::kViewTanY;
+float headset_fov(int tenths) {
+    static const auto all = [] {
+        std::array<float, 11> t{};
+        for (int i = 1; i <= 10; ++i) t[i] = 2.f * std::atan(vr::kViewTanY * static_cast<float>(i) / 10.f);
+        return t;
+    }();
+    return all[tenths];
+}
+bool headset_fov_is(float f) {
+    for (int i = vr::kLeastReach; i <= 10; ++i)
+        if (f == headset_fov(i)) return true;
+    return false;
+}
+
+// Its own FOV and aspect come back after.
+void headset_fields(uint64_t cam) {
+    if (!vr::headset()) return;
+    static float own[8];   // the FOV the game wrote last (it writes the FOV every frame, the aspect only once)
+    const int i = cam_index(cam);
+    if (i < 0 || (rd<uint32_t>(cam + 344) & 1)) return;
+    const float f = rd<float>(cam + kCamFov), a = rd<float>(cam + kCamAspect);
+    if (a != kHeadAspect && !close_to(a, kAspect169)) return;
+    const bool ours = headset_fov_is(f);
+    if (!ours && f > 0.05f && f < 3.0f) own[i] = f;
+    // a second camera takes its FOV from the first, already ours: its aspect still has to follow, or what it draws slides against the rest
+    if (vr::inside() && (own[i] > 0.f || ours)) wr<float>(cam + kCamFov, headset_fov(vr::reach())), wr<float>(cam + kCamAspect, kHeadAspect);
+    else if (a == kHeadAspect) {
+        wr<float>(cam + kCamAspect, static_cast<float>(kAspect169));
+        if (ours && own[i] > 0.f) wr<float>(cam + kCamFov, own[i]);
+    }
+}
+
+// A camera the game copies from a scene camera without handing it over itself: the FOV came along, the aspect is its own.
+void headset_copy(uint64_t cam) {
+    if (rd<uint32_t>(cam + 344) & 1) return;
+    const float a = rd<float>(cam + kCamAspect);
+    const bool ours = headset_fov_is(rd<float>(cam + kCamFov));
+    if (vr::inside() && ours && close_to(a, kAspect169)) wr<float>(cam + kCamAspect, kHeadAspect);
+    else if (a == kHeadAspect && !ours) wr<float>(cam + kCamAspect, static_cast<float>(kAspect169));
+}
+
+// At the character's eyes a wall can be closer than the game's near plane. Every camera with the scene's shape gets the same one: two near
+// planes in one picture would sort wrongly.
+void headset_near(uint64_t cam) {
+    constexpr float kNear = 6.f;
+    static const float kFov = 2.f * std::atan(vr::kViewTanY);
+    static float own = 0.f;
+    if (rd<uint32_t>(cam + 344) & 1) return;
+    const float n = rd<float>(cam + kCamNear);
+    if (vr::inside() && vr::view() == vr::View::First) {
+        if (rd<float>(cam + kCamFov) != kFov || !(n > kNear && n < 1000.f)) return;
+        if (own != n) NXLOG_I(kTag, "headset: near plane %.1f -> %.1f in first person", static_cast<double>(n), static_cast<double>(kNear));
+        own = n;
+        wr<float>(cam + kCamNear, kNear);
+    } else if (n == kNear && own > 0.f) {
+        wr<float>(cam + kCamNear, own);
+    }
+}
+
+// A piece of the world seen from far away (pkp_far_view.h) reaches past the game's far plane. Every camera with the scene's shape, as above.
+void headset_far(uint64_t cam) {
+    static const float kFov = 2.f * std::atan(vr::kViewTanY);
+    static float own = 0.f, put = 0.f;
+    if (rd<uint32_t>(cam + 344) & 1) return;
+    const float n = rd<float>(cam + kCamFar), want = far_view::far_plane();
+    if (want > 0.f && rd<float>(cam + kCamFov) == kFov) {
+        if (n != put) own = n;
+        wr<float>(cam + kCamFar, put = std::max(own, want));
+    } else if (n == put && own > 0.f) {
+        wr<float>(cam + kCamFar, own);
+    }
+}
+
+int hook_cam_submit(::Ctx* c, uint64_t, void*) {
+    const uint64_t cam = c->x[20];
+    if (!cam || !mem::is_mapped(cam, 360)) return 0;
+    remember_cam(cam);
+    headset_fields(cam);
+    headset_near(cam);
+    headset_far(cam);
+    fix_camera(cam);
+    if (wide().taller_fov && wide().aspect < kAspect169) taller_fields(cam);   // the next projection build is taller at the source
+    return 0;
 }
 
 // [pkp] taller_fov, narrower than 16:9 (16:10): the camera itself gets the taller shape before the builder computes P, so every later use of
@@ -140,7 +223,22 @@ void taller_fields(uint64_t cam) {
 int hook_proj_build(::Ctx* c, uint64_t, void*) {
     Wide& w = wide();
     const uint64_t cam = c->x[0];
+    if (vr::headset()) {
+        static uint64_t seen[24];
+        int i = 0;
+        while (i < 24 && seen[i] && seen[i] != cam) ++i;
+        if (cam && i < 24 && !seen[i] && vr::inside()) {
+            seen[i] = cam;
+            NXLOG_I(kTag, "headset camera %d: 0x%llx known %d fov %.4f aspect %.4f flags %x built for main+0x%llx", i, static_cast<unsigned long long>(cam), known_cam(cam) ? 1 : 0,
+                    static_cast<double>(rd<float>(cam + kCamFov)), static_cast<double>(rd<float>(cam + kCamAspect)), rd<uint32_t>(cam + 344),
+                    static_cast<unsigned long long>(c->x[30] - ::nxrt::game::info().main_base));
+        }
+        if (cam && !known_cam(cam)) headset_copy(cam), headset_near(cam), headset_far(cam);
+    }
     if (!cam || !known_cam(cam)) return 0;
+    headset_fields(cam);
+    headset_near(cam);
+    headset_far(cam);
     if (w.aspect < kAspect169 && w.taller_fov) {
         taller_fields(cam);
         return 0;

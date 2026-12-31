@@ -185,6 +185,7 @@ struct Pass {
     // records nothing unless a clear was folded into it ([nvn] clear_carry: not even then, the clear waits for the next pass).
     bool deferred = false;
     bool folded = false;
+    bool cut_out = false;       // colour target 0 is the image beside it that a masked part of a headset's 2D is made in (g_cut_out)
     VkRenderingAttachmentInfo att_c[8] = {};
     VkRenderingAttachmentInfo att_d = {}, att_s = {};
     VkRenderingInfo ri = {};
@@ -193,6 +194,12 @@ struct Pass {
     VkRect2D area = {}, keep = {};
     bool area_known = false;
 };
+// A headset: the next pass draws a masked part of the 2D into this image in place of colour target 0 (nvn_replay_ui.cpp hud_layer_draw).
+// area: what its masks cover, all of it where that is not known; wider: it grew by a later mask, what is new is still empty.
+struct CutOut { VkImageView view = VK_NULL_HANDLE; bool on = false, fresh = false; VkRect2D area = {}, was = {}; bool wider = false; };
+extern CutOut g_cut_out;
+extern const P_DrawElements* g_elements;   // of the draw that begin_draw sets up; none for the other kinds
+void cut_out_widened();                    // in the pass, before the draw: empties what is new
 bool clear_fold_on();
 void pass_flush();                                                   // records a deferred vkCmdBeginRendering (no-op otherwise)
 bool pass_fold_clear_color(uint32_t slot, const VkClearColorValue& v, const VkClearRect& r);
@@ -328,6 +335,7 @@ struct CmdState {   // owner: nvn_replay_draw.cpp (begin_draw); the other ops se
     VkPrimitiveTopology topo = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM, pipe_topo = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     bool restart = false, restart_valid = false;
     uint8_t key_dummy_binding = 0;   // 1 + the binding that feeds the defaults of unset vertex attributes (0: none)
+    bool glass = false;              // this draw is glass that leaves no depth (glass_note)
     bool want_depth_ro = false;      // some texture this draw samples is the current depth attachment
     bool vb_bound_in_cb = false;     // vkCmdBindVertexBuffers2 was called in this command buffer (dynamic strides need one)
     bool prog_writes = false;        // the bound program has storage buffer or storage image bindings
@@ -370,7 +378,7 @@ struct GpuWrites {   // owner: nvn_replay.cpp (gpu_wrote); kept across submissio
 extern GpuWrites g_gw;
 // gw_settled for many calls per submission (uniform snapshots): the ranges still in flight are gathered once per new write or completion
 // instead of walking the whole ring each time. Render thread.
-bool gw_settled_fast(uint64_t addr, uint64_t size);
+bool gw_settled_fast(uint64_t addr, uint64_t size, bool* forgot = nullptr);   // forgot: true where older writes fell off the list; they count as an overlap only without it
 // True when no submission still in flight (the one being recorded included) may write [addr, addr + size).
 inline bool gw_settled(uint64_t addr, uint64_t size) {
     const uint64_t done = poll_completed();
@@ -430,8 +438,12 @@ extern nxrt::GaugeCounter g_gauge_pipeline_binds;
 // ---- the game's 2D left out (nvn_replay_ui.cpp, nxrt/ui_layer.h) -------------------------------------------------------------------
 // After ensure_pass: true while the 2D is hidden and this draw is part of it (vertex inputs, colour target 0 a presented texture). One
 // relaxed atomic load while nothing is hidden.
-void capture_before_ui(const ShaderInfo* vs);
+extern bool g_stretched;                    // the game enlarged its scene to the picture this frame
+void capture_before_ui(const ShaderInfo* vs, bool stretch);   // stretch: the draw is the game's scene stretch, no UI yet
 bool ui_skip_draw(const ShaderInfo* vs);
+bool hud_masks();                           // a menu's masks are left in the picture's alpha: its frames stay as the game draws them
+int hud_layer_draw();                       // not 0: this draw goes into a headset's HUD layer, its blending is changed so the layer's alpha is right; below 0: it is left out
+void hud_layer_blend(GraphicsKey& key, int how);
 // The first picture: a blended draw into a presented texture (2D over the picture: a loading screen's sprite, a menu) has run. A game's
 // boot frames that only run opaque full-screen passes into it (black) do not count. The app's loading screen goes at the next present
 // (note_frame_for_loading, nxrt::os::app::kPicture). Render thread; note_first_2d is called only while g_drew_2d is false.
@@ -569,6 +581,7 @@ inline void barrier_op(uint32_t bits) {
 void prepare_texel_buffers(const ProgLayout& pl);   // draws: GPU copies of uniform texel buffers at offsets the GPU cannot view (nvn_replay_bind.cpp)
 float attach_targets(bool fix, bool* depth_twin = nullptr);
 bool ensure_pass(bool depth_ro = false, uint8_t fbl = 0);
+Target make_target(Texture* t, const TextureViewInfo& v, bool has_view);   // what a pass on that view is on
 VkRect2D scissor_rect(const int32_t* r);
 
 // ---- descriptor sets ---------------------------------------------------------------------------------------------------------
@@ -831,9 +844,13 @@ bool marker_jitter(float* vp);
 bool tsr_other_wanted(int stage, int slot, uint64_t addr, uint64_t size);
 void tsr_other_patch(uint8_t* words, size_t bytes);
 void support_for_draw(const ProgLayout& pl, bool compute);
+bool part_width(int stage, int slot, uint64_t addr, uint64_t size, uint8_t* fix);   // nvn_replay_bind.cpp
+bool into_presented();                                           // colour target 0 is a texture the game presents (nvn_replay_ui.cpp)
 // uniforms_only: the sets without uniform buffers are still bound and stay. False when a set could not be made.
 bool bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp, bool uniforms_only = false);
 void temporal_gbuffer_note();
+VkRect2D piece_scissor(const VkRect2D& sc, const VkViewport& vp);   // Tuning::piece: a scene draw's scissor, only where the piece is in the picture
+void piece_frame();                                                 // a present: no camera yet
 void scene_depth_note();   // a draw while the scene's depth is asked for (nxrt/scene_depth.h)
 void scene_depth_shutdown();
 void tonemap_for_draw(const ProgLayout& pl);
@@ -882,6 +899,10 @@ bool conditional_render_enabled(uint32_t mode, uint64_t address);
 void do_clear_color(const P_ClearColor& p);
 void do_clear_depth_stencil(const P_ClearDepthStencil& p);
 void do_clear_texture(const P_ClearTexture& p);
+extern bool g_headset;  // a headset session runs: asked once a submission, so that a draw without one pays for a test of this alone (whole_update)
+extern bool g_whole;    // a fading thing is whole or gone, never a pattern of dots (whole_update)
+void whole_update();    // render thread, once a submission
+void glass_note(const ProgLayout& pl);   // before a draw's dynamic state
 void do_copy_buffer_texture(const P_CopyBufTex& p, bool to_texture);
 void do_copy_texture_texture(const P_CopyTexTex& p);
 void do_downsample(const P_Downsample& p);

@@ -18,6 +18,15 @@ import androidx.compose.runtime.mutableStateOf
 class MainActivity : ComponentActivity() {
     private val keyNav = mutableStateOf(false)
 
+    /** A headset calls itself no headset to the resources: told here, so that res/values*-vrheadset say "headset" where the others say "phone". */
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        if (org.recompia.pkp.GameLauncher.isHeadset(base)) applyOverrideConfiguration(android.content.res.Configuration().apply {
+            fontScale = 0f   // not set here: the system's stays
+            uiMode = android.content.res.Configuration.UI_MODE_TYPE_VR_HEADSET
+        })
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(0), navigationBarStyle = SystemBarStyle.dark(0))
         super.onCreate(savedInstanceState)

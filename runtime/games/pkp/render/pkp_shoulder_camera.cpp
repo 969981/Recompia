@@ -34,10 +34,18 @@
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
 #include "core/pkp_view_offset.h"
+#include "input/pkp_aim.h"
+#include "nxrt/config.h"
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/qpc.h"
+#include "nxrt/vr.h"
+#include "render/pkp_far_view.h"
+#include "nxrt/vr_room.h"
+#include "render/pkp_vr_stage.h"
+#include "render/pkp_vr_follow.h"
+#include "render/pkp_vr_table.h"
 
 namespace nxrt::games::pkp {
 namespace {
@@ -116,13 +124,81 @@ void release(Slot& s, uint64_t view) {
     s = Slot{};
 }
 
+// The views inside the world (nxrt/vr.h): the player's room is put into the world from the game's own camera, and the picture is drawn from
+// where their head is in it. The follow camera itself goes on as ever; the Stage view turns it (pkp_vr_stage.h).
+bool inside_view(::Ctx* c, Slot& s, uint64_t view, vr::View kind) {
+    static vr::Stage stage;
+    static vr::View was = vr::View::Screen;
+    vr::Pose head;
+    if (!vr::pose(head)) return false;
+    float cur[8];
+    std::memcpy(cur, reinterpret_cast<const void*>(view + kViewEye), sizeof cur);
+    if (!s.valid || std::memcmp(cur, s.written, sizeof cur) != 0) std::memcpy(s.base, cur, sizeof cur);
+    for (float f : s.base) if (!std::isfinite(f)) return false;
+    const float fx = s.base[4] - s.base[0], fz = s.base[6] - s.base[2], len = std::sqrt(fx * fx + fz * fz);
+    if (kind != vr::View::Stage) vr_stage::leave(g.base);
+    if (len < 1.f && kind != vr::View::Stage && kind != vr::View::Table) return false;   // these two do not need the game's camera away from the character
+    if (was != kind) stage = {.id = stage.id};
+    if (kind == vr::View::Stage) {
+        const bool world = rd<uint64_t>(g.base + layout::kWorld) != 0;   // without it there is nothing to test against
+        vr_stage::update({c, g.base, world ? &blocked : nullptr}, c->x[19], s.base, head, was != kind, stage);
+    } else if (kind == vr::View::Table) {
+        vr_table::update({c, g.base, nullptr}, c->x[19], s.base, head, was != kind, stage);
+    } else if (!vr_follow::place(c, c->x[19], s.base, kind, head, &blocked, stage)) {
+        was = vr::View::Screen;
+        return false;
+    }
+    was = kind;
+    float p[3], f[3], u[3], out[8];
+    const vr::Stage at = stage.movable ? vr::with(stage, vr::room(stage)) : stage;
+    const vr::Pose from = vr::picture_pose(head, at);
+    at.turn(from.pos, p), at.turn(from.fwd, f), at.turn(from.up, u);
+    if (kind == vr::View::Table) vr_table::aim(at, p, stage, f, u);
+    std::memcpy(out, s.base, sizeof out);
+    for (int i = 0; i < 3; ++i) {
+        out[i] = at.at[i] + p[i] * at.units;
+        out[4 + i] = out[i] + f[i] * 500.f;
+        wr<float>(view + kViewEye + 0x20 + 4 * i, u[i]);
+    }
+    std::memcpy(reinterpret_cast<void*>(view + kViewEye), out, sizeof out);
+    std::memcpy(s.written, out, sizeof out);
+    s.valid = true;
+    vr::stage_used(out, f, stage);
+    if (kind == vr::View::Table) far_view::use(stage.at, stage.half, out, stage.top);
+    return true;
+}
+
 int hook_view(::Ctx* c, uint64_t, void*) {
     const int player = rd<int8_t>(c->x[19] + kCameraPlayer);
     if (player < 0 || player >= view_offset::kPlayers) return 0;
     const uint64_t view = c->x[20];
     Slot& s = g.slots[player];
     const float side = g.side.load(std::memory_order_relaxed), height = g.height.load(std::memory_order_relaxed);
-    if (side == 0.f && height == 0.f) {
+    if (const vr::View kind = vr::view(); player == 0 && guest::ok(view, kViewBytes)) {
+        static bool inside = false;
+        static float pitch = 0;   // the follow camera's, as the player last had it on the big screen
+        if (!inside) pitch = rd<float>(c->x[19] + layout::kCamOffPitch);
+        if (kind != vr::View::Screen && inside_view(c, s, view, kind)) {
+            inside = true;
+            view_offset::set(player, 0, 0, 0);
+            return 0;
+        }
+        if (inside) {   // back to the game's own: its camera never leans, up is up
+            inside = false;
+            vr::left();
+            if (const uint64_t body = aim::player(); kind == vr::View::Screen && body && guest::ok(body + layout::kHeading, 4)) {   // it opens behind the character
+                const float yaw = std::remainder(rd<float>(body + layout::kHeading), 6.2831853f), up = yaw < 0 ? yaw + 6.2831853f : yaw;
+                for (const uint64_t at : {layout::kCamOffYaw, layout::kCamOffTwinYaw}) wr<float>(c->x[19] + at, up);
+                for (const uint64_t at : {layout::kCamOffPitch, layout::kCamOffTwinPitch}) wr<float>(c->x[19] + at, pitch);
+                NXLOG_I(kTag, "headset: the big screen opens behind the character, facing %.2f, pitch %.2f", static_cast<double>(up), static_cast<double>(pitch));
+            }
+            for (int i = 0; i < 3; ++i) wr<float>(view + kViewEye + 0x20 + 4 * i, i == 1 ? 1.f : 0.f);
+            release(s, view);
+        }
+    }
+    float head[3] = {};
+    const bool vr_head = player == 0 && vr::head(head);
+    if (side == 0.f && height == 0.f && !vr_head) {
         if (s.valid && guest::ok(view, kViewBytes)) release(s, view);
         view_offset::set(player, 0, 0, 0);
         return 0;
@@ -144,12 +220,22 @@ int hook_view(::Ctx* c, uint64_t, void*) {
     float off[3];
     offset_vector(s, fx, fz, dist < kFullDistance ? side * dist / kFullDistance : side, height, off);
 
+    // a VR headset: the eye moves with the player's head and keeps looking at the same place, as if the virtual screen were a window in front of
+    // that place. Metres at the screen's distance become world units at the look-at's.
+    float lean[3] = {};
+    if (vr_head && dist > 1.f) {
+        const float away = vr::screen().dist, k = dist / away, f[3] = {fx / dist, fy / dist, fz / dist};
+        const float up[3] = {-f[1] * s.right[2], f[2] * -s.right[0] + f[0] * s.right[2], f[1] * s.right[0]};   // right x forward, right is level
+        const float ahead = std::min(head[2], away * 0.5f);
+        for (int i = 0; i < 3; ++i) lean[i] = k * (head[0] * s.right[i] + head[1] * up[i] + ahead * f[i]);
+    }
+
     // the wall limit: the largest share whose sphere is clear (the placement needs the world; without it there is nothing to test against)
     float target = 1.f;
     if (rd<uint64_t>(g.base + layout::kWorld)) {
         target = 0.f;
         for (float share : kShares)
-            if (!blocked(c, s.base[0] + off[0] * share, s.base[1] + off[1] * share, s.base[2] + off[2] * share, s.base[3])) {
+            if (!blocked(c, s.base[0] + (off[0] + lean[0]) * share, s.base[1] + (off[1] + lean[1]) * share, s.base[2] + (off[2] + lean[2]) * share, s.base[3])) {
                 target = share;
                 break;
             }
@@ -162,7 +248,11 @@ int hook_view(::Ctx* c, uint64_t, void*) {
     float out[8];
     std::memcpy(out, s.base, sizeof out);
     const float ox = off[0] * s.share, oy = off[1] * s.share, oz = off[2] * s.share;
-    out[0] += ox, out[1] += oy, out[2] += oz;   // eye
+    out[0] += ox + lean[0] * s.share, out[1] += oy + lean[1] * s.share, out[2] += oz + lean[2] * s.share;   // eye
+    if (vr_head) {
+        for (float& v : head) v *= s.share;
+        vr::head_used(out, head);
+    }
     out[4] += ox, out[5] += oy, out[6] += oz;   // look-at
     std::memcpy(reinterpret_cast<void*>(view + kViewEye), out, sizeof out);
     std::memcpy(s.written, out, sizeof out);
@@ -183,16 +273,20 @@ int hook_view(::Ctx* c, uint64_t, void*) {
 void install(const FeatureInstall& in) {
     g.base = in.base;
     in.hooks.add_mid(in.base + kViewWrite, &hook_view);
+    vr_follow::install(in);
     NXLOG_I(kTag, "shoulder camera: hook main+0x%llx (0 / 0 = the game's own camera)", static_cast<unsigned long long>(kViewWrite));
 }
 
 // The settings, read each game frame (they change while the game runs).
-void game_frame(::Ctx*) {
+void game_frame(::Ctx* c) {
+    vr_follow::game_frame(c);
+    vr_stage::game_frame(g.base);
     g.side.store(static_cast<float>(settings::get_double(settings::Key::CameraShoulderSide)) * kBlock, std::memory_order_relaxed);
     g.height.store(static_cast<float>(settings::get_double(settings::Key::CameraShoulderHeight)) * kBlock, std::memory_order_relaxed);
 }
 
 void remove() {
+    vr_follow::remove();
     for (int p = 0; p < view_offset::kPlayers; ++p) view_offset::set(p, 0, 0, 0);
     for (Slot& s : g.slots) s = Slot{};
     g.side.store(0.f), g.height.store(0.f);
@@ -206,6 +300,8 @@ void status_text(char* buf, size_t n) {
 }
 
 }  // namespace
+
+bool in_sight(::Ctx* c, const float a[3], const float b[3]) { return g.base && vr_stage::clear({c, g.base, &blocked}, a, b); }
 
 const Feature kShoulderCameraFeature = {
     .name = "shoulder_camera", .install = &install, .remove = &remove, .game_frame = &game_frame, .status_text = &status_text};

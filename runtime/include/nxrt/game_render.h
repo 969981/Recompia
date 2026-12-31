@@ -97,6 +97,20 @@ struct ShadowHalves {
     bool far_bottom = true;
 };
 
+// The ground's draws of the picture, for a view without any other camera (src/gfx/nvn/nvn_replay_upscale.cpp ground_camera): vertex shaders (cache hashes) with
+// a uniform block at slot 0 that begins with the world to clip space matrix by columns, and at least so many colour targets.
+struct Ground {
+    const char* vs[4] = {};
+    int colors = 5;
+};
+
+// The player's character for a headset's views, in world units (src/gfx/extras/stereo.cpp). Heights are from the character's place.
+struct Person {
+    double half = 0, before = 0;       // half of the head's width; what is so little nearer than the head is a thing held before it, not in the way
+    double down = 0, tall = 0;         // three rows of points, on the head, the chest and the legs: how far under the head's place the middle one is, and from there to the others
+    float body[4] = {};                // from the head's top to the feet, how far under the head's place
+};
+
 struct Render {
     const ReadbackShape* readback_defer = nullptr;
     const CameraBlock* camera = nullptr;
@@ -134,6 +148,13 @@ struct Render {
     const char* pre_aa_fs = nullptr;
     int pre_aa_slot = -1;
     int pre_aa_float = -1;
+    // The vertex shader (cache hash) of the 2D's plain pictures: its first block holds two colours (floats 0..7), the projection by columns (8..23), then for each thing
+    // three rows of a 3x4 (from 24); attribute 0 is the number of the thing, attribute 3 the corner's place (src/gfx/nvn/nvn_replay_ui.cpp).
+    const char* page_vs = nullptr;
+    const Ground* ground = nullptr;
+    // Fragment shaders (cache hashes) that draw window glass, blended over what is behind it, with depth write on.
+    const char* glass_fs[4] = {};
+    const Person* person = nullptr;
 };
 
 }  // namespace nxrt::game

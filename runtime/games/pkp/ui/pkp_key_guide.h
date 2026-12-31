@@ -56,6 +56,7 @@ struct Record {
     uint16_t action = 0, label = 0;
 };
 bool record(uint64_t row, Record* out);
+int button_of(uint16_t action);                  // its button in the input manager's table (layout::kActionButtons), -1 if unknown
 uint64_t set_ids(::Ctx* c, uint32_t set);        // where a set's kSetSlots u16 key guide ids are, 0 if not readable
 int32_t state(uint64_t widget);                  // the widget's state (1 or 2 while on screen), -1 if not readable
 bool shown(uint64_t widget);                     // the widget is on screen (state 1 or 2)

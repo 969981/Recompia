@@ -55,6 +55,7 @@
 #include "nvn_gpu_internal.h"
 #include "nvn_spirv_patch.h"
 #include "extras/hdr_nvn.h"
+#include "extras/stereo.h"
 #include "nxrt/extras.h"
 
 namespace nxrt::nvn::be::gpu {
@@ -107,6 +108,7 @@ bool g_cache_tried = false;
 std::string g_cache_path;
 nxrt::GaugeCounter g_pipeline_count{"nvn.pipelines"};   // live VkPipelines (graphics and compute, linked ones included); render thread
 std::unordered_map<const ShaderInfo*, std::pair<gfx::Buffer, VkDeviceSize>> g_const_bufs;
+std::unordered_map<const ShaderInfo*, std::pair<gfx::Buffer, VkDeviceSize>> g_const_whole;   // the copies without a pattern; no buffer: it has none
 gfx::Buffer g_driver_const;
 bool g_driver_const_made = false;
 // Counters mirrored at the sites that change the maps above (they are render thread only, so the gauge reads these instead).
@@ -630,6 +632,13 @@ static VkShaderModule create_module(const std::vector<uint32_t>& words, const ch
         code = &blurred;
         static std::atomic<int> logged{0};
         if (logged++ < 4) NXLOG_I(kTag, "shadow_blur: shader %s: %d shadow map samples", what ? what : "?", blur_taps);
+    }
+    // A headset: the lights and a decal's depth read at the pixel itself, right for
+    // a scene part of any shape (spirv_own_pixel). The same picture for a part of the target's shape.
+    std::vector<uint32_t> placed;
+    if (extras::stereo::active() && spirv_own_pixel(*code, placed)) {
+        code = &placed;
+        NXLOG_I(kTag, "own_pixel: shader %s", what ? what : "?");
     }
     static const bool init_outputs = config_get_bool("nvn", "init_outputs", true);
     std::vector<uint32_t> initialised;
@@ -1408,9 +1417,48 @@ bool pipeline_aw_push_compute(const ShaderInfo* cs, const ProgLayout* layout, bo
     return aw_push(std::move(j), hot_front ? AwLane::HotFront : AwLane::Cold);
 }
 
-VkBuffer constant_data_buffer(const ShaderInfo* s, VkDeviceSize* range) {
-    auto it = g_const_bufs.find(s);
-    if (it == g_const_bufs.end()) {
+static float g_fade_level = 0.25f;
+
+int fade_table(const uint8_t* data, size_t size) {
+    for (size_t at = 0; at + 64 <= size; at += 16) {
+        float v[16];
+        std::memcpy(v, data + at, sizeof v);
+        bool in = true;
+        for (float x : v) in = in && x >= 0.f && x <= 1.f;   // no NaN either
+        if (!in) continue;
+        std::sort(v, v + 16);
+        bool even = v[0] < 0.1f && v[15] > 0.9f;
+        for (int i = 1; i < 16; ++i) even = even && v[i] - v[i - 1] > 0.05f && v[i] - v[i - 1] < 0.08f;
+        if (even) return static_cast<int>(at);
+    }
+    return -1;
+}
+
+void fade_level(float level) {   // a picture still being drawn may read either level: seen only where the view changes
+    if (level == g_fade_level) return;
+    g_fade_level = level;
+    for (auto& [s, b] : g_const_whole)
+        if (b.first.buffer) std::fill_n(reinterpret_cast<float*>(static_cast<uint8_t*>(b.first.mapped) + fade_table(s->constants.data(), s->constants.size())), 16, level);
+}
+
+VkBuffer constant_data_buffer(const ShaderInfo* s, VkDeviceSize* range, bool whole) {
+    int table = -1;
+    if (whole) {
+        auto w = g_const_whole.find(s);
+        if (w != g_const_whole.end()) {
+            if (!w->second.first.buffer) return constant_data_buffer(s, range);
+            *range = w->second.second;
+            return w->second.first.buffer;
+        }
+        table = fade_table(s->constants.data(), s->constants.size());
+        if (table < 0) {
+            g_const_whole.emplace(s, std::pair<gfx::Buffer, VkDeviceSize>{});
+            return constant_data_buffer(s, range);
+        }
+    }
+    auto& bufs = whole ? g_const_whole : g_const_bufs;
+    auto it = bufs.find(s);
+    if (it == bufs.end()) {
         const VkDeviceSize size = std::max<VkDeviceSize>(256, (s->constants.size() + 15) & ~15ull);
         gfx::Buffer b;
         if (device().create_buffer(size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, gfx::MemoryUse::Upload, &b, "nvn c1") != VK_SUCCESS) {
@@ -1419,7 +1467,12 @@ VkBuffer constant_data_buffer(const ShaderInfo* s, VkDeviceSize* range) {
         }
         std::memset(b.mapped, 0, size);
         if (!s->constants.empty()) std::memcpy(b.mapped, s->constants.data(), s->constants.size());
-        it = g_const_bufs.emplace(s, std::make_pair(b, size)).first;
+        if (table >= 0) {
+            std::fill_n(reinterpret_cast<float*>(static_cast<uint8_t*>(b.mapped) + table), 16, g_fade_level);
+            static uint32_t n = 0;
+            if (++n == 1) NXLOG_I(kTag, "fading things: a shader's pattern is found (at %d), such things are whole or gone", table);
+        }
+        it = bufs.emplace(s, std::make_pair(b, size)).first;
         g_const_n.add(1);
         g_const_bytes.add(static_cast<int64_t>(size));
     }
@@ -1518,6 +1571,8 @@ void pipeline_shutdown() {
     module_cache_clear();                        // the threads are stopped: its locks are free
     for (auto& [k, b] : g_const_bufs) device().destroy_buffer(b.first);
     g_const_bufs.clear();
+    for (auto& [k, b] : g_const_whole) if (b.first.buffer) device().destroy_buffer(b.first);
+    g_const_whole.clear();
     g_const_n.sub(g_const_n.get());
     g_const_bytes.sub(g_const_bytes.get());
     if (g_driver_const_made) device().destroy_buffer(g_driver_const);

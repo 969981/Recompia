@@ -3,6 +3,7 @@
 #include "nxrt/ini_edit.h"
 
 #include <cstdio>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -87,6 +88,8 @@ std::string ini_set_value(std::string_view text, std::string_view section, std::
 }
 
 bool ini_file_set_value(const std::string& path, std::string_view section, std::string_view key, std::string_view value, std::string* err) {
+    static std::mutex mu;   // read, edited and written as one: threads that save at the same time would lose each other's values
+    std::lock_guard<std::mutex> lk(mu);
     std::string text;
     {
         std::FILE* f = std::fopen(path.c_str(), "rb");

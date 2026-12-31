@@ -6,6 +6,7 @@
 #include "input/pkp_aim.h"
 #include "input/pkp_aim_debug.h"
 #include "input/pkp_touch.h"
+#include "input/pkp_vr_build.h"
 #include "ui/pkp_craft.h"
 #include "ui/pkp_cross_guide.h"
 #include "ui/pkp_item_edit.h"
@@ -47,12 +48,15 @@
 #include "render/pkp_quality.h"
 #include "core/pkp_save_uuid.h"
 #include "ui/pkp_save_now.h"
+#include "render/pkp_far_view.h"
 #include "render/pkp_shoulder_camera.h"
 #include "ui/pkp_sort.h"
 #include "ui/pkp_box_tabs.h"
 #include "render/pkp_effect_targets.h"
 #include "render/pkp_taa.h"
 #include "ui/pkp_title.h"
+#include "ui/pkp_hand_art.h"
+#include "ui/pkp_vr_prompts.h"
 
 #include <algorithm>
 #include <array>
@@ -101,6 +105,8 @@ constexpr uint64_t kFrameUpdate = M(0x2123084);
 //   prompt_scale        before menu: both hook the pane draws, and the prompt panes' matrices must be scaled before the menu's draw
 //                       records copy them (the touch map reads those); a key guide client, so before key_guide. Shares the quad
 //                       builder's site with cross_guide and loading_backdrop (all return 0)
+//   vr_prompts          only in a headset: before menu like prompt_scale (the same sites), and after it
+//   hand_art            only in a headset, no hooks: tells the headset session where the controllers' pictures come from
 //   loading_backdrop   after play: uses the canvas size set by its UI camera hook
 //   cross_guide        shares the quad builder's site with loading_backdrop (both hooks return 0, so both run); no order between them
 // No other two features hook the same address, except the journal, which may watch any site (its hooks read and return 0).
@@ -126,7 +132,8 @@ constexpr Entry kEntries[] = {
 #if NXRT_TESTTOOLS
     port(&kMovieTestFeature),
 #endif
-    port(&prompt_scale::kPromptScaleFeature), port(&kMenuFeature), port(&kCrossGuideFeature), port(&kLoadingBackdropFeature), port(&kQualityFeature), port(&kJobSpinFeature), port(&kAudioDspFeature), port(&kJobPoolFeature),
+    port(&prompt_scale::kPromptScaleFeature), port(&kVrPromptsFeature), port(&kHandArtFeature), port(&kMenuFeature), port(&kCrossGuideFeature), port(&kLoadingBackdropFeature), port(&kQualityFeature), port(&kJobSpinFeature), port(&kAudioDspFeature),
+    port(&kFarViewFeature), port(&kJobPoolFeature),   // in this order: both hook the job pool's start, and the second ends the chain
     port(&kWorkerInputsFeature), port(&kEffectTargetsFeature), port(&kLoadFailuresFeature), port(&kGfxHeapFeature),
     port(&kTaaFeature),
 #if NXRT_TESTTOOLS
@@ -139,7 +146,7 @@ constexpr Entry kEntries[] = {
     port(&kWsBatchProbeFeature),   // ws_batch_probe: world-server P2d runtime batch, env NXRT_WS_BATCH
 #endif
     port(&kShoulderCameraFeature),
-    mod(&kJumpFeature, JumpMomentum), mod(&kAimFeature, CameraAim), port(&kAimDebugFeature), port(&kTouchFeature), mod(&kTitleFeature, TitleQuit), mod(&kSortFeature, InventorySort),
+    mod(&kJumpFeature, JumpMomentum), mod(&kAimFeature, CameraAim), port(&kAimDebugFeature), port(&kTouchFeature), port(&kVrBuildFeature), mod(&kTitleFeature, TitleQuit), mod(&kSortFeature, InventorySort),
     mod(&kBoxTabsFeature, BoxTabs),   // shares Sort's screen frame; both hooks let the game frame run
     mod(&kCraftFeature, CraftSearch), mod(&kItemEditFeature, ItemEditor), mod(&kSaveNowFeature, SaveNow),
     port(&key_guide::kKeyGuideFeature),

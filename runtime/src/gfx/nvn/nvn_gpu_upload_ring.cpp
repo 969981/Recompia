@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 
+#include "extras/stereo.h"
 #include "nxrt/config.h"
 #include "nxrt/log.h"
 #include "nxrt/platform_facts.h"
@@ -42,8 +43,9 @@ void upload_ring_report() {
 
 // Per slot; larger uploads get their own staging buffer. [nvn] upload_slot_kb (64..8192, default 8192): smaller rings hold less memory
 // (36 slots x 8 MiB = 288 MiB of GPU memory); an upload that does not fit takes a staging buffer as before. The peak use is logged.
+// A headset: 6144, its memory is short and an hour of play used 5142 at the most.
 VkDeviceSize upload_ring_bytes() {
-    static const VkDeviceSize b = static_cast<VkDeviceSize>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "upload_slot_kb", 8192), 64, 8192)) << 10;
+    static const VkDeviceSize b = static_cast<VkDeviceSize>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "upload_slot_kb", extras::stereo::active() ? 6144 : 8192), 64, 8192)) << 10;
     return b;
 }
 

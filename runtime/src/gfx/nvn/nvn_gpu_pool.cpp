@@ -895,6 +895,7 @@ BufRef resolve_in_pool(uint64_t gpu_address, uint64_t size, MemoryPool** pool_ou
 }
 }  // namespace
 
+
 void pool_shutdown() {
     pcopy_shutdown();   // [nvn] pool_copy: the landing thread stops and pending records go (the device is idle; the pools go below)
     {   // stop the importer first: a pool it is working on finishes, queued ones are dropped

@@ -399,7 +399,7 @@ void install(const FeatureInstall& in) {
     {
         const double fog = settings::get_double(settings::Key::FogStrength);
         gfx::Tuning& t = gfx::tuning();
-        t.ufs_block.store(3);
+        t.ufs_block.store(config_get_bool("vr", "active", false) ? 0 : 3);   // the shader's c3 is block 0 (NVN's start there): only then the setting does something, elsewhere it stays as it was
         t.ufs_mask.store((1u << 3) | (1u << 7) | (1u << 11));   // c3[0].w, c3[1].w, c3[2].w
         t.ufs_scale.store(static_cast<float>(fog));
         t.ufs_hash.store(0x7c8c05da24a1f5a2ull);

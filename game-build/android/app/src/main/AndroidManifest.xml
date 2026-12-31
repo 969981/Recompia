@@ -7,6 +7,14 @@
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:name="android.hardware.type.pc" android:required="false" />
+    <uses-feature android:name="android.hardware.vr.headtracking" android:version="1" android:required="false" />
+    <!-- Nothing here reads hands. Without this and the permission below the app counts as controllers only, and a headset whose controllers sleep may put its own message over the game instead of ours -->
+    <uses-feature android:name="oculus.software.handtracking" android:required="false" />
+    <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="false" />
+    <!-- requiredFeature: a phone does not ask for these three. A Quest declares this feature, and not android.hardware.vr.headtracking -->
+    <uses-permission android:name="com.oculus.permission.HAND_TRACKING" android:requiredFeature="oculus.hardware.standalone_vr" />
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR" android:requiredFeature="oculus.hardware.standalone_vr" />
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" android:requiredFeature="oculus.hardware.standalone_vr" />
 
     <!-- Data root /sdcard/Recompia (special access, granted once in settings or with grant-storage.sh) -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
@@ -29,6 +37,9 @@
 
     <!-- "Set as wallpaper" on a photo: the phone's own crop and preview page (WallpaperManager looks it up; ui/PhotoViewer.kt) -->
     <queries>
+        <provider android:authorities="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker" />
+        <intent><action android:name="org.khronos.openxr.OpenXRRuntimeService" /></intent>
+        <intent><action android:name="org.khronos.openxr.OpenXRApiLayerService" /></intent>
         <intent>
             <action android:name="android.service.wallpaper.CROP_AND_SET_WALLPAPER" />
             <data android:mimeType="image/*" />
@@ -45,6 +56,9 @@
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <!-- For Quest headsets: a Quest 3 gives the GPU one level more and the CPU one less (599 instead of 545 MHz on battery), as the GPU sets the frame rate here -->
+        <meta-data android:name="com.oculus.trade_cpu_for_gpu_amount" android:value="1" />
 
         <!-- The UI. The alias keeps the stable name org.recompia.pkp.MainActivity. -->
         <activity
@@ -84,7 +98,30 @@
             android:resizeableActivity="true"
             android:preferMinimalPostProcessing="true"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+            <!-- For free windows only: 1920 x 1080 pixels at a Quest 3's own density, where the flat window would open at 1280 x 800 -->
+            <layout android:defaultWidth="1536dp" android:defaultHeight="864dp" android:gravity="center" />
+        </activity>
+
+        <!-- The same game in a VR headset (GameLauncher picks it there): no launcher entry, so a phone never shows it -->
+        <activity
+            android:name=".VrActivity"
+            android:process=":game"
+            android:exported="false"
+            android:label="Recompia"
+            android:screenOrientation="landscape"
+            android:launchMode="singleInstance"
+            android:alwaysRetainTaskState="true"
+            android:resizeableActivity="true"
+            android:preferMinimalPostProcessing="true"
+            android:configChanges="mcc|mnc|touchscreen|colorMode|layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="com.oculus.intent.category.VR" />
+                <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD" />
+            </intent-filter>
+        </activity>
 
         <!-- The running game, kept alive while the player switches apps (in the game's process: lmkd killed it in the background) -->
         <service

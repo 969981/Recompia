@@ -29,11 +29,14 @@
 #include "nxrt/host_device.h"
 #include "nxrt/input.h"
 #include "nxrt/log.h"
+#include "nxrt/vr.h"
 #include "../os/os_android_display.h"
 #include "../os/os_android_vkdriver.h"
+#include "../os/os_android_xr.h"
 
 #if defined(__ANDROID__)
 #include <android/native_window.h>
+#include <jni.h>
 #endif
 
 #if defined(__APPLE__)
@@ -92,6 +95,18 @@ float pixel_density() {
 std::atomic<void*> g_surface_seen{nullptr};       // the last non-null one
 std::atomic<uint64_t> g_surface_gen{0};
 void* window_surface_handle() {
+#if defined(__ANDROID__)
+    if (g_window && os::xr_active()) {   // in a headset: the virtual screen, which outlives the activity's surface
+        static void* const w = [] {
+            auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+            JavaVM* vm = nullptr;
+            auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+            if (!env || !activity || env->GetJavaVM(&vm) != JNI_OK) return static_cast<ANativeWindow*>(nullptr);
+            return os::xr_window(vm, env->NewGlobalRef(activity));
+        }();
+        if (w) return w;
+    }
+#endif
     return g_window ? SDL_GetPointerProperty(SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr) : nullptr;
 }
 // True while a window that had a native surface has none (between surfaceDestroyed and surfaceCreated): nothing can be presented.
@@ -100,6 +115,13 @@ bool surface_gone() { return g_surface_seen.load() && !window_surface_handle(); 
 // Client size in pixels, 0 x 0 while minimised, while the surface is gone, or without a window.
 void current_pixel_size(int* w, int* h) {
     int pw = 0, ph = 0;
+#if defined(__ANDROID__)
+    if (os::xr_active() && window_surface_handle() != SDL_GetPointerProperty(SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr)) {
+        if (w) *w = os::xr_screen().w;   // SDL knows the activity's window, not the virtual screen
+        if (h) *h = os::xr_screen().h;
+        return;
+    }
+#endif
     if (g_window && !window_flag(SDL_WINDOW_MINIMIZED) && !surface_gone() && !SDL_GetWindowSizeInPixels(g_window, &pw, &ph)) pw = ph = 0;
 #if defined(__ANDROID__)
     // SDL can report 0 x 0 when its surface event was missed at start (a surface lost and made again while the activity started): the
@@ -334,6 +356,13 @@ void gamepad_opened(SDL_JoystickID id, uint64_t ts) {
     for (const OpenPad& p : g_pads) {
         if (p.id == id) return;  // duplicate notification for a pad already open
     }
+#if defined(__ANDROID__)
+    // the headset's own controllers as Android lists them: the session has them (os_android_xr.cpp Pad), and a flat window gets no press of them (TouchOverlay)
+    if ((os::xr_ready() || std::getenv("NXRT_HEADSET_WINDOW")) && SDL_GetGamepadVendorForID(id) == 0x2833) {
+        NXLOG_I(kTag, "gamepad %u is the headset's own controllers: not opened", static_cast<unsigned>(id));
+        return;
+    }
+#endif
     SDL_Gamepad* pad = SDL_OpenGamepad(id);
     if (!pad) {
         NXLOG_W(kTag, "gamepad %u: open failed: %s", static_cast<unsigned>(id), SDL_GetError());
@@ -1135,6 +1164,15 @@ int pump_events(bool wait, int timeout_ms) {
         translate(ev);
         have = SDL_PollEvent(&ev);
     }
+#if defined(__ANDROID__)
+    // The headset is off or its own menu is open: the game stands still here, as it does in Android's background (app_state_watch).
+    if (os::xr_away() && !g_quit) {
+        diag_set_suspended(true);
+        while (os::xr_away() && !g_quit)
+            if (SDL_WaitEventTimeout(&ev, 50)) translate(ev), ++handled;
+        diag_set_suspended(false);
+    }
+#endif
     return handled;
 }
 

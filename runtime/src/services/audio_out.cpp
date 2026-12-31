@@ -17,6 +17,7 @@
 // next one to the sink: every late wake-up (15.6 ms without a 1 ms timer) stretched the stream, and the sink held one buffer at a
 // time, so the device ran dry between buffers.
 #include "services_internal.h"
+#include "../os/os_android_xr.h"
 
 #include <algorithm>
 #include <array>
@@ -494,6 +495,13 @@ void Stream::pace() {
             cv_.wait(lk, [this] { return !started_ || !queue_.empty(); });
             continue;
         }
+#if defined(__ANDROID__)
+        if (nxrt::os::xr_away()) {   // the headset is off: the game's sound stands still too, and goes on where it was
+            cv_.wait_for(lk, std::chrono::milliseconds(50), [this] { return !started_; });
+            clock_at = dev_moved = Clock::now();
+            continue;
+        }
+#endif
         const uint64_t epoch = epoch_;
 
         // Submit what was appended, in order. References into the deque stay valid while epoch_ is unchanged (only this thread pops,

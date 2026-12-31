@@ -15,3 +15,5 @@
 -keep class com.github.luben.zstd.** { *; }
 # The runtime hands over a photo by method name (JNI, runtime/src/os/os_android_photo.cpp): no Kotlin caller.
 -keepclassmembers class org.recompia.pkp.GameActivity { boolean savePhoto(java.nio.ByteBuffer, int, int, long, byte[]); }
+# The headset session asks for the pointer and the picture of the controllers by method name (JNI, runtime/src/os/os_android_xr.cpp open_art).
+-keepclassmembers class org.recompia.pkp.VrActivity { *** drawArt(...); *** guide(...); *** tile(...); }

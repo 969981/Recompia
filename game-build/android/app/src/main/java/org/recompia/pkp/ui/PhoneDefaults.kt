@@ -17,6 +17,7 @@ object PhoneDefaults {
         val screenW: Int = 0,          // the screen in pixels, landscape (WindowManager maximumWindowMetrics); 0 = unknown
         val screenH: Int = 0,
         val ramBytes: Long = 0,        // MemTotal alone; 0 = unknown
+        val headset: Boolean = false,  // GameLauncher.isHeadset
     )
 
     /** The whole classification, in one place. Memory tier from RAM; performance class from the GPU family. */
@@ -44,6 +45,8 @@ object PhoneDefaults {
     fun untestedGpu(f: Facts) = (adreno(f) ?: 0) >= 740 && (adreno(f) ?: 0) !in TURNIP_740_PLUS
     /** pkp.ini [pkp] resolution (percent of the screen per side) and controls.ini [display] fps_limit for a fresh install. */
     fun performance(f: Facts): Pair<String, String> = when {
+        // 50 % of the big screen's 2880 x 1620 ([vr] picture_height), no frame limit (the headset paces the picture itself): tested in a headset
+        f.headset -> "50" to "0"
         // the same pixels as the earlier defaults (Maximum resolution x Resolution of a 1920 x 1080 game image), as a share of the screen
         // on the phone each class was set for: a foldable's near-square inner screen shows 1920 of the game's width on more pixels, a slab 1:1
         // unmeasured: estimate from GPU generation and cooling
@@ -81,13 +84,13 @@ object PhoneDefaults {
         missing("nvn", "dump_missing", "shader_cache/missing")
         missing("nvn", "shader_order", "shader_cache/shader_order.txt")
         missing("nvn", "gpl", "false")
-        missing("nvn", "shader_preload_mb", if (lowMemory(f)) "0" else "256")
+        missing("nvn", "shader_preload_mb", if (f.headset || lowMemory(f)) "0" else "256")
         // pool_copy_mb = 768 saved no memory and stuttered more: the value this app wrote before goes, the runtime's default applies
         if (ini.get("nvn", "pool_copy_mb")?.trim() == "768") ini.remove("nvn", "pool_copy_mb")
         // [gfx] present_scale is internal (no row since the one resolution): 75 on the Low memory profile, else the runtime's 100. The
         // values the removed row offered go back to that (a 50 would also cap the resolution at half the screen); another number stays
         // (a tester's).
-        if (ini.get("gfx", "present_scale")?.trim() in setOf("83", "67", "50")) { if (lowMemory(f)) ini.set("gfx", "present_scale", "75") else ini.remove("gfx", "present_scale") }
+        if (ini.get("gfx", "present_scale")?.trim() in setOf("83", "67", "50")) { if (lowMemory(f) && !f.headset) ini.set("gfx", "present_scale", "75") else ini.remove("gfx", "present_scale") }
         // checked by eye on a phone: read-only depth kept, no frame grid (the HUD at the screen's resolution is always on: the runtime's)
         missing("nvn", "depth_ro_keep", "1")
         missing("latency", "grid", "false")
@@ -98,16 +101,21 @@ object PhoneDefaults {
         missing("pkp", "touch_camera_speed", cam.speed.toString())
         missing("pkp", "touch_camera_invert_x", if (cam.invertX) "1" else "0")
         missing("pkp", "touch_camera_invert_y", if (cam.invertY) "1" else "0")
-        if (lowMemory(f)) {
+        // A headset has its own set, the one it was tested with, whichever side of LOW_MEMORY_BYTES it is on (one with a Snapdragon
+        // XR2 Gen 2 has 12.07 GiB with its swap, 75 MB above it): the heap in a file as with low memory, but none of the savers that cost
+        // picture (present_scale, texture_cap, bc_decode_small, shadow_map_scale) and the game's own menus.
+        if (f.headset || lowMemory(f)) {
             // Low memory profile (8 GB phones, measured on a Tensor G2 / Mali-G710): a file-backed game heap in the cache folder (its
             // free space is checked again at every start: GameActivity falls back to the zram heap below HEAP_FILE_FREE_BYTES)
             missing("memory", "heap_section", "1")
             missing("memory", "section_dir", f.cacheDir)
             missing("nvn", "pool_ahb", "off")          // AHB pins pages the file backing wants to release
+        }
+        if (lowMemory(f) && !f.headset) {
             missing("gfx", "present_scale", "75")
             missing("pkp", "menu_in_game", "0")
         }
-        if (lowMemory(f) || maliSavers(f)) {   // the texture and shadow savers
+        if (!f.headset && (lowMemory(f) || maliSavers(f))) {   // the texture and shadow savers
             missing("gfx", "bc_decode_small", "true")
             missing("gfx", "texture_cap", "2")
             missing("gfx", "texture_cap_min_px", "256")
@@ -123,6 +131,7 @@ object PhoneDefaults {
         for ((k, v) in listOf("window_mode" to "borderless")) {
             if (controls.get("display", k).isNullOrBlank()) { controls.set("display", k, v); changed = true }
         }
+        if (f.headset && controls.get("hdr", "mode").isNullOrBlank()) { controls.set("hdr", "mode", "off"); changed = true }   // here, not in pkp.ini: that would win over the player's choice in Settings
         // [upscale] mode off on phones: FSR 1 is no longer offered there (9.4 ms per frame on a large phone screen); an fsr1 of an
         // earlier build becomes SGSR, the phone's upscaler. The scene sharpen is the runtime's.
         val mode = controls.get("upscale", "mode")?.trim()
@@ -142,13 +151,22 @@ object PhoneDefaults {
     val MALI_8GB = Facts(11 * GIB, "Mali-G710", false, false, "/data/user/0/org.recompia.pkp/cache", 2400, 1080)
     val OTHER = Facts(16 * GIB, "Adreno (TM) 650", true, false, "/data/user/0/org.recompia.pkp/cache")
     val ELITE = Facts(16 * GIB, "Adreno (TM) 830", true, false, "/data/user/0/org.recompia.pkp/cache")
+    val QUEST = Facts(12_661_732L * 1024, "Adreno (TM) 740", true, false, "/data/user/0/org.recompia.pkp/cache", headset = true)
     val MALI_12GB = Facts(17 * GIB, "Mali-G715", false, false, "/data/user/0/org.recompia.pkp/cache", 2244, 1008, 11 * GIB)
 
     /** The rule per device class, fresh and existing ini files (player values kept, line endings kept). */
     fun selfCheck() {
         fun fresh(f: Facts): Pair<Ini, Ini> = (Ini.parse("") to Ini.parse("")).also { (i, c) -> check(apply(i, c, "/sdcard/Recompia", f)) }
+        for (ram in listOf(12_661_732L * 1024, 11 * GIB)) {   // a real headset's figure, and one below the limit: the same picture either way
+            val (hi, hc) = fresh(QUEST.copy(ramSwapBytes = ram))
+            check(hi.get("nvn", "pool_ahb") == "off" &&
+                hi.get("pkp", "resolution") == "50" && hc.get("display", "fps_limit") == "0" && hc.get("hdr", "mode") == "off" &&
+                hi.get("memory", "heap_section") == "1" && hi.get("nvn", "shader_preload_mb") == "0" && hi.get("pkp", "menu_in_game") == null &&
+                listOf("present_scale", "texture_cap", "texture_cap_min_px", "bc_decode_small", "shadow_map_scale").all { hi.get("gfx", it) == null } &&
+                hi.get("vr", "screen") == null && hi.get("vr", "view") == null) { hi.text() + hc.text() }   // no view: the first Play asks for it
+        }
         val (fi, fc) = fresh(FOLD)
-        check(fi.get("pkp", "resolution") == "35" && fc.get("display", "fps_limit") == "30" && fc.get("display", "render_scale") == null) { fi.text() + fc.text() }
+        check(fc.get("hdr", "mode") == null && fi.get("pkp", "resolution") == "35" && fc.get("display", "fps_limit") == "30" && fc.get("display", "render_scale") == null) { fi.text() + fc.text() }
         check(fi.get("memory", "heap_section") == null && fi.get("nvn", "shader_preload_mb") == "256" && fi.get("pkp", "scene_upscaler") == "1")
         check(fi.get("gfx", "ui_native") == null && fi.get("nvn", "depth_ro_keep") == "1" && fi.get("latency", "grid") == "false" &&
             fi.get("nvn", "compute_shadows") == "false" && fi.get("memory", "heap_gb") == "9" && fi.get("gfx", "present_scale") == null)
