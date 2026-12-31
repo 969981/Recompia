@@ -23,7 +23,8 @@ from typing import Any, Callable
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "world-diff"))
 from bridge import BridgeClient, BridgeError  # noqa: E402
 
-FLOOR_GIB, CLIENT_GIB = 4.0, 4.8   # free commit kept at all times; what one client without a picture takes
+# free commit kept at all times (COOP_TEST_FLOOR_GIB: less on a PC nobody uses, never under 2); what one client without a picture takes
+FLOOR_GIB, CLIENT_GIB = max(2.0, float(os.environ.get("COOP_TEST_FLOOR_GIB") or 4.0)), 4.8
 TAP = 6                            # frames of a button tap at 30 fps
 SEATED = 4                         # status "mode" while sitting
 BAG_GRID_SLOTS = 120               # main bag grid slots 0..119 (core/pkp_layout.h kBagSlots)
