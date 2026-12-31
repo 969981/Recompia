@@ -88,7 +88,7 @@ constexpr const char* kSquareQuadFs = "eaa545bbb9251212";
 
 // The target marker's ground tiles (the dashed outline where a move or a placed item lands): drawn before the camera block is bound, from
 // their own projection block (game::Render::jitter_decal_vs / _fs). 3.0.0 changed the vertex shader.
-constexpr const char* kMarkerVs = V300<const char*>("c783b84097a6e161", "8ef279a6af886a66");
+constexpr const char* kMarkerVs = "c783b84097a6e161";
 constexpr const char* kMarkerFs = "bd95575680cf77b1";
 
 // The post pass before the scene stretch (game::Render::pre_aa_fs): FXAA 3.11 (subpixel 0.75) while its uniform block (fragment slot 2)

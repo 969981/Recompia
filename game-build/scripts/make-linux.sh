@@ -33,9 +33,6 @@ pkg="$out/$name"
 
 rt="$repo/build/rtdll/libpkp_rt.so"
 [ -f "$rt" ] || { echo "no runtime at $rt (cmake -DPKP_RT_DLL=ON, target pkp_rt)" >&2; exit 1; }
-# the 2.0.1a twin (PKP_GAME_BUILD=201), built into its own dir by the same workflow
-rt201="$repo/build/rtdll201/libpkp_rt201.so"
-[ -f "$rt201" ] || { echo "no 2.0.1a runtime at $rt201 (cmake -DPKP_RT_DLL=ON -DPKP_GAME_BUILD=201, target pkp_rt)" >&2; exit 1; }
 # the co-op runtimes (game-build/world, PKP_RT_DLL=ON), built into a dir of their own too
 rtworld="$repo/build/rtworld"
 for f in librecompia_server_rt.so librecompia_world_rt.so; do
@@ -56,8 +53,6 @@ cp -R "$launcher/." "$pkg/"
 # the runtime
 install -m 755 "$rt" "$pkg/libpkp_rt.so"
 install -m 755 "$rt" "$pkg/tools/build/sdk/libpkp_rt.so"
-install -m 755 "$rt201" "$pkg/libpkp_rt201.so"
-install -m 755 "$rt201" "$pkg/tools/build/sdk/libpkp_rt201.so"
 for f in librecompia_server_rt.so librecompia_world_rt.so; do
     install -m 755 "$rtworld/$f" "$pkg/$f"                     # the launcher copies it beside the co-op programs
     install -m 755 "$rtworld/$f" "$pkg/tools/build/sdk/$f"     # pkp_coop.py links the programs against it

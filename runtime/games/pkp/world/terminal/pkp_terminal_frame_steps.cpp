@@ -143,9 +143,8 @@ void observe(::Ctx* c, uint64_t base) {
     if (++frame % kObserveFrames != 1) return;
     if (frame == 1) {   // not at install: the game's code is loaded after that
         for (const L::FramePart& part : L::kFrameParts)
-            if (kGameBuild < 300 || part.fn != L::kActorMotionStep) check_part(base, part);
-        if constexpr (kGameBuild >= 300)
-            for (const L::FramePart& part : L::kSplitFrameParts) check_part(base, part);
+            if (part.fn != L::kActorMotionStep) check_part(base, part);
+        for (const L::FramePart& part : L::kSplitFrameParts) check_part(base, part);
     }
     const uint64_t pm = guest::deref(base + L::kPlayerManager);
     if (!pm || !guest::ok(pm + L::kManagerKind4 + uint64_t{L::kManagerKind4Count} * 8, 8)) return;

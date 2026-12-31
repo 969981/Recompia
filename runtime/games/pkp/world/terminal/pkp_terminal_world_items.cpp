@@ -213,7 +213,7 @@ void game_frame(::Ctx* c) {
 }  // namespace nxrt::games::pkp::world::terminal::world_items
 
 // The own player's hit on a fruit tree (Headbutt, Cut and their stronger forms), called by the tree's own hit function
-// (client_fruit_tree_201.py) once the game let the hit through. The tree shakes here at once. Its fruit and its record are the server's,
+// (client_fruit_tree.py) once the game let the hit through. The tree shakes here at once. Its fruit and its record are the server's,
 // and the game has no request for such a hit, because its host sees the visitor swing. So the hit is sent, and the server's tree answers
 // it (world/server/pkp_world_tree_hits). Another player's swing shown here hits the tree too; that hit is for that player's game to send.
 extern "C" void pkp_visitor_tree_hit(uint64_t tree, uint64_t hitter, uint32_t kind) {

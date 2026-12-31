@@ -181,9 +181,9 @@ std::string gate_state(::Ctx* c, uint64_t gm) {
     }
     // the mode stack of slot 0 (*(main + kLocalPlayerStates), 0xa0 bytes per slot): count +0, entries +4.., default +0x90
     char stack[96] = "none";
-    if (guest::ok(ps + V300(0xb0, 0xa0), 4)) {
+    if (guest::ok(ps + 0xb0, 4)) {
         const uint32_t n = guest::rd<uint32_t>(ps);
-        int k = std::snprintf(stack, sizeof stack, "n %u default %u:", n, guest::rd<uint32_t>(ps + V300(0xa0, 0x90)));
+        int k = std::snprintf(stack, sizeof stack, "n %u default %u:", n, guest::rd<uint32_t>(ps + 0xa0));
         for (uint32_t i = 0; i < n && i < 8 && k > 0 && k < static_cast<int>(sizeof stack) - 8; ++i)
             k += std::snprintf(stack + k, sizeof stack - k, " %u", guest::rd<uint32_t>(ps + 4 + 4 * i));
     }

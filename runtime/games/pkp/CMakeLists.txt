@@ -5,23 +5,11 @@
 #   nxrt_game_pkp        + play-mode hooks (links nxrt_gfx; only with NXRT_BUILD_GFX). pkp.exe links this one.
 set(_pkp "${CMAKE_CURRENT_SOURCE_DIR}")
 set(_rt "${PROJECT_SOURCE_DIR}")
-# Which build of the game's main this game layer is for (core/pkp_game_version.h): 300 = 3.0.0 (the source's own values), 201 = 2.0.1a
-# (every M()/A() goes through the generated core/pkp_layout_v201.inc; a value with no 2.0.1a counterpart does not compile).
-set(PKP_GAME_BUILD "300" CACHE STRING "game main build: 300 (3.0.0) or 201 (2.0.1a)")
-set_property(CACHE PKP_GAME_BUILD PROPERTY STRINGS 300 201)
-if(NOT PKP_GAME_BUILD MATCHES "^(300|201)$")
-    message(FATAL_ERROR "PKP_GAME_BUILD must be 300 or 201, not '${PKP_GAME_BUILD}'")
-endif()
-add_compile_definitions(PKP_GAME_BUILD=${PKP_GAME_BUILD})
 # The hook sites the lift was made from, as a short hash (line endings folded) in the co-op rules (pkp_coop.h kCoopRules): a build lifted
 # from other sites is refused at the co-op join. Read at configure time only: main.sites is not made a configure dependency, because
 # NxRecomp.cmake already declares it in builds that move the guest layout (Android), and ninja refuses one file declared twice under
 # two spellings (a stale lift is caught by pkp_lift_check).
-if(PKP_GAME_BUILD STREQUAL "201")   # the site list of the build this game layer is for (recomp/games/pkp/config.py for_build)
-    set(_pkp_sites "${_rt}/../recomp/games/pkp/main201.sites")
-else()
-    set(_pkp_sites "${_rt}/../recomp/games/pkp/main.sites")
-endif()
+set(_pkp_sites "${_rt}/../recomp/games/pkp/main.sites")
 if(EXISTS "${_pkp_sites}")
     file(READ "${_pkp_sites}" _pkp_sites_text)
     string(REPLACE "\r\n" "\n" _pkp_sites_text "${_pkp_sites_text}")
@@ -148,7 +136,6 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_audio_dsp_filters.cpp"
         "${_pkp}/core/pkp_audio_dsp_reverb.cpp"
         "${_pkp}/core/pkp_job_spin.cpp"
-        "${_pkp}/core/pkp_worker_inputs.cpp"
         "${_pkp}/core/pkp_load_failures.cpp"
         "${_pkp}/render/pkp_quality.cpp"
         "${_pkp}/render/pkp_taa.cpp"
@@ -262,7 +249,6 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_strings.cpp"
         "${_pkp}/core/pkp_job_spin.cpp"
         "${_pkp}/core/pkp_hook_census.cpp"
-        "${_pkp}/core/pkp_port.cpp"
         "${_pkp}/world/proto/pkp_world_proto_kinds.cpp"
         "${_pkp}/world/proto/pkp_world_proto_handshake.cpp"
         "${_pkp}/world/proto/pkp_world_proto_local.cpp"
@@ -360,7 +346,6 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_dig_find.cpp"
         "${_pkp}/world/server/pkp_world_spot_return.cpp"
         "${_pkp}/world/server/pkp_world_executor.cpp"
-        "${_pkp}/world/server/pkp_world_inhale_trace.cpp"
         "${_pkp}/world/server/pkp_world_ability_credit.cpp"
         "${_pkp}/world/server/pkp_world_photo_count.cpp"
         "${_pkp}/world/server/pkp_world_selection_log.cpp"

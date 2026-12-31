@@ -79,8 +79,7 @@ std::string command(const std::string& arg) {
     if (w == "all") {
         for (uint8_t i : kStoryIds)
             g_want.push_back(static_cast<uint16_t>(i | 0x100));
-        if constexpr (kGameBuild == 300)
-            for (uint8_t i : kStoryIds300) g_want.push_back(static_cast<uint16_t>(i | 0x100));
+        for (uint8_t i : kStoryIds300) g_want.push_back(static_cast<uint16_t>(i | 0x100));
         for (uint8_t m : kMoves)
             g_want.push_back(static_cast<uint16_t>(m | 0x300));
         return "abilities: every story ability and every move is set on the next game frame with a stage up (save afterwards to keep it)";

@@ -135,26 +135,24 @@ void on_dream_leave() { dream_request({}); }
 // 3.0.0 remembers where a player arrives and measures the creatures' distance from there until the own player is warped or an event ends.
 // Whether either happens for the server's own body is not known: this line says so for every arrival. Reads only.
 void log_arrival_spot(double t) {
-    if constexpr (kGameBuild >= 300) {
-        const uint64_t gm = trip::game_state(g_base);
-        if (!gm || !guest::ok(gm + L::kStateArrivalSet, 1) || !guest::ok(gm + L::kStateArrivalSpot, 16)) {
-            NXLOG_W(kTag, "server travel %u: arrival spot: the game state cannot be read", g_arrived_id);
-            return;
-        }
-        const unsigned set = guest::rd<uint8_t>(gm + L::kStateArrivalSet);
-        float spot[3] = {}, own[4] = {};
-        for (int i = 0; i < 3; ++i) spot[i] = guest::rd<float>(gm + L::kStateArrivalSpot + 4 * i);
-        if (!players::position(players::in_slot(g_base, 0), own)) {
-            NXLOG_W(kTag, "server travel %u: arrival spot, %.1f s after the arrival in stage %d: remembered %s (%.1f, %.1f, %.1f), the server has no body",
-                    g_arrived_id, t - g_arrived_s, trip::stage(g_base), set ? "yes" : "no", spot[0], spot[1], spot[2]);
-            return;
-        }
-        const float dx = own[0] - spot[0], dy = own[1] - spot[1], dz = own[2] - spot[2];
-        NXLOG_I(kTag, "server travel %u: arrival spot, %.1f s after the arrival in stage %d: still remembered %s (%u), spot (%.1f, %.1f, %.1f), "
-                "the server's body (%.1f, %.1f, %.1f), %.1f apart; creatures are measured from %s",
-                g_arrived_id, t - g_arrived_s, trip::stage(g_base), set ? "yes" : "no", set, spot[0], spot[1], spot[2], own[0], own[1], own[2],
-                std::sqrt(dx * dx + dy * dy + dz * dz), set ? "the spot" : "the body");
+    const uint64_t gm = trip::game_state(g_base);
+    if (!gm || !guest::ok(gm + L::kStateArrivalSet, 1) || !guest::ok(gm + L::kStateArrivalSpot, 16)) {
+        NXLOG_W(kTag, "server travel %u: arrival spot: the game state cannot be read", g_arrived_id);
+        return;
     }
+    const unsigned set = guest::rd<uint8_t>(gm + L::kStateArrivalSet);
+    float spot[3] = {}, own[4] = {};
+    for (int i = 0; i < 3; ++i) spot[i] = guest::rd<float>(gm + L::kStateArrivalSpot + 4 * i);
+    if (!players::position(players::in_slot(g_base, 0), own)) {
+        NXLOG_W(kTag, "server travel %u: arrival spot, %.1f s after the arrival in stage %d: remembered %s (%.1f, %.1f, %.1f), the server has no body",
+                g_arrived_id, t - g_arrived_s, trip::stage(g_base), set ? "yes" : "no", spot[0], spot[1], spot[2]);
+        return;
+    }
+    const float dx = own[0] - spot[0], dy = own[1] - spot[1], dz = own[2] - spot[2];
+    NXLOG_I(kTag, "server travel %u: arrival spot, %.1f s after the arrival in stage %d: still remembered %s (%u), spot (%.1f, %.1f, %.1f), "
+            "the server's body (%.1f, %.1f, %.1f), %.1f apart; creatures are measured from %s",
+            g_arrived_id, t - g_arrived_s, trip::stage(g_base), set ? "yes" : "no", set, spot[0], spot[1], spot[2], own[0], own[1], own[2],
+            std::sqrt(dx * dx + dy * dy + dz * dz), set ? "the spot" : "the body");
 }
 
 // The game writes the present area as the return area when an arrival fails, and the island is no place to return to. The area the group left stays.

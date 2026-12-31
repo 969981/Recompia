@@ -692,7 +692,7 @@ class BuildService : Service() {
         fun libraryStale(ctx: Context): Boolean {
             val p = ctx.getSharedPreferences(PREFS, MODE_PRIVATE)
             val built = LibraryCheck.exportU32(Paths.gameLibrary(ctx), "pkp_rt_api") ?: p.getLong("library_api", -1L).takeIf { it >= 0 }
-            // the runtime the library loads (libpkp_rt201.so for a 2.0.1a build, GameActivity.runtimeLibrary), not always 3.0.0's
+            // the runtime the library loads (GameActivity.runtimeLibrary)
             val rtName = LibraryCheck.runtime(Paths.gameLibrary(ctx)) ?: "libpkp_rt.so"
             val runtime = LibraryCheck.exportU32(File(ctx.applicationInfo.nativeLibraryDir, rtName), "pkp_rt_api")
             if (built != null && runtime != null && built != runtime) {

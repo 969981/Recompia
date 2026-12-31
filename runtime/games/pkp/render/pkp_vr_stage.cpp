@@ -60,7 +60,7 @@ constexpr float kGlideFrom = 0.9f, kGlideTo = 0.1f;   // metres off the best pla
 constexpr float kTau = 6.2831853f;
 // the game hides the character when its follow camera is this close to their head (s32 in *kGotVisCfg's table): pressed against a wall while
 // the player sits elsewhere, it would leave an empty stage
-constexpr uint64_t kNearTable = 0x40, kNearCfg = V300(0x6b0ull, 0ull);
+constexpr uint64_t kNearTable = 0x40, kNearCfg = 0x6b0ull;
 
 // The character is to be ahead of the player: 35 degrees beside that is lost already, not 57, and by itself the view turns
 // 45 degrees at most where that is free

@@ -308,12 +308,10 @@ void game_frame(::Ctx* c, bool stage_up, int member, ApplyPP& apply_pp) {
         refresh_play_area(c);
         if (L::kStoryFlags != 0) NXLOG_I(kTag, "shared: the world is up: story flags are 0x%x", guest::rd<uint8_t>(root + L::kStoryFlags));
         if (L::kStoryFlags != 0) NXLOG_I(kTag, "shared: the world is up: the story lets players move %s", movable_text(story_movable(root)).c_str());
-        if constexpr (kGameBuild >= 300) {
-            const uint64_t town = guest::deref(g_base + L::kArrivalManager);
-            if (guest::ok(town, L::kArrivalLargeTown + 1))
-                NXLOG_I(kTag, "shared: the world is up: town resident limit is %s",
-                        guest::rd<uint8_t>(town + L::kArrivalLargeTown) ? "larger (50)" : "smaller (25)");
-        }
+        const uint64_t town = guest::deref(g_base + L::kArrivalManager);
+        if (guest::ok(town, L::kArrivalLargeTown + 1))
+            NXLOG_I(kTag, "shared: the world is up: town resident limit is %s",
+                    guest::rd<uint8_t>(town + L::kArrivalLargeTown) ? "larger (50)" : "smaller (25)");
     }
     g_was_up = true;
     worn::game_frame();

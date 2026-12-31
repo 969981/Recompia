@@ -32,7 +32,7 @@
     <string name="ui_step_of">Étape %1$d sur %2$d : %3$s</string>
     <string name="ui_welcome_title">Bienvenue dans Recompia</string>
     <string name="ui_welcome_body">Recompia transforme votre propre copie du jeu en un programme qui s\'exécute nativement sur ce téléphone. Le jeu est compilé ici, sur ce téléphone, à partir de vos fichiers.</string>
-    <string name="ui_welcome_dump">Vous avez besoin de votre propre dump du jeu, version 3.0.0 (la 2.0.1a, mise à jour 655360, fonctionne aussi) : ses dossiers exefs et romfs.</string>
+    <string name="ui_welcome_dump">Vous avez besoin de votre propre dump du jeu, version 3.0.0 : ses dossiers exefs et romfs.</string>
     <string name="ui_welcome_no_download">Recompia ne télécharge jamais de données du jeu et ne contient aucun fichier du jeu. Tout reste sur ce téléphone.</string>
     <string name="ui_welcome_time">La compilation prend beaucoup de temps sur un téléphone. Laissez-le branché, dans un endroit frais.</string>
     <string name="ui_perm_title">Accès au stockage</string>
@@ -356,7 +356,7 @@
     <string name="ui_mod_save_now">Bouton Sauvegarder dans le menu pause</string>
     <string name="ui_mod_item_editor">Éditeur d\'objets (expérimental)</string>
     <string name="ui_mod_camera_aim_note">Les capacités et les outils visent là où regarde la caméra au lieu de là où regarde votre personnage, et votre personnage se tourne vers la cible quand la capacité démarre.</string>
-    <string name="ui_mod_item_editor_note">Ajoute des lignes à l\'écran des paramètres du jeu (onglet Inventory, sur la 2.0.1 un onglet Items), où vous changez le nombre d\'exemplaires d\'un objet de votre sac. Désactivé pendant Link Play. Faites d\'abord une copie de votre sauvegarde.</string>
+    <string name="ui_mod_item_editor_note">Ajoute des lignes à l\'écran des paramètres du jeu (onglet Inventory), où vous changez le nombre d\'exemplaires d\'un objet de votre sac. Désactivé pendant Link Play. Faites d\'abord une copie de votre sauvegarde.</string>
     <string name="ui_mod_big_box_tabs_note">Chaque onglet contient 3 pages (60 cases) et occupe un des 256 emplacements de l\'île réservés aux grands coffres. Avec 6 onglets (360 cases), environ les 42 premiers grands coffres placés reçoivent tous leurs onglets. Les suivants en reçoivent moins, voire aucun. Sur 1, seul le coffre lui-même est actif. Les onglets contenant des objets restent accessibles si vous réduisez la limite. Les onglets supplémentaires sont désactivés pendant Link Play. Les objets restent sauvegardés.</string>
     <string name="ui_step_name_shaders">Shaders</string>
     <string name="ui_do_later">Faire ceci plus tard</string>
@@ -528,7 +528,7 @@
     <string name="ui_build_needs_files">Choisissez d\'abord les fichiers de votre jeu : le jeu est compilé à partir d\'eux.</string>
     <string name="ui_help_title">Comment mettre vos fichiers du jeu sur le téléphone</string>
     <string name="ui_help_detail">Copier votre propre dump sur ce téléphone</string>
-    <string name="ui_help_intro">Recompia a besoin de votre propre copie déchiffrée du jeu, le même dossier que celui du launcher PC : version 3.0.0 (la 2.0.1a, mise à jour 655360, fonctionne aussi), avec ses dossiers exefs et romfs. Rien n\'est téléchargé.</string>
+    <string name="ui_help_intro">Recompia a besoin de votre propre copie déchiffrée du jeu, le même dossier que celui du launcher PC : version 3.0.0, avec ses dossiers exefs et romfs. Rien n\'est téléchargé.</string>
     <string name="ui_help_1_title">Préparez votre dump sur un PC</string>
     <string name="ui_help_1">Un dossier avec exefs/ et romfs/, ou avec base/ et updates/655360/ comme l\'accepte le launcher PC. Environ 7,3 Go.</string>
     <string name="ui_help_2_title">Faites de la place</string>

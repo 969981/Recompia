@@ -1364,7 +1364,7 @@ entryhook 0x71006c00dc
 entryhook 0x71006cada0
 entryhook 0x71006cb5d4
 entryhook 0x71006cb78c
-#   World server root-cause fixes (3.0.0 [2.0.1a]):
+#   World server root-cause fixes (3.0.0):
 #   - 0x7100764f00 [0x71006e25c0] (kMoveIsLocalControlled): returns 0 on terminal client for non-own movement indices so puppets keep streamed motion.
 #   - 0x7100474520 [0x7100428ea0] (kAbilityActorHit): intercepts ability hits on residents on client, forwards IntentType::ActorHit to server.
 #   - 0x7100a0f920 [0x7100948dc0] (kRoomInteriorWrite): visitor cut on terminal client (eliminates R+0xa4fabc write-wall violation on room enter).
@@ -1588,7 +1588,7 @@ midhook 0x71001281b4
 # The two ticks, counted for the log:
 entryhook 0x71000bea00
 entryhook 0x71000c4660
-# resident update, third part (2.0.1a: one function)
+# resident update, third part
 entryhook 0x71002be324
 # resident update, second part
 entryhook 0x71002c5d60

@@ -25,7 +25,6 @@ name="Recompia-$version"
 [ -x "$launcher/Recompia" ] || { echo "no launcher at $launcher (game-build/scripts/fetch-launcher.sh macos-aarch64 $launcher)" >&2; exit 1; }
 [ -d "$payload/tools/build" ] || { echo "no payload at $payload (game-build/scripts/make-payload.sh)" >&2; exit 1; }
 [ -f "$repo/work/build/rtb/libpkp_rt.dylib" ] || { echo "no runtime dylib at work/build/rtb (cmake --build --target pkp_rt)" >&2; exit 1; }
-[ -f "$repo/work/build/rtb201/libpkp_rt201.dylib" ] || { echo "no 2.0.1a runtime dylib at work/build/rtb201 (-DPKP_GAME_BUILD=201, target pkp_rt)" >&2; exit 1; }
 
 # The layout the launcher expects (paths::exe_dir): tools/ next to the binary, and the runtime dylib twice — beside the binary,
 # as pkp_rt.dll sits beside Recompia.exe on Windows, and in tools/build/sdk, which is where Set up copies it from into the
@@ -44,9 +43,6 @@ cp "$repo/tools/shaders/translator_rev.txt" "$root/tools/build/"
 chmod +x "$root/tools/harness/spirv_harness"
 cp "$repo/work/build/rtb/libpkp_rt.dylib" "$root/libpkp_rt.dylib"
 cp "$repo/work/build/rtb/libpkp_rt.dylib" "$root/tools/build/sdk/libpkp_rt.dylib"
-# the 2.0.1a twin (PKP_GAME_BUILD=201), same two places
-cp "$repo/work/build/rtb201/libpkp_rt201.dylib" "$root/libpkp_rt201.dylib"
-cp "$repo/work/build/rtb201/libpkp_rt201.dylib" "$root/tools/build/sdk/libpkp_rt201.dylib"
 # the build kit's pgo folder, as in the Windows and Linux packages: pkp_build.py loads pkp_pgo.py from it. No profile tools
 # (pgo/tools) here, so the launcher does not offer the optimized build on macOS (gamebuild.rs can_optimize)
 mkdir -p "$root/tools/build/pgo"

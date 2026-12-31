@@ -463,7 +463,7 @@ std::vector<std::string> lines(const std::string& arg) {
 
 }  // namespace nxrt::games::pkp::world::server::why
 
-// The game's condition test (server_why_300.py): at its first read of a condition, before an inversion and with the answer written.
+// The game's condition test (server_why.py): at its first read of a condition, before an inversion and with the answer written.
 namespace why = nxrt::games::pkp::world::server::why;
 namespace {
 void timed_read(const ::Ctx* c, void (*act)(const ::Ctx*)) {

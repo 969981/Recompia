@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <initializer_list>
 #include <string>
-#include "core/pkp_port.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
@@ -460,10 +459,9 @@ void frame(uint64_t base, uint16_t rising, uint8_t bar) {
                         (rising >> 13) & 1, (rising >> 12) & 1, (rising >> 4) & 1, (rising >> 5) & 1,
                         ability(players::in_slot(base, 0)), bar, top.cls);
         held(base, bar);
-        if (const auto own = players::in_slot(base, 0); own && (rising & 0x2000) && ported(Part::Abilities)) use_gate("zr-press", base, own);
+        if (const auto own = players::in_slot(base, 0); own && (rising & 0x2000)) use_gate("zr-press", base, own);
     }
     action(base);
-    if (!ported(Part::Abilities)) return;
     form_state(base);
     own_state(base);
 }

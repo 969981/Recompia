@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Presentation state the game's own UI code stores straight into the save root (2.0.1a): the PC's Challenges and Shop screens set a
 // tip-flag bit in their open state machines, and the PC top menu remembers its cursor per local slot. Those stores are inline in large
-// UI functions (no function of their own to cut), so the client lift transform (recomp/games/pkp/client_pc_ui_stores_201.py) replaces
+// UI functions (no function of their own to cut), so the client lift transform (recomp/games/pkp/client_pc_ui_stores.py) replaces
 // each store statement with a call to pkp_terminal_ui_store, which writes nothing and logs it. The save root is a read-only
 // render buffer on the client; the native screens still open, draw and close. Networking/ownership only.
 #pragma once

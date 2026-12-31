@@ -2,12 +2,17 @@
 
 ## 0.28.11
 
+**Game version 2.0.1a is no longer supported.** From this version on, Recompia needs game version 3.0.0. If you stay on 2.0.1a, do not update: 0.28.10 is the last version for it. If you move on, update your game to 3.0.0 first. Your saves and co-op worlds from 2.0.1a open on 3.0.0.
+
+**Update:** choose **Set up** once after the update, also for solo. Shaders and saves are kept.
+
 - **Report a bug** (F1): the empty line now says what helps ("In a few words: what happened, and where?"), and **Send** needs more than a letter or two.
+- **Set up** (Windows): it now notices when a new version changes how the game is translated. Before, it could keep the old game code.
 - **Linux on Apple silicon** (and any other PC with 16 KB memory pages): characters, menus and textures no longer break into wrong shapes and colors about half a minute after the start.
 
 ### Co-op
 
-**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+**Update:** update the server and all players together. **Set up** prepares co-op too.
 
 - Everyone can change the map, pick things up and use abilities outside the starting area as soon as the story opens it. Before, this stayed locked until a player left and came back, or until the server restarted (#1739, #1723).
 - All Pokémon of a large area exist in every player's game, not just 25 of them (#1749).
@@ -50,7 +55,7 @@ Put on the headset and step into the game. It is the same Android app as on a ph
 
 **With the controllers**
 
-- **Build by hand:** lift your index finger off the trigger to point, squeeze the right grip to take a block, press **A** to place it. Keep **A** held and move the beam to place a row. This needs game version 3.0.0 and the move that breaks blocks.
+- **Build by hand:** lift your index finger off the trigger to point, squeeze the right grip to take a block, press **A** to place it. Keep **A** held and move the beam to place a row. This needs the move that breaks blocks.
 - **Point at menus**, the bag and dialogs, and pull the trigger to choose. All buttons of a gamepad are there too.
 - **The controllers in your hands have a face.** They look around, react to what you do and doze off when you put them down. The face is read from your own game files. **Controllers with a face** in Settings turns it off.
 

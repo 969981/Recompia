@@ -11,7 +11,6 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_hook_set.h"
 #include "core/pkp_language.h"
-#include "core/pkp_port.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
 #include "nxrt/config.h"
@@ -169,13 +168,13 @@ void install(const FeatureInstall& in) {
     fsapi::set_save_image_provider(&provide_save, {kKeptLocal, kKeptAlbum});
     world::title::install(in.hooks, in.base, "client");
     world::title::set_before_identity(&apply_text_language);
-    if (ported(Part::Habitats)) world::befriended::install(in.hooks, in.base, "client");
+    world::befriended::install(in.hooks, in.base, "client");
     world::creature_store::install(in.hooks, in.base, "client");
     world::terminal::frame::install(in.hooks, in.base);
     world::terminal::input::install(in.hooks, in.base);
     world::terminal::mode::install(in.base);
-    if (ported(Part::Talks)) world::terminal::talk::install(in.hooks, in.base);
-    if (ported(Part::Talks)) world::terminal::talk_screen::install(in.hooks, in.base);
+    world::terminal::talk::install(in.hooks, in.base);
+    world::terminal::talk_screen::install(in.hooks, in.base);
     // Log only, in every build: a player must not lose the game over a write we missed. [world] wall = hard ends it instead.
     world::terminal::wall::Mode wmode = world::terminal::wall::Mode::DetectLog;
     const std::string wm = nxrt::config_get_str("world", "wall", "detect");
@@ -185,43 +184,41 @@ void install(const FeatureInstall& in) {
     world::terminal::wall::install(in.hooks, in.base, wmode);
     world::ledger::start(world::ledger::Side::Client);
     world::terminal::tunnel::install(in.hooks, in.base);
-    if (ported(Part::Talks)) world::terminal::story_drop::install(in.hooks, in.base);
-    if (ported(Part::Items)) world::terminal::menu::install(in.hooks, in.base);
-    if (ported(Part::Talks) || ported(Part::Shop)) world::terminal::pc::install(in.hooks, in.base);
+    world::terminal::story_drop::install(in.hooks, in.base);
+    world::terminal::menu::install(in.hooks, in.base);
+    world::terminal::pc::install(in.hooks, in.base);
     wc::own_player::install(in.hooks, in.base);
     wc::replica::start(in.base);
     wc::apply::start(in.base);
-    if (ported(Part::Items)) {
-        world::terminal::world_items::install(in.hooks, in.base);
-        world::terminal::world_items::start(in.base);
-    }
-    if (ported(Part::Weather)) world::terminal::weather::start(in.base);
-    if (ported(Part::Shop)) world::terminal::stands::start(in.base);
-    if (ported(Part::Quests)) world::terminal::request_bubbles::start(in.base);
-    if (ported(Part::Habitats)) world::terminal::habitats::install(in.hooks, in.base);
-    if (ported(Part::Habitats)) world::terminal::house_text::install(in.hooks, in.base);
-    if (ported(Part::Quests)) world::terminal::daily_finds::start(in.base);
-    if (ported(Part::Quests)) world::terminal::photo_count::install(in.hooks, in.base);
-    if (ported(Part::Talks)) wc::moments::start(in.base);
+    world::terminal::world_items::install(in.hooks, in.base);
+    world::terminal::world_items::start(in.base);
+    world::terminal::weather::start(in.base);
+    world::terminal::stands::start(in.base);
+    world::terminal::request_bubbles::start(in.base);
+    world::terminal::habitats::install(in.hooks, in.base);
+    world::terminal::house_text::install(in.hooks, in.base);
+    world::terminal::daily_finds::start(in.base);
+    world::terminal::photo_count::install(in.hooks, in.base);
+    wc::moments::start(in.base);
     wc::shared::start(in.base);
     wc::state_check::start(in.base);
     world::terminal::town_name::start(in.base);
     wc::state_check::set_unsent_edit(&world::terminal::box::unsent_edit);
     wc::shared::set_save_writer(&world::terminal::wall::write_save);
-    if (ported(Part::Talks)) world::terminal::bubbles::start(in.base);
-    if (ported(Part::Talks)) world::terminal::bubble_log::start(in.base);
+    world::terminal::bubbles::start(in.base);
+    world::terminal::bubble_log::start(in.base);
     world::terminal::input::start(in.base);
-    if (ported(Part::Abilities)) world::terminal::pp::start(in.base);
+    world::terminal::pp::start(in.base);
     world::trip::install(in.hooks, in.base, "client", &world::terminal::frame::stage_ready);
-    if (ported(Part::Travel)) world::terminal::travel::install(in.hooks, in.base);
-    if (ported(Part::Talks)) world::terminal::notice::install(in.base);
+    world::terminal::travel::install(in.hooks, in.base);
+    world::terminal::notice::install(in.base);
     world::terminal::roster::install(in.hooks, in.base);
-    if (ported(Part::Items)) world::terminal::item_search::install(in.hooks, in.base);
+    world::terminal::item_search::install(in.hooks, in.base);
     world::terminal::album::start(in.base);
     world::terminal::handy_bag::start(in.base);
     world::terminal::camera::start(in.base);
-    if (ported(Part::Travel)) world::terminal::leave::install(in.hooks, in.base);
-    if (ported(Part::Follow)) world::terminal::follow::install(in.hooks, in.base);
+    world::terminal::leave::install(in.hooks, in.base);
+    world::terminal::follow::install(in.hooks, in.base);
     world::terminal::hud::clear();
 }
 
@@ -243,7 +240,7 @@ void game_frame(::Ctx* c) {
         world::title::game_frame(up);
         wc::own_player::game_frame(c, up, member, world::terminal::return_home::arrival());
         wc::replica::game_frame(c, up, true, member);
-        if (ported(Part::Talks)) wc::moments::game_frame(c, up);
+        wc::moments::game_frame(c, up);
         wc::shared::game_frame(c, up, member, world::terminal::wall::apply_pp);
     }
     // Sync native visitor tunnel outside OwnerScope, then merge replicated apply events (OwnerScope) and
@@ -253,18 +250,18 @@ void game_frame(::Ctx* c) {
     // TunnelResponseScope temporarily re-arms them during response dispatch and restores them on exit.
     world::terminal::tunnel::sync_state(c, ready, member);
     if (world::terminal::tunnel::active()) world::terminal::return_home::tell_entry(c, s.base);
-    if (ported(Part::Travel)) world::terminal::travel::game_frame(c, ready);
+    world::terminal::travel::game_frame(c, ready);
     wc::apply::set_online_bag(world::terminal::tunnel::active());
     wc::apply::handle_stage_down(up);
     if (up) {
         // Check Bag 0x8d close before draining newly arrived tunnel responses so an in-flight pickup response
         // arriving on this frame applies cleanly onto the restored bag instead of being overwritten.
-        if (ported(Part::Items)) world::terminal::item_requests::check_bag_close(c);
+        world::terminal::item_requests::check_bag_close(c);
         for (;;) {
             const uint64_t a_seq = wc::apply::peek_wire_seq();
             const uint64_t t_seq = world::terminal::tunnel::peek_wire_seq();
-            const uint64_t f_seq = !ported(Part::Items) ? 0 : world::terminal::world_items::peek_wire_seq();
-            const uint64_t h_seq = !ported(Part::Habitats) ? 0 : world::terminal::habitats::peek_wire_seq();
+            const uint64_t f_seq = world::terminal::world_items::peek_wire_seq();
+            const uint64_t h_seq = world::terminal::habitats::peek_wire_seq();
             const uint64_t s_seq = wc::shared::peek_wire_seq();
             if (!a_seq && !t_seq && !f_seq && !h_seq && !s_seq) break;
             const auto before = [](uint64_t seq, uint64_t other) { return seq && (!other || seq < other); };
@@ -286,10 +283,10 @@ void game_frame(::Ctx* c) {
             world::terminal::wall::OwnerScope own_scope;
             wc::apply::object_frame(c);
         }
-        if (ported(Part::Items)) world::terminal::world_items::game_frame(c);
-        if (ported(Part::Follow)) world::terminal::follow::game_frame(c);
-        if (ported(Part::Habitats)) world::terminal::habitats::game_frame(c);   // after this frame's cells
-        if (ported(Part::Quests)) world::terminal::daily_finds::game_frame();
+        world::terminal::world_items::game_frame(c);
+        world::terminal::follow::game_frame(c);
+        world::terminal::habitats::game_frame(c);   // after this frame's cells
+        world::terminal::daily_finds::game_frame();
         world::terminal::tunnel::check_deadline(c);
         if (wc::apply::has_deferred_bag()) {
             world::terminal::wall::TunnelResponseScope resp_scope;
@@ -298,28 +295,28 @@ void game_frame(::Ctx* c) {
     } else {
         world::terminal::tunnel::check_deadline(c);
     }
-    if (ported(Part::Talks)) world::terminal::story_drop::game_frame(c, up);
-    if (ported(Part::Items)) world::terminal::own_waits::game_frame(c, s.base, up);   // after this frame's replies
+    world::terminal::story_drop::game_frame(c, up);
+    world::terminal::own_waits::game_frame(c, s.base, up);   // after this frame's replies
     {
         world::terminal::wall::OwnerScope own_scope;
-        if (ported(Part::Shop)) world::terminal::stands::game_frame(c, up);
+        world::terminal::stands::game_frame(c, up);
     }
-    if (ported(Part::Quests)) world::terminal::request_bubbles::game_frame(c, up);   // after this frame's records
-    if (ported(Part::Items)) world::terminal::menu::game_frame(c, up);
-    if (ported(Part::Talks) || ported(Part::Shop)) world::terminal::pc::game_frame(c, up);
+    world::terminal::request_bubbles::game_frame(c, up);   // after this frame's records
+    world::terminal::menu::game_frame(c, up);
+    world::terminal::pc::game_frame(c, up);
     world::map_walk::game_frame(c, s.base, up);   // the map is the world's: the others' ground shows here at once
     world::terminal::town_name::game_frame();
     wc::state_check::game_frame(up, world::terminal::tunnel::active());   // reads only, after all of the above was applied
     // Input (including native 0x8d Bag open), and block outline / ability presentation
     // run OUTSIDE OwnerScope so the write-wall verifies zero server-owned R writes (own player's skill record is client-owned).
     world::terminal::input::game_frame(c, up);
-    if (ported(Part::Talks)) world::terminal::talk::game_frame(c, s.base, up);
-    if (ported(Part::Talks)) world::terminal::talk_screen::game_frame(c, up);
-    if (ported(Part::Abilities)) world::terminal::pp::game_frame(up);
+    world::terminal::talk::game_frame(c, s.base, up);
+    world::terminal::talk_screen::game_frame(c, up);
+    world::terminal::pp::game_frame(up);
     world::terminal::character::game_frame(c, s.base, up);
-    if (ported(Part::Talks)) world::terminal::notice::game_frame(c, up);
-    if (ported(Part::Talks)) world::terminal::bubbles::game_frame(c, up);
-    if (ported(Part::Talks)) world::terminal::bubble_log::game_frame(c, up);
+    world::terminal::notice::game_frame(c, up);
+    world::terminal::bubbles::game_frame(c, up);
+    world::terminal::bubble_log::game_frame(c, up);
     world::terminal::album::game_frame(c, up);
     world::terminal::handy_bag::game_frame(up);
     world::terminal::camera::game_frame(c, up);

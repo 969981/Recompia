@@ -425,7 +425,7 @@ void game_frame(::Ctx* c, bool ready) {
     if (t - g_began_s > kTripSeconds) end_session("the area move did not finish in time: " + wait);
 }
 
-// Called from the client lift (recomp/games/pkp/client_gate_road_201.py) when the player steps onto the road through an area gate. True:
+// Called from the client lift (recomp/games/pkp/client_gate_road.py) when the player steps onto the road through an area gate. True:
 // a story creature is along and the game's own refusal plays. Otherwise the server is asked and the game turns the player back meanwhile.
 static bool gate_road(::Ctx* c, uint32_t slot, uint32_t index) {
     const uint64_t base = g_base;

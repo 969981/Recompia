@@ -441,7 +441,7 @@ enum class StoryNoticeKind : uint32_t {
     Used = 14,      // an object was used: its group, the object, the way (0: the notice without a way)
     AbilityHit = 19,   // an ability hit something: the ability's move, what (a creature: a flag of the game's, 0 or 1; else kHitObject or
                        // kHitBlock), and the creature's CharacterStatus index, the object or the block
-    PcPage = V300(29, 28),       // the entry a lesson left in the computer's menu was opened: 0 the challenges, 1 the shop
+    PcPage = 29,       // the entry a lesson left in the computer's menu was opened: 0 the challenges, 1 the shop
     Scene = 100,       // none of the game's notices: this player's game queued a scene (one of layout::kPlayerScenes) and the item its text
                        // names (0: none), the server plays it;
                        // or layout::kTownFirstStart, the first press of the town's computer
@@ -621,7 +621,7 @@ inline constexpr uint32_t kFadesOthers = 0xa6, kFadesOthersArgs = 2;
 // A motion, the wait for one, a turn or a walk-to-place. Aimed at the talking player they run in that player's game, next to its other
 // commands, and are answered.
 inline constexpr uint32_t kPlayerPoses[] = {0x0b, 0x0c, 0x0e, 0x19, 0x1c, 0x5f};
-inline constexpr size_t kRunnerImage = V300(0x2030, 0x2010);     // an event runner (layout::kRunnerSize): the script work area and its tracks
+inline constexpr size_t kRunnerImage = 0x2030;     // an event runner (layout::kRunnerSize): the script work area and its tracks
 inline constexpr size_t kTrackBytes = 0xa0;        // one track inside the runner (runner + 0x38 + i * 0xa0)
 inline constexpr size_t kCommandArgsMax = 64;      // arguments a Command present carries (8 bytes each: u32 tag, u32 value)
 inline constexpr size_t kPatchMax = 256, kFieldMax = 16;   // runner patches and body fields one CommandDone carries

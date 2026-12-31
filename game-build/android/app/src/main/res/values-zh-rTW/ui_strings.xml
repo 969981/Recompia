@@ -32,7 +32,7 @@
     <string name="ui_step_of">第 %1$d 步，共 %2$d 步：%3$s</string>
     <string name="ui_welcome_title">歡迎使用 Recompia</string>
     <string name="ui_welcome_body">Recompia 會把你自己的遊戲副本轉換成可在這支手機上原生執行的程式。遊戲會使用你的檔案，直接在這支手機上建置。</string>
-    <string name="ui_welcome_dump">你需要自己傾印的遊戲，版本 3.0.0（2.0.1a，即更新 655360，也可以），包含 exefs 和 romfs 資料夾。</string>
+    <string name="ui_welcome_dump">你需要自己傾印的遊戲，版本 3.0.0，包含 exefs 和 romfs 資料夾。</string>
     <string name="ui_welcome_no_download">Recompia 絕不下載遊戲資料，也不包含任何遊戲檔案。一切都只留在這支手機上。</string>
     <string name="ui_welcome_time">在手機上建置需要很長時間。請保持接上充電器，並放在涼爽的地方。</string>
     <string name="ui_perm_title">儲存空間存取權</string>
@@ -356,7 +356,7 @@
     <string name="ui_mod_save_now">暫停選單中的儲存按鈕</string>
     <string name="ui_mod_item_editor">物品編輯器（實驗性）</string>
     <string name="ui_mod_camera_aim_note">技能和工具會瞄準相機所看的方向，而不是角色面朝的方向，並且技能開始時角色會轉向目標。</string>
-    <string name="ui_mod_item_editor_note">在遊戲的設定畫面（Inventory 分頁，在 2.0.1 上為 Items 分頁）中新增項目，可變更背包中物品的持有數量。在 Link Play 期間關閉。請先備份你的存檔。</string>
+    <string name="ui_mod_item_editor_note">在遊戲的設定畫面（Inventory 分頁）中新增項目，可變更背包中物品的持有數量。在 Link Play 期間關閉。請先備份你的存檔。</string>
     <string name="ui_mod_big_box_tabs_note">每個分頁有 3 頁（60 格），並占用島上 256 個大型收納箱位置中的一個。設為 6 個分頁（360 格）時，大約最先放置的 42 個大型收納箱能獲得所有分頁。之後的收納箱分頁會較少或沒有。設為 1 時，只啟用收納箱本身。即使調低上限，有物品的分頁仍可使用。額外分頁在 Link Play 期間關閉。物品會持續保存。</string>
     <string name="ui_step_name_shaders">著色器</string>
     <string name="ui_do_later">稍後再做</string>
@@ -528,7 +528,7 @@
     <string name="ui_build_needs_files">請先選擇你的遊戲檔案：遊戲會使用這些檔案建置。</string>
     <string name="ui_help_title">如何把遊戲檔案放到手機上</string>
     <string name="ui_help_detail">將你自己的傾印複製到這支手機</string>
-    <string name="ui_help_intro">Recompia 需要你自己的、已解密的遊戲副本，也就是電腦版啟動器使用的同一個資料夾：版本 3.0.0（2.0.1a，即更新 655360，也可以），並包含 exefs 和 romfs 資料夾。不會下載任何內容。</string>
+    <string name="ui_help_intro">Recompia 需要你自己的、已解密的遊戲副本，也就是電腦版啟動器使用的同一個資料夾：版本 3.0.0，並包含 exefs 和 romfs 資料夾。不會下載任何內容。</string>
     <string name="ui_help_1_title">在電腦上準備好傾印</string>
     <string name="ui_help_1">包含 exefs/ 和 romfs/ 的資料夾，或如電腦版啟動器所接受，包含 base/ 和 updates/655360/ 的資料夾。約 7.3 GB。</string>
     <string name="ui_help_2_title">騰出空間</string>

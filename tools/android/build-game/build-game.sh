@@ -8,8 +8,7 @@
 #
 # DUMP      the dump: its exefs/ or the last updates/*/exefs/ is used (or set EXEFS directly)
 # A_OUT     the Android runtime build's output: sdk/ (pkp_stub.cpp, pkp_stub_android.cpp, pkpgame_android.ver, pkp_rt_api.h,
-#           guest_base.txt) and libpkp_rt.so (in sdk/ or out/arm64-v8a/); for a 2.0.1a dump also libpkp_rt201.so (the
-#           PKP_GAME_BUILD=201 runtime build's, copied next to it)
+#           guest_base.txt) and libpkp_rt.so (in sdk/ or out/arm64-v8a/)
 # WORK      where the kit, the game folder and the object cache live (default: ./android-game, outside the repo is better)
 # PYTHON    a Python 3.13 with capstone 5.0.9 and lz4 (recomp/requirements.txt), default python3
 # JOBS      compile jobs (default: cores - 1), MEM_MB memory per compile job (default 1024), KEEP=1 keeps lift/ and obj/
@@ -33,7 +32,6 @@ runtime() {   # the runtime library $1 in sdk/ or out/arm64-v8a/, or nothing
 }
 rt=$(runtime libpkp_rt.so)
 [ -n "$rt" ] || { echo "no libpkp_rt.so in $A_OUT/sdk or $A_OUT/out/arm64-v8a" >&2; exit 1; }
-rt201=$(runtime libpkp_rt201.so)
 
 # the kit, as the release scripts lay it out: tools/build/{pkp_build.py, guest_layout.py, dump_hashes.json, recomp/, sdk/}
 kit=$WORK/kit/tools/build
@@ -47,8 +45,6 @@ for d in nxrecomp include games native; do
 done
 for f in pkp_stub.cpp pkp_stub_android.cpp pkpgame_android.ver pkp_rt_api.h; do cp -p "$A_OUT/sdk/$f" "$kit/sdk/"; done
 cp -p "$rt" "$kit/sdk/libpkp_rt.so"
-# pkp_build.py links a 2.0.1a dump against the twin and stops with a message when it is missing
-if [ -n "$rt201" ]; then cp -p "$rt201" "$kit/sdk/libpkp_rt201.so"; else rm -f "$kit/sdk/libpkp_rt201.so"; fi
 if [ -f "$A_OUT/sdk/guest_base.txt" ]; then cp -p "$A_OUT/sdk/guest_base.txt" "$kit/sdk/"; else rm -f "$kit/sdk/guest_base.txt"; fi
 
 set -- --exefs "$EXEFS" --game "$WORK/game" --jobs "$JOBS" --mem-per-job-mb "$MEM_MB" --target android-arm64 --ndk "$ANDROID_NDK_HOME"

@@ -25,8 +25,8 @@ namespace L = layout;
 namespace vp = view_projection;
 
 // Where the text tables are: a row for each number.
-constexpr uint64_t kCreatureNames = V300(0x1f28, 0x1cf0);   // by data id (3.0.0 0xb14e48)
-constexpr uint64_t kAreaNameTable = V300(0x21d8, 0x1f68);   // by stage (3.0.0 0xb1947c)
+constexpr uint64_t kCreatureNames = 0x1f28;   // by data id (3.0.0 0xb14e48)
+constexpr uint64_t kAreaNameTable = 0x21d8;   // by stage (3.0.0 0xb1947c)
 constexpr uint64_t kCharaDataId = 0x24;                     // CharacterStatus: u16, the data id
 constexpr size_t kNameMax = 96, kMost = 24;                 // a name's bytes; creatures kept
 constexpr float kCell = 100.f, kOrigin = 102400.f;          // world units per cell; x and z start this far below 0

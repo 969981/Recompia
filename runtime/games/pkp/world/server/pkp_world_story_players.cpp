@@ -15,7 +15,6 @@
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
-#include "core/pkp_port.h"
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
 #include "world/proto/pkp_world_proto.h"
@@ -62,7 +61,7 @@ constexpr std::array kWholes{
     Whole{L::kStoryCreatureNear, "has a creature nearby"},
 };
 
-// The creature requests' questions about where the player is, in the order server_request_near_300.py numbers them: the answer is w0 bit 0.
+// The creature requests' questions about where the player is, in the order server_request_near.py numbers them: the answer is w0 bit 0.
 constexpr std::array kRequestNears{
     Whole{L::kRequestNearCreature, "stands near the creature of a request"},
     Whole{L::kRequestNearBoth, "stands near a creature that stands near the one of a request"},
@@ -503,7 +502,7 @@ Ahead player_ahead(::Ctx* c, uint64_t run) {
 bool waits(::Ctx* c, uint64_t rec) {
     std::string how;
     const bool stopping = scene_limits::is_stopping();
-    if (!stopping && ported(Part::Talks) && owner(&how) >= 0) {
+    if (!stopping && owner(&how) >= 0) {
         if (std::exchange(g_held, 0) == rec) NXLOG_I(kTag, "story: record %u goes on, a player is here", guest::rd<uint32_t>(rec + L::kContentsRecId));
         return false;
     }
@@ -514,7 +513,7 @@ bool waits(::Ctx* c, uint64_t rec) {
     g_held = rec;
     NXLOG_I(kTag, "story: record %u waits before its %s %u (%s)%s", guest::rd<uint32_t>(rec + L::kContentsRecId),
             ahead.what, ahead.id,
-            stopping ? "the server is stopping" : !ported(Part::Talks) ? "talks and scenes are switched off in this version" : chooses ? "the only player here still chooses a look" : "nobody is here",
+            stopping ? "the server is stopping" : chooses ? "the only player here still chooses a look" : "nobody is here",
             guest::rd<uint64_t>(rec + L::kContentsRecProgress) ? "" : "; it has no place in the save: it starts from its condition after a restart");
     return true;
 }
@@ -587,7 +586,7 @@ int on_thank_ready(::Ctx* c, uint64_t, void*) {
 
 }  // namespace
 
-// For recomp/games/pkp/server_resident_player_300.py: the player nearest to `creature`, for the game's own one (`own`, the server's body).
+// For recomp/games/pkp/server_resident_player.py: the player nearest to `creature`, for the game's own one (`own`, the server's body).
 // AI thread: reads only, and the player table only as the game's own code there does.
 extern "C" uint64_t pkp_resident_player(uint64_t own, uint64_t creature) {
     if (!g_base || !own || bodies::slot0_seated() || !guest::ok(creature + L::kPosition, 12)) return own;
@@ -626,10 +625,6 @@ void install(HookSet& hooks, uint64_t base) {
     stop();
     g_base = base;
     hooks.add_entry(base + L::kStoryRecordRun, &on_record);
-    if (!ported(Part::Talks)) {   // no scene can be played: a queued one would keep the world from saving
-        NXLOG_W(kTag, "story: talks are switched off: the story waits before every scene, hint and gift, also while a player is here");
-        return;
-    }
     for (const AreaSite& s : kAreaSites) hooks.add_mid(base + s.at, &on_area, const_cast<AreaSite*>(&s));
     for (const Whole& w : kWholes)   // the camera's question comes from the lift edit, not from a hook point
         if (w.at && w.at != L::kStoryCamera) hooks.add_entry(base + w.at, &on_whole, const_cast<Whole*>(&w));
@@ -740,14 +735,14 @@ int owner(std::string* how) {
 
 }  // namespace nxrt::games::pkp::world::server::story_players
 
-// The game's test whether its player looks at a target (server_story_camera_300.py): the question itself, true when it was answered here, and
+// The game's test whether its player looks at a target (server_story_camera.py): the question itself, true when it was answered here, and
 // the two places it takes the camera from.
 namespace story_players = nxrt::games::pkp::world::server::story_players;
 extern "C" bool pkp_story_camera(::Ctx* c) {
     static_assert(story_players::kWholes[0].at == nxrt::games::pkp::layout::kStoryCamera);
     return story_players::on_whole(c, 0, const_cast<story_players::Whole*>(&story_players::kWholes[0])) != 0;
 }
-// The three questions of the creature requests about the player's place (server_request_near_300.py); true when it was answered here.
+// The three questions of the creature requests about the player's place (server_request_near.py); true when it was answered here.
 extern "C" bool pkp_request_near(::Ctx* c, unsigned which) {
     return story_players::on_request_near(c, which);
 }

@@ -33,7 +33,7 @@ constexpr const char* kTag = "wsworld";
 constexpr uint64_t kMoveByStage = M(0xc7ae0);
 constexpr uint64_t kCellApply = M(0x226ae0), kStreamInit = M(0x18d0218), kStreamSet = M(0x18d0280), kStreamEnd = M(0x18d02a4), kStreamFree = M(0x18d0250);
 constexpr uint64_t kNaturalTable = M(0x35fa640);   // GOT: -> u8 per block id, 0 = natural terrain (0x20eda0's cVar4)
-constexpr uint64_t kFoundBit = V300(0x75f7b4ull, 0x7416ccull);       // R + : the dig-spot found bits 0x980ca0 sets
+constexpr uint64_t kFoundBit = 0x75f7b4ull;       // R + : the dig-spot found bits 0x980ca0 sets
 constexpr uint64_t kRecSize = 0x1c;
 
 enum class Mode { Off, Save, Block };
@@ -70,7 +70,7 @@ uint64_t world() { const uint64_t w = guest::deref(g_base + layout::kWorld); ret
 uint64_t me() {
     const uint64_t m = guest::deref(g_base + layout::kPlayerManager);
     const uint64_t ch = guest::ok(m, 0x100) ? guest::deref(m + layout::kManagerPlayer) : 0;
-    return guest::ok(ch, V300(0xb9a0ull, 0xab10ull)) ? ch : 0;
+    return guest::ok(ch, 0xb9a0ull) ? ch : 0;
 }
 
 void shot(const char* name) {

@@ -94,7 +94,7 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 constexpr uint64_t kHeadingRead = M(0x3101d4);      // mid: in the target query after the heading call (s0 = heading, kHeadingChar = character)
-constexpr int kHeadingChar = V300(22, 28);          // the target query's character register at kHeadingRead (x22 on 3.0.0, x28 on 2.0.1a)
+constexpr int kHeadingChar = 22;          // the target query's character register at kHeadingRead
 constexpr uint64_t kSwingPreview = M(0x7a6cbc);     // mid: in the swing preview shape after the heading load (s9 = heading, x22 = character)
 constexpr uint64_t kSwingLive = M(0x75c4b0);        // mid: in the live hit shape after the heading load (s8 = heading, x19 = character)
 constexpr uint64_t kPitchRead = M(0x77ab38);        // mid: in the row helper after the pitch wrap (s5 = pitch, x22 = character, w21 = extremes allowed)
@@ -120,14 +120,14 @@ constexpr uint64_t kCameraManager = M(0x36e3e90);   // qword: the camera manager
 using layout::kManagerPlayer;
 using layout::kMouseModeOn;
 constexpr uint64_t kFollow = 0x10;               // camera manager + 0x10: the embedded follow camera of slot 0
-constexpr uint64_t kActiveTable = V300(0xc98ull, 0xc58ull);        // + signed byte(manager + 0xcc8) * 8: the active camera pointer of slot 0
-constexpr uint64_t kActiveIndex = V300(0xd08ull, 0xcc8ull);
+constexpr uint64_t kActiveTable = 0xc98ull;        // + signed byte(manager + 0xcc8) * 8: the active camera pointer of slot 0
+constexpr uint64_t kActiveIndex = 0xd08ull;
 constexpr uint64_t kLook = 0x50, kEye = 0x60;    // follow camera: look-at and eye (vec4)
 constexpr uint64_t kSwingPreviewReturn = M(0x7a6fac), kSwingLiveReturn = M(0x75cb98);  // the row helper's return into the swing shapes
-constexpr uint64_t kStepRows = V300(0x68b4ull, 0x5a84ull), kStepFlag = V300(0x68bcull, 0x5a8cull); // character: step count ahead (int) and its flag; the swing shapes raise by it
+constexpr uint64_t kStepRows = 0x68b4ull, kStepFlag = 0x68bcull; // character: step count ahead (int) and its flag; the swing shapes raise by it
 constexpr int kReach = 2;                          // cells from the character's column within which a hit is accepted without extra reach
 constexpr uint64_t kQueryBase = M(0x3105f4);        // mid: in the target query after the start cell is final (kQueryChar = character, cell at x29 - 0xb8 / - 0xb4)
-constexpr int kQueryChar = V300(26, 28);            // the target query's character register at kQueryBase (x26 on 3.0.0, x28 on 2.0.1a)
+constexpr int kQueryChar = 26;            // the target query's character register at kQueryBase
 constexpr uint64_t kSwingPreviewPos = M(0x7a729c);  // mid: in the swing preview right before the shape constructor (x22 = character, position at x29 - 0x60)
 constexpr uint64_t kSwingLivePos = M(0x75cd50);     // mid: in the live hit after the position is chosen (w22 = tool path, x27 = character, position at x29 - 0x80)
 constexpr uint64_t kQueryRowReturn = M(0x310588);   // the row helper's return into the target query

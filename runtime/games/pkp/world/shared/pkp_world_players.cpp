@@ -276,10 +276,10 @@ bool dressed(const std::vector<uint8_t>& lk) {
 
 std::vector<uint8_t> look_from_201(const std::vector<uint8_t>& old) {
     std::vector<uint8_t> now(L::kLookBytes);
-    if (old.size() != L::kLookBytes201 || now.size() == old.size()) return {};
+    if (old.size() != L::kLookBytesOld || now.size() == old.size()) return {};
     // The game's reader takes every value by its name and leaves the places and stains 2.0.1a does not know at 0.
-    std::copy_n(old.begin(), L::kLookColors201, now.begin());
-    std::copy(old.begin() + L::kLookColors201, old.end(), now.begin() + L::kLookColors);
+    std::copy_n(old.begin(), L::kLookColorsOld, now.begin());
+    std::copy(old.begin() + L::kLookColorsOld, old.end(), now.begin() + L::kLookColors);
     // Two of the old hats are worn on the face now: the first moves there, the second is a hat with a face piece and stays a hat too.
     constexpr uint8_t kHatToFace = 7, kHatWithFace = 0x20;
     if (now[L::kLookHat] == kHatToFace) {

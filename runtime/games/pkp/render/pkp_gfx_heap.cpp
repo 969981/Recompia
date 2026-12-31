@@ -17,11 +17,11 @@
 // window; the general pool already past 384 of its 499 MiB). 2560x1440 runs, and a window on a 4K monitor renders a little below
 // 3840x2160 (its client area is smaller), so it runs too. Neither log tells which pool ran out, so both now grow with margin:
 //   general  +56 B per pixel above 1920x1080 (twice the start-up rate: +332 MiB at 4K);
-//   RT       +160 B per pixel, so it keeps the console's headroom above start-up, up to kPoolCap (+595 MiB on 2.0.1).
+//   RT       +160 B per pixel, so it keeps the console's headroom above start-up, up to kPoolCap.
 // The arena grows by the sum (a pool grown alone fails its storage allocation). At 1920x1080 and below nothing is hooked.
 // kPoolCap keeps the RT pool under 4 GiB to save memory, not because of the game: its pool allocator, that allocator's callers and the NVN
-// calls keep offsets and sizes in 64 bits on both versions. The cap cuts the rate above from 2880x1620 up on 3.0.0 (3264x1836 on 2.0.1), by
-// 555 MiB at 3840x2160 (355 on 2.0.1). A town at 3840x2160 on 3.0.0 passes 99 % of the capped pool, and the first resource that no longer fits
+// calls keep offsets and sizes in 64 bits. The cap cuts the rate above from 2880x1620 up, by
+// 555 MiB at 3840x2160. A town at 3840x2160 passes 99 % of the capped pool, and the first resource that no longer fits
 // stops the game's loader for good (#1305). So the pool gets what the cap took off (rt_cut) where the computer has the memory for it
 // (full_pool_refused). That commits nothing more: the pool comes out of the game's heap, which is committed whole when the game sizes it.
 // Game targets are also held to 3840x2160 pixels, the largest size known to load the world. Above it the start-up rate no longer holds:
@@ -60,11 +60,11 @@ constexpr uint64_t kGeneralOff = 0x40, kRtOff = 0xa0;   // from sp at kPassConfi
 constexpr uint64_t kArenaOff = 0x48;                    // from x3 at kArenaConfig
 
 constexpr uint64_t kMiB = 1ull << 20;
-// The game sets its heap to the told memory less this (3.0.0, every SetHeapSize log line on a phone; 2.0.1a: the same line shows it)
+// The game sets its heap to the told memory less this (every SetHeapSize log line on a phone)
 constexpr uint64_t kGameHeapKept = 144 * kMiB;
 // 3.0.0 grew the render-target pool to 3700 MiB (`mov w9, #0xe7400000` at 0x1275400) and the arena by the same 200 MiB
 // (0x144407008 at 0x1275fb4..0x1275fcc); the general pool is unchanged.
-constexpr uint64_t kGeneralPool = 0x14c00000ull, kRtPool = V300(0xe7400000ull, 0xdac00000ull), kArena = V300(0x144407008ull, 0x137c07008ull);
+constexpr uint64_t kGeneralPool = 0x14c00000ull, kRtPool = 0xe7400000ull, kArena = 0x144407008ull;
 constexpr uint64_t kPoolCap = 0xfff00000ull;
 // rt_cut is for graphics cards from 8 GB up (they report a little less: 7957 MiB), and has to leave this much of the game's heap free after the
 // five regions, about what a phone's default settings leave on 3.0.0 at 1920x1080 (284 MiB). log_heap_left shows what the game takes of it.
@@ -191,7 +191,7 @@ int hook_arena_config(::Ctx* c, uint64_t, void*) {
 
 // The game's malloc (nn::mem::StandardAllocator, set up over the whole heap at main+0x128a7d0). The five regions come out of it, so its free
 // bytes are what the rest of the game has left.
-constexpr uint64_t kMallocHeap = V300(0x3854b70ull, 0x36cbe00ull);
+constexpr uint64_t kMallocHeap = 0x3854b70ull;
 
 struct HeapLeft {
     uint64_t base = 0, free_fn = 0, block_fn = 0;   // main; the sdk's GetTotalFreeSize and GetAllocatableSize

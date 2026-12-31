@@ -151,7 +151,7 @@ object NupUnpack {
         if (chosen == null && nup.programs.none { it.romfs.isNotEmpty() } && nup.addOns.isNotEmpty()) return addOnly(ctx, nup, uri, want, log)
         val program = nup.programs.getOrNull(chosen ?: -1) ?: throw PlayerError(when {
             nup.programs.none { it.romfs.isNotEmpty() } -> ctx.getString(R.string.ui_nup_err_no_game)
-            ids.any { it?.startsWith(DumpScanner.OLDER_MAIN_BUILD) == true } -> ctx.getString(R.string.ui_nup_err_older, version)
+            ids.any { DumpScanner.olderMainBuild(it) } -> ctx.getString(R.string.ui_nup_err_older, version)
             nup.programs.none { it.update } -> ctx.getString(R.string.ui_nup_err_base_only, version)
             else -> ctx.getString(R.string.ui_nup_err_version, want.versionsText)
         })

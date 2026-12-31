@@ -32,7 +32,7 @@
     <string name="ui_step_of">Etapa %1$d de %2$d: %3$s</string>
     <string name="ui_welcome_title">Boas-vindas ao Recompia</string>
     <string name="ui_welcome_body">O Recompia transforma sua própria cópia do jogo em um programa que roda nativamente neste celular. O jogo é compilado aqui, neste celular, a partir dos seus arquivos.</string>
-    <string name="ui_welcome_dump">Você precisa do seu próprio dump do jogo, versão 3.0.0 (a 2.0.1a, atualização 655360, também funciona): as pastas exefs e romfs dele.</string>
+    <string name="ui_welcome_dump">Você precisa do seu próprio dump do jogo, versão 3.0.0: as pastas exefs e romfs dele.</string>
     <string name="ui_welcome_no_download">O Recompia nunca baixa dados do jogo e não inclui arquivos do jogo. Tudo fica neste celular.</string>
     <string name="ui_welcome_time">A compilação demora bastante em um celular. Mantenha-o na tomada e em um lugar fresco.</string>
     <string name="ui_perm_title">Acesso ao armazenamento</string>
@@ -356,7 +356,7 @@
     <string name="ui_mod_save_now">Botão Salvar no menu de pausa</string>
     <string name="ui_mod_item_editor">Editor de itens (experimental)</string>
     <string name="ui_mod_camera_aim_note">Habilidades e ferramentas miram para onde a câmera olha, em vez de para onde seu personagem está virado, e seu personagem se vira para o alvo quando a habilidade começa.</string>
-    <string name="ui_mod_item_editor_note">Adiciona opções à tela Settings do jogo (aba Inventory; na 2.0.1, uma aba Items) com as quais você muda quantas unidades de um item da sua bolsa você tem. Desligado durante o Link Play. Faça backup do seu save antes.</string>
+    <string name="ui_mod_item_editor_note">Adiciona opções à tela Settings do jogo (aba Inventory) com as quais você muda quantas unidades de um item da sua bolsa você tem. Desligado durante o Link Play. Faça backup do seu save antes.</string>
     <string name="ui_mod_big_box_tabs_note">Cada aba tem 3 páginas (60 espaços) e usa um dos 256 lugares para caixas grandes da ilha. Com 6 abas (360 espaços), mais ou menos as primeiras 42 caixas grandes colocadas recebem todas as abas. As caixas seguintes recebem menos ou nenhuma. Com 1, só a própria caixa fica ativada. Abas com itens continuam disponíveis se você diminuir o limite. As abas extras ficam desligadas durante o Link Play. Os itens continuam salvos.</string>
     <string name="ui_step_name_shaders">Shaders</string>
     <string name="ui_do_later">Fazer depois</string>
@@ -528,7 +528,7 @@
     <string name="ui_build_needs_files">Escolha primeiro os arquivos do jogo: o jogo é compilado a partir deles.</string>
     <string name="ui_help_title">Como colocar os arquivos do jogo no celular</string>
     <string name="ui_help_detail">Copie seu próprio dump para este celular</string>
-    <string name="ui_help_intro">O Recompia precisa da sua própria cópia descriptografada do jogo, a mesma pasta que o launcher de PC usa: versão 3.0.0 (a 2.0.1a, atualização 655360, também funciona), com as pastas exefs e romfs dela. Nada é baixado.</string>
+    <string name="ui_help_intro">O Recompia precisa da sua própria cópia descriptografada do jogo, a mesma pasta que o launcher de PC usa: versão 3.0.0, com as pastas exefs e romfs dela. Nada é baixado.</string>
     <string name="ui_help_1_title">Tenha seu dump em um PC</string>
     <string name="ui_help_1">Uma pasta com exefs/ e romfs/, ou com base/ e updates/655360/ como o launcher de PC aceita. Cerca de 7,3 GB.</string>
     <string name="ui_help_2_title">Abra espaço</string>

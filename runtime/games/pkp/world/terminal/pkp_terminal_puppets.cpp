@@ -213,7 +213,7 @@ void puppet_pre_step(::Ctx* c, uint64_t base, uint64_t pm, uint64_t gm, uint64_t
         set_s0(c, alpha);
         guest::call(c, base + L::kActorRenderSubmit, rmgr, handle);
     }
-    if constexpr (kGameBuild >= 300) guest::call(c, base + L::kActorWornStep, actor + L::kActorOffWornStep);
+    guest::call(c, base + L::kActorWornStep, actor + L::kActorOffWornStep);
 
     // 4. Countdown extra timer (actor + 0x246c); intentionally OMIT deferred warp 0x268490.
     const float extra_t = guest::rd<float>(actor + L::kActorOffExtraTimer);
@@ -297,10 +297,8 @@ void puppet_pre_step(::Ctx* c, uint64_t base, uint64_t pm, uint64_t gm, uint64_t
 // for each slot. So they are made here in its order. A small bridge.
 void motion_step(::Ctx* c, uint64_t base, uint64_t actor, float dt) {
     call_dt(c, base + L::kActorMotionStep, actor, dt);
-    if constexpr (kGameBuild >= 300) {
-        call_vt(c, actor, L::kActorVtLogic, dt, true);
-        call_dt(c, base + L::kActorMotionStepEnd, actor, dt);
-    }
+    call_vt(c, actor, L::kActorVtLogic, dt, true);
+    call_dt(c, base + L::kActorMotionStepEnd, actor, dt);
 }
 
 // The own player's motion step is the game's. Its last part frees a body from a building that went up around it, for the one body whose turn
@@ -309,7 +307,7 @@ void own_motion_step(::Ctx* c, uint64_t base, uint64_t pm, uint64_t own, float d
     static bool logged = false;
     if (!logged) {
         logged = true;
-        NXLOG_I(kTag, "own body: the game's own motion step runs%s", kGameBuild >= 300 ? " (first part, the body's logic, last part)" : "");
+        NXLOG_I(kTag, "own body: the game's own motion step runs (first part, the body's logic, last part)");
     }
     const uint32_t slot = (guest::rd<uint32_t>(pm + L::kManagerTurnSlot) + 1) % L::kManagerTurnSlots;
     const bool turn = slot == 0;
@@ -468,15 +466,13 @@ void collect_actors(uint64_t pm, std::vector<ActorEntry>& out) {
         const uint64_t a = guest::rd<uint64_t>(pm + L::kManagerKind4 + uint64_t{i} * 8);
         if (a && guest::ok(a, 8)) out.push_back({a, false, false});
     }
-    if constexpr (kGameBuild >= 300) {
-        const auto drone = local_drone(pm);
-        for (unsigned i = 0; i < L::kManagerKind5Count; ++i) {
-            const auto slot = pm + L::kManagerKind5 + uint64_t{i} * 8;
-            const auto a = guest::deref(slot);
-            if (!a || !guest::ok(a + L::kDroneOwnerSlot, 4)) continue;
-            // The local camera follows this body. Its own input and motion steps handle Adjust Height.
-            out.push_back({a, false, false, false, slot, a == drone});
-        }
+    const auto drone = local_drone(pm);
+    for (unsigned i = 0; i < L::kManagerKind5Count; ++i) {
+        const auto slot = pm + L::kManagerKind5 + uint64_t{i} * 8;
+        const auto a = guest::deref(slot);
+        if (!a || !guest::ok(a + L::kDroneOwnerSlot, 4)) continue;
+        // The local camera follows this body. Its own input and motion steps handle Adjust Height.
+        out.push_back({a, false, false, false, slot, a == drone});
     }
 }
 
@@ -594,21 +590,18 @@ void ask_for_movements(::Ctx* c, uint64_t base, uint64_t pm, const std::vector<A
     log_creature_hidden(actors);
     set_s0(c, dt);
     guest::call(c, base + L::kActorVisBudget, pm);
-    if constexpr (kGameBuild >= 300) {
-        static uint32_t frames = 0;
-        static int32_t last = -1;
-        const int32_t listed = guest::rd<int32_t>(pm + L::kActorVisListCount);
-        if (frames++ % 1800 != 0 && !(last <= 0 && listed > 0)) return;
-        last = listed;
-        NXLOG_I(kTag, "puppets: %d bodies in the game's list for movement data, %d listed since creation", listed,
-                guest::rd<int32_t>(pm + L::kActorVisCreated));
-    }
+    static uint32_t frames = 0;
+    static int32_t last = -1;
+    const int32_t listed = guest::rd<int32_t>(pm + L::kActorVisListCount);
+    if (frames++ % 1800 != 0 && !(last <= 0 && listed > 0)) return;
+    last = listed;
+    NXLOG_I(kTag, "puppets: %d bodies in the game's list for movement data, %d listed since creation", listed,
+            guest::rd<int32_t>(pm + L::kActorVisCreated));
 }
 
 }  // namespace
 
 uint64_t local_drone(uint64_t pm) {
-    if constexpr (kGameBuild < 300) return 0;
     if (!pm) return 0;
     const auto own = guest::deref(pm + L::kManagerPlayer);
     uint16_t linked = 0;

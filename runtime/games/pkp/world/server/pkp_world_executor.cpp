@@ -15,7 +15,6 @@
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/server/pkp_world_selection_log.h"
-#include "world/server/pkp_world_inhale_trace.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
@@ -177,7 +176,6 @@ extern "C" bool pkp_server_syncing_selection(uint64_t address) {
 
 
 void install(HookSet& hooks, uint64_t base) {
-    inhale_trace::install(hooks, base);  // log only: the held pickup lifecycle on the host
     if (L::kAbilityUseSave) hooks.add_entry(base + L::kAbilityUseSave, &on_ability_use_save);
 }
 

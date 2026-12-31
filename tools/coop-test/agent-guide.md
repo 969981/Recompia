@@ -1,5 +1,8 @@
 # Run a co-op test from an agent
 
+**The first rule: test with these tools, always.** Whatever needs a test in the game is tested with `playtest.py`, `play_commands.py` or
+`coop_run.py`. Only when none of them can do it is it tested in the real game, and then the same task teaches the tools to do it next time.
+
 Use the [command library](commands.md) for syntax, argument ranges and example sequences.
 
 Run these PowerShell examples from the repository root. Pick the smallest test that can answer your question.

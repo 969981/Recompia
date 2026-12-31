@@ -31,7 +31,7 @@
 
 #ifdef PKP_RT_DLL
 #include "pkp_rt_api.h"
-// The edited game code (server_strength_201.py) defines these so that a static link without the edit fails. A DLL cannot import from the
+// The edited game code (server_strength.py) defines these so that a static link without the edit fails. A DLL cannot import from the
 // program that loads it. Here pkp_coop.py makes sure of the edit instead: it applies every edit or stops the build.
 extern "C" bool pkp_strength_session_lift() { return true; }
 extern "C" bool pkp_strength_place_lift() { return true; }

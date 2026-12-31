@@ -32,7 +32,7 @@ void stop();
 
 }  // namespace nxrt::games::pkp::world::terminal::menu
 
-// Called by the transformed lift (client_pc_world_reads_201.py) where a button of the Get Items page calls its take function: c has that
+// Called by the transformed lift (client_pc_world_reads.py) where a button of the Get Items page calls its take function: c has that
 // call's arguments and x19 the page, `button` is a proto::TakeOut. False: the server was asked, or is being asked; the button ends as if
 // nothing was pressed. True: the server's result stands where the take function would have put it.
 extern "C" bool pkp_take_out(Ctx* c, uint32_t button);

@@ -36,7 +36,7 @@
 
 #ifdef PKP_RT_DLL
 #include "pkp_rt_api.h"
-// The edited game code (client_strength_201.py, client_arrival_201.py, client_daily_find_201.py) defines these so that a static link without the edits fails. A DLL
+// The edited game code (client_strength.py, client_arrival.py, client_daily_find.py) defines these so that a static link without the edits fails. A DLL
 // cannot import from the program that loads it. Here pkp_coop.py makes sure of the edits instead: it applies every one or stops the build.
 extern "C" bool pkp_strength_sender_lift() { return true; }
 extern "C" bool pkp_newcomer_scene_lift() { return true; }

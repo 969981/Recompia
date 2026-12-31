@@ -16,7 +16,6 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
-#include "core/pkp_port.h"
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
 #include "world/shared/pkp_world_trace.h"
@@ -242,32 +241,16 @@ void write_cell_plain(::Ctx* c, uint64_t w, int x, int y, int z, uint16_t block)
     std::memset(reinterpret_cast<void*>(rec), 0, 0x20);
     guest::wr<float>(rec, -1.0f);
     guest::wr<uint16_t>(rec + 0xe, 9);
-    guest::wr<uint32_t>(rec + V300(0x12, 0x10), 0xff);
-    guest::wr<uint16_t>(rec + V300(0x16, 0x14), 0xff);
+    guest::wr<uint32_t>(rec + 0x12, 0xff);
+    guest::wr<uint16_t>(rec + 0x16, 0xff);
     guest::call_n<8>(c, g_base + L::kCellWriter,
                      {w, static_cast<uint64_t>(x), static_cast<uint64_t>(y), static_cast<uint64_t>(z), block, 0, rec, 0}, sp);
-}
-
-Part intent_part(proto::IntentType t) {
-    switch (t) {
-        case proto::IntentType::Buy:
-        case proto::IntentType::Claim:
-        case proto::IntentType::Stamp:
-        case proto::IntentType::Mark:
-        case proto::IntentType::TakeOut:
-        case proto::IntentType::TreeHit: return Part::Items;
-        case proto::IntentType::DailyFind: return Part::Quests;
-        case proto::IntentType::RotomCd:
-        case proto::IntentType::StoryNotice: return Part::Talks;
-        default: return Part::Base;
-    }
 }
 
 void run(::Ctx* c, const Queued& q) {
     const unsigned slot = q.slot;
     const proto::Intent& in = q.in;
     ++g_intents;
-    if (!ported(intent_part(in.type))) return refuse(slot, in, "this part is not ported to this game version yet");
     if (menu_ops::handles(in.type)) return menu_ops::run(c, g_base, slot, in);
     if (in.type == proto::IntentType::TreeHit) return tree_hits::run(c, g_base, slot, in);
     if (in.type == proto::IntentType::DailyFind) return daily_finds::run(c, g_base, slot, in);

@@ -49,8 +49,8 @@ object LibraryCheck {
         }
     }.getOrNull()
 
-    /** The runtime [f] names in its DT_NEEDED entries (libpkp_rt.so for game 3.0.0, libpkp_rt201.so for 2.0.1a: pkp_build.py
-     *  runtime_lib()), or null when it names none or cannot be read. The game process loads this one runtime and no other. */
+    /** The runtime [f] names in its DT_NEEDED entries (libpkp_rt.so; a library of an app before 0.28.11 can name
+     *  libpkp_rt201.so, for game 2.0.1a), or null when it names none or cannot be read. */
     fun runtime(f: File): String? = runCatching {
         RandomAccessFile(f, "r").use { r ->
             fun read(off: Long, n: Int): ByteBuffer = ByteBuffer.wrap(ByteArray(n).also { r.seek(off); r.readFully(it) }).order(ByteOrder.LITTLE_ENDIAN)
@@ -76,8 +76,9 @@ object LibraryCheck {
         }
     }.getOrNull()
 
-    /** The game build (dump_hashes.json "builds" id) [f] was built from, told by the runtime it names ([runtime]): "201" for
-     *  libpkp_rt201.so, "300" for libpkp_rt.so; null when it names neither or cannot be read. */
+    /** The game build (dump_hashes.json "builds" id) [f] was built from, told by the runtime it names ([runtime]): "300" for
+     *  libpkp_rt.so, "201" for libpkp_rt201.so (game 2.0.1a, a build of an app before 0.28.11: set up again); null when it names
+     *  neither or cannot be read. */
     fun gameBuild(f: File): String? = when (runtime(f)) {
         "libpkp_rt.so" -> "300"
         "libpkp_rt201.so" -> "201"

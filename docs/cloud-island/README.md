@@ -110,15 +110,14 @@ ports and `cloud_ca` = that file.
 
 ## The game executable needs 131 more entries
 
-`main-extra-entries-2.0.1a.txt` lists 131 function entries in main's online code (0x1730000 to 0x1770000) that the lifter does not
-find: 74 are only stored as 64-bit words, 57 are only reached through a computed address. This branch has them in
-`extra_entries['main']` (`recomp/games/pkp/config.py`), and `recomp/nxrecomp/env.py` gives an extra entry in main a real extent (up to
+131 function entries in main's online code (0x1870000 to 0x18b0000) are not found by the lifter: 74 are only stored as 64-bit words,
+57 are only reached through a computed address. They are in `extra_entries['main']` (`recomp/games/pkp/config.py`), and `recomp/nxrecomp/env.py` gives an extra entry in main a real extent (up to
 the next known start) instead of 4 bytes. A game built before this change must be rebuilt.
 Other computed targets in that range are jump-table labels and must not become entries.
 
 ## Version-specific parts still in the runtime
 
-`network_cloud.cpp` runs `nn::os::detail::DispatchFiberContext` (sdk+0x14f648, the same sdk in 2.0.1a and 3.0.0) on host fibers, from
+`network_cloud.cpp` runs `nn::os::detail::DispatchFiberContext` (sdk+0x14f648) on host fibers, from
 the entry hook in `recomp/games/pkp/sdk.sites`. A game built before that site was added must be rebuilt.
 
 ## Testing with two copies of one save

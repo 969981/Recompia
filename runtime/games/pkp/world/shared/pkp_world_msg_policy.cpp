@@ -11,7 +11,6 @@
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
-#include "core/pkp_port.h"
 #include "nxrt/log.h"
 #include "nxrt/text.h"
 #include "world/proto/pkp_world_proto.h"
@@ -138,14 +137,13 @@ constexpr Row kRows[] = {
     {0x12164dcbu, kNone, 0, Sender::None, 0, kReplication},
     {0x3e1413d4u, kNone, 0, Sender::None, 0, kReplication},
     {0x27239ccau, kNone, 0, Sender::None, 0, kReplication},
-    // Only game 3.0.0 has these (layout::kNetMessagesNewIn300).
     {0x2de9e555u, kToServer, 0, Sender::None, 0, kScene},
     {L::kMsgHashContestPhoto, kToServer, kAllKinds, Sender::Member, L::kContestPhotoMember},
     {0x0a3a9dbbu, kToServer, kAllKinds, Sender::Member, L::kItemSearchMember},   // where is this item? The game's host looks and answers
     {0x1b6121e1u, kToClient, kAllKinds},
 };
 static_assert(std::size(kRows) == std::size(L::kNetMessageNames), "every message of the game has one policy row");
-constexpr size_t kCount = std::size(kRows) - (kGameBuild == 201 ? L::kNetMessagesNewIn300 : 0);
+constexpr size_t kCount = std::size(kRows);
 
 // What the switches leave of each row's kinds.
 std::array<std::atomic<uint64_t>, kCount>& masks() {
@@ -164,21 +162,7 @@ size_t index_of(uint32_t type) {
     return i;
 }
 
-// The part of co-op a request belongs to: as long as that part is not ported to this version, the request is closed.
-constexpr Part part_of(uint32_t type) {
-    switch (type) {
-        case L::kMsgHashReqResUse:
-        case L::kMsgHashReqResUseLarge:
-        case L::kMsgHashReqPickParts: return Part::Items;
-        case L::kStrengthRequest: return Part::Abilities;
-        case L::kMsgHashReqArrival: return Part::Talks;
-        case L::kMsgHashReqNpcTask: return Part::Buildings;
-        case L::kPartyRequest: return Part::Follow;
-        default: return Part::Base;
-    }
-}
-
-uint64_t open_kinds(size_t i) { return i < kCount && ported(part_of(kRows[i].type)) ? kRows[i].kinds & masks()[i].load(std::memory_order_acquire) : 0; }
+uint64_t open_kinds(size_t i) { return i < kCount ? kRows[i].kinds & masks()[i].load(std::memory_order_acquire) : 0; }
 
 // A request whose reply is closed is closed too: the asking game would only ever wait for its deadline.
 void close_unanswerable(const char* side) {
@@ -250,7 +234,7 @@ std::string why_closed(uint32_t type, uint32_t kind) {
         std::snprintf(b, sizeof b, "kind 0x%02x: ", kind);
         s = b;
     }
-    return s + (!open_by_table ? kRows[i].why : !ported(part_of(type)) ? "not ported to this version of the game yet" : open(type, kind) ? "sent the wrong way" : "switched off on this server");
+    return s + (!open_by_table ? kRows[i].why : open(type, kind) ? "sent the wrong way" : "switched off on this server");
 }
 
 void configure(const std::string& closed_messages) {

@@ -32,7 +32,7 @@
     <string name="ui_step_of">ステップ %1$d/%2$d: %3$s</string>
     <string name="ui_welcome_title">Recompiaへようこそ</string>
     <string name="ui_welcome_body">Recompiaは、ご自身のゲームのコピーを、このスマートフォンでネイティブに動くプログラムに変換します。ゲームは、お持ちのファイルからこのスマートフォン上でビルドされます。</string>
-    <string name="ui_welcome_dump">ご自身でダンプしたゲーム（バージョン3.0.0。2.0.1a、アップデート655360でも可）のexefsフォルダーとromfsフォルダーが必要です。</string>
+    <string name="ui_welcome_dump">ご自身でダンプしたゲーム（バージョン3.0.0）のexefsフォルダーとromfsフォルダーが必要です。</string>
     <string name="ui_welcome_no_download">Recompiaがゲームデータをダウンロードすることは一切なく、ゲームファイルも含まれていません。すべてこのスマートフォンの中だけで行われます。</string>
     <string name="ui_welcome_time">スマートフォンでのビルドには長い時間がかかります。充電器につないだまま、涼しい場所に置いてください。</string>
     <string name="ui_perm_title">ストレージへのアクセス</string>
@@ -356,7 +356,7 @@
     <string name="ui_mod_save_now">ポーズメニューにセーブボタン</string>
     <string name="ui_mod_item_editor">アイテムエディター（実験的）</string>
     <string name="ui_mod_camera_aim_note">アビリティやツールは、キャラクターの向きではなくカメラの向きを狙い、アビリティの開始時にキャラクターがターゲットの方を向きます。</string>
-    <string name="ui_mod_item_editor_note">ゲームの設定画面（「Inventory」タブ、2.0.1では「Items」タブ）に、バッグの中のアイテムの所持数を変更する項目を追加します。Link Play中はオフになります。先にセーブをバックアップしてください。</string>
+    <string name="ui_mod_item_editor_note">ゲームの設定画面（「Inventory」タブ）に、バッグの中のアイテムの所持数を変更する項目を追加します。Link Play中はオフになります。先にセーブをバックアップしてください。</string>
     <string name="ui_mod_big_box_tabs_note">各タブは3ページ（60スロット）で、島にある256個の大きなボックス枠を1つずつ使います。6タブ（360スロット）の場合、すべてのタブを使えるのは、先に置いた約42個の大きなボックスまでです。それ以降のボックスはタブが少なくなるか、付きません。1にすると、ボックス本体だけが有効になります。上限を下げても、アイテムが入っているタブは引き続き使えます。Link Play中は追加タブがオフになります。アイテムは保存されたままです。</string>
     <string name="ui_step_name_shaders">シェーダー</string>
     <string name="ui_do_later">あとで行う</string>
@@ -528,7 +528,7 @@
     <string name="ui_build_needs_files">先にゲームファイルを選択してください。ゲームはそのファイルからビルドされます。</string>
     <string name="ui_help_title">ゲームファイルをスマートフォンに入れる方法</string>
     <string name="ui_help_detail">ご自身のダンプをこのスマートフォンにコピー</string>
-    <string name="ui_help_intro">Recompiaには、復号済みのご自身のゲームのコピーが必要です。PC版ランチャーで使うものと同じフォルダーで、バージョン3.0.0（2.0.1a、アップデート655360でも可）のexefsフォルダーとromfsフォルダーが入ったものです。ダウンロードは一切行われません。</string>
+    <string name="ui_help_intro">Recompiaには、復号済みのご自身のゲームのコピーが必要です。PC版ランチャーで使うものと同じフォルダーで、バージョン3.0.0のexefsフォルダーとromfsフォルダーが入ったものです。ダウンロードは一切行われません。</string>
     <string name="ui_help_1_title">PCにダンプを用意する</string>
     <string name="ui_help_1">exefs/ と romfs/、またはPC版ランチャーが受け付ける形の base/ と updates/655360/ が入ったフォルダーです。約7.3 GBです。</string>
     <string name="ui_help_2_title">空き容量を作る</string>
