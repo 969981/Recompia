@@ -18,6 +18,8 @@ def run(run):
     p = run.players[0]
     check(run, "talks at join", lambda: settle(p))
     slot = slot_of(p)
+    run.server.console(f"abilities learn {MAGNET_RISE}")   # a test world may not have learned it yet
+    time.sleep(3)
     cx, cy, cz = OPEN_SPOT
 
     def wall():
