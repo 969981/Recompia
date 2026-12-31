@@ -59,10 +59,10 @@ void call_f(::Ctx* c, uint64_t fn_rel, uint64_t x0, float dt) {
 void tick_camera(::Ctx* c, uint64_t gm, float dt) {
     if (!gm || !guest::ok(gm + L::kGmFlagsOff, 1) || !(guest::rd<uint8_t>(gm + L::kGmFlagsOff) & L::kGmActiveBit)) return;
     const uint64_t cm = guest::deref(guest::deref(g_base + L::kGotCameraMgr));
-    if (!cm || !guest::ok(cm + V300(0xd0a, 0xcca), 1) || guest::rd<uint8_t>(cm + V300(0xd0a, 0xcca)) == 0) return;
-    const int8_t idx = static_cast<int8_t>(guest::rd<uint8_t>(cm + V300(0xd08, 0xcc8)));
+    if (!cm || !guest::ok(cm + 0xd0a, 1) || guest::rd<uint8_t>(cm + 0xd0a) == 0) return;
+    const int8_t idx = static_cast<int8_t>(guest::rd<uint8_t>(cm + 0xd08));
     if (idx < 0 || idx >= 16) return;
-    const uint64_t cam = guest::rd<uint64_t>(cm + V300(0xc98, 0xc58) + static_cast<uint64_t>(idx) * 8);
+    const uint64_t cam = guest::rd<uint64_t>(cm + 0xc98 + static_cast<uint64_t>(idx) * 8);
     if (!cam || !guest::ok(cam, 8)) return;
     const uint64_t vt = guest::rd<uint64_t>(cam);
     if (!vt || !guest::ok(vt + 0x30, 8)) return;
@@ -358,14 +358,12 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
                 sbu_st, sbu_fl, sbu_step, pos[0], pos[1], pos[2]);
         NXLOG_I(kTag, "zero-up frame: %llu turns of the creatures' AI left to the server while the world loaded",
                 static_cast<unsigned long long>(g_ai_skipped.exchange(0, std::memory_order_relaxed)));
-        if constexpr (kGameBuild >= 300) {
-            const auto cut = [](unsigned i) { return static_cast<unsigned long long>(g_resident_cut[i].exchange(0, std::memory_order_relaxed)); };
-            const unsigned long long first = cut(0), mid = cut(1), end = cut(2);
-            if ((first || mid || end) && !(first && mid && end))
-                NXLOG_W(kTag, "zero-up frame: a part of the creature updates RAN HERE while the world loaded, left out: %llu, %llu, %llu", first, mid, end);
-            else
-                NXLOG_I(kTag, "zero-up frame: creature updates left to the server while the world loaded, three parts: %llu, %llu, %llu", first, mid, end);
-        }
+        const auto cut = [](unsigned i) { return static_cast<unsigned long long>(g_resident_cut[i].exchange(0, std::memory_order_relaxed)); };
+        const unsigned long long first = cut(0), mid = cut(1), end = cut(2);
+        if ((first || mid || end) && !(first && mid && end))
+            NXLOG_W(kTag, "zero-up frame: a part of the creature updates RAN HERE while the world loaded, left out: %llu, %llu, %llu", first, mid, end);
+        else
+            NXLOG_I(kTag, "zero-up frame: creature updates left to the server while the world loaded, three parts: %llu, %llu, %llu", first, mid, end);
     }
 
     // 1. A1: Stage bring-up / sky-sun lighting FSM (0xb93fc)
@@ -770,10 +768,8 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kDreamFrameStep, &on_island_step);
     activity::install(hooks, base);
     hooks.add_entry(base + L::kResidentUpdate, &on_resident_ai);
-    if constexpr (kGameBuild >= 300) {
-        hooks.add_entry(base + L::kResidentUpdateMid, &on_resident_ai, const_cast<uint64_t*>(&kResidentParts[1]));
-        hooks.add_entry(base + L::kResidentUpdateEnd, &on_resident_ai, const_cast<uint64_t*>(&kResidentParts[2]));
-    }
+    hooks.add_entry(base + L::kResidentUpdateMid, &on_resident_ai, const_cast<uint64_t*>(&kResidentParts[1]));
+    hooks.add_entry(base + L::kResidentUpdateEnd, &on_resident_ai, const_cast<uint64_t*>(&kResidentParts[2]));
     hooks.add_entry(base + L::kCreatureAiTick, &on_creature_ai);
     if constexpr (L::kComfortPartRemoved != 0) {
         hooks.add_entry(base + L::kComfortPartRemoved, &on_comfort_part, &g_comfort_skipped[0]);

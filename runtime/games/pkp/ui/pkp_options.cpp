@@ -67,7 +67,7 @@ constexpr uint64_t kBarTitleBuild = M(0x112cfc8), kBarTitleChange = M(0x112da34)
 using layout::kChildOf;
 constexpr uint64_t kRowId = 0x420, kItemValue = 0x358;
 constexpr uint64_t kScreenState = 0x90, kScreenMode = 0xa4;   // u32 the screen's mode: 9 builds the two-tab bar
-constexpr uint64_t kVecPtr = 0xa8, kVecCount = 0xb0, kMode = 0x358, kCategory = 0x360, kGroup = 0x361, kTabIndex = 0x364, kDirty = V300(0x385ull, 0x383ull);
+constexpr uint64_t kVecPtr = 0xa8, kVecCount = 0xb0, kMode = 0x358, kCategory = 0x360, kGroup = 0x361, kTabIndex = 0x364, kDirty = 0x385ull;
 constexpr uint32_t kCustomText = 801;         // past the game's guards (1..800): text id 801 + slot is that slot's description
 constexpr uint32_t kFirstValueSlot = 7;       // text slots of the value names
 constexpr uint32_t kSliderSlot = 0x14, kLabelSlot = 4, kTitleSlot = 0x19;
@@ -100,38 +100,31 @@ StaticTab g_sound{kSoundRows, &refresh_audio_devices}, g_display{kDisplayRows, &
 JoinedTab g_inventory_items{g_inventory, items_tab()};
 
 // The bar has 16 cells (kFirstCell) and its layout table (hook_bar_state) has 16 entries. 3.0.0 has four tabs of its own, so one tab
-// of ours has no cell there: the Items rows join the Inventory tab (owner call, 2026-12-17). 2.0.1a keeps every tab.
-constexpr bool kItemsOwnTab = kGameBuild == 201;
+// of ours has no cell there: the Items rows join the Inventory tab (owner call, 2026-12-17).
 
 // The game's own tabs in its bar order: a game tab's index is the game's, its group the one the game's tab change writes (3.0.0
-// main+0x298701c: 1, 2, 4, 3; 2.0.1a main+0x283e37c: 1, 2, 3). 3.0.0 added a tab at index 2 (title byte 0x4d, icons 0x1d3 / 0x1d2),
+// main+0x298701c: 1, 2, 4, 3). 3.0.0 added a tab at index 2 (title byte 0x4d, icons 0x1d3 / 0x1d2),
 // before Sound, which carries our sound rows.
-const Tab kGameTabs201[] = {
-    {nullptr, 1, nullptr},   // Game
-    {nullptr, 2, nullptr},   // Camera
-    {nullptr, 3, &g_sound},
-};
-const Tab kGameTabs300[] = {
+const Tab kGameTabsOwn[] = {
     {nullptr, 1, nullptr},   // Game
     {nullptr, 2, nullptr},   // Camera
     {nullptr, 4, nullptr},   // added in 3.0.0
     {nullptr, 3, &g_sound},
 };
-constexpr int kGameTabs = V300(4, 3);
-static_assert(std::size(kGameTabs300) == 4 && std::size(kGameTabs201) == 3, "kGameTabs counts each build's own tabs");
+constexpr int kGameTabs = 4;
+static_assert(std::size(kGameTabsOwn) == 4, "kGameTabs counts the game's own tabs");
 
-// Ours, after the game's, in this order on both builds. Groups 1..17 are taken on 2.0.1a (13 is the game's own Notes); 3.0.0's added tab
-// is group 4, so Display takes 18 there.
+// Ours, after the game's, in this order. Groups 1..17 are taken (13 is the game's own Notes, 4 the tab 3.0.0 added), so Display takes 18.
 // Not in co-op: Events (the time is the server's), Mods, Items and Players & Online. Single rows are left out with when(.., in_solo).
 const Tab kOurTabs[] = {
-    {"Display", V300(18, 4), &g_display, &g_display},
+    {"Display", 18, &g_display, &g_display},
     {"Performance", 5, &g_performance, &g_performance},
     {"Graphics", 6, &g_graphics, &g_graphics},
     {"Picture", 7, &g_picture, &g_picture},
     {"Keyboard & Mouse", 8, &g_mouse, &g_mouse},
     {"Controller", 9, &g_controller, &g_controller},
     {"Gameplay", 10, &g_gameplay, &g_gameplay},
-    {"Inventory", 17, kItemsOwnTab ? static_cast<TabModel*>(&g_inventory) : &g_inventory_items, &g_inventory},   // group 16 is Online's
+    {"Inventory", 17, &g_inventory_items, &g_inventory},   // group 16 is Online's
     {"Time", 11, &time_tab(), &time_tab()},
     {"Events", 12, &events_tab()},
     {"Mods", 14, &mods_tab()},   // group 13 is the game's own (Notes), so 14
@@ -139,7 +132,7 @@ const Tab kOurTabs[] = {
     {"Players & Online", 16, &players_tab()},   // player requests and online sharing; groups 1..17 are taken (13 is the game's own Notes)
 };
 static_assert(std::size(kOurTabs) == icons::kTabs, "one baked icon per tab of ours");
-constexpr int kMaxTabs = kGameTabs + static_cast<int>(std::size(kOurTabs)) - (kItemsOwnTab ? 0 : 1);
+constexpr int kMaxTabs = kGameTabs + static_cast<int>(std::size(kOurTabs)) - 1;
 static_assert(kMaxTabs <= 16, "the tab bar has 16 cells");
 
 // The tabs the screen shows. The game's own are always the first kGameTabs.
@@ -154,13 +147,10 @@ struct TabList {
 // The tabs of this build: the game's, then ours with their icons (Items left out where it has no cell). In co-op: those with rows there.
 TabList make_tabs(bool coop) {
     TabList out;
-    if constexpr (kGameBuild == 201)
-        for (const Tab& t : kGameTabs201) out.add(t);
-    else
-        for (const Tab& t : kGameTabs300) out.add(t);
+    for (const Tab& t : kGameTabsOwn) out.add(t);
     for (size_t i = 0; i < std::size(kOurTabs); ++i) {
         Tab t = kOurTabs[i];
-        if (!kItemsOwnTab && t.model == &items_tab()) continue;
+        if (t.model == &items_tab()) continue;
         if (coop) t.model = t.coop;
         if (!t.model) continue;
         t.icon = static_cast<int8_t>(i);
@@ -304,7 +294,7 @@ int hook_open(::Ctx* c, uint64_t, void*) {
         for (uint8_t* r : g.rec) r[0x12] = kNoGroup;
         return 0;
     }
-    const bool returning = rd<uint8_t>(child + V300(0x388ull, 0x386ull)) != 0;   // back from Button Assignments: the changes so far stay
+    const bool returning = rd<uint8_t>(child + 0x388ull) != 0;   // back from Button Assignments: the changes so far stay
     g.child = child;
     if (!returning) open_tabs();
     g.tab = std::clamp(rd<int>(child + kTabIndex), 0, g.tabs.count - 1);
@@ -382,7 +372,7 @@ int hook_store(::Ctx* c, uint64_t, void*) {
 int change_tab(::Ctx* c, int dir) {
     const uint64_t child = c->x[0];
     if (!g.active || child != g.child) return 0;
-    if (rd<uint32_t>(child + kScreenState) - 1u > 1 || rd<int>(child + 0x350) != 0 || rd<uint8_t>(child + V300(0x387ull, 0x385ull)) != 0) {
+    if (rd<uint32_t>(child + kScreenState) - 1u > 1 || rd<int>(child + 0x350) != 0 || rd<uint8_t>(child + 0x387ull) != 0) {
         c->x[0] = 0;
         return 1;
     }
@@ -400,16 +390,16 @@ int hook_tab_next(::Ctx* c, uint64_t, void*) { return change_tab(c, 1); }
 
 void hook_list_cap(::Ctx* c, uint64_t, void*) { c->x[1] = g.tabs.count; }
 
-// The kind the game gives each entry of the bar's list, in its low word (3.0.0 `mov w10, #0x34`, 2.0.1a `mov x10, #0x2f`).
-constexpr uint64_t kBarEntryKind = V300(0x34ull, 0x2full);
+// The kind the game gives each entry of the bar's list, in its low word (`mov w10, #0x34`).
+constexpr uint64_t kBarEntryKind = 0x34ull;
 
 void hook_bar_list(::Ctx* c, uint64_t, void*) {
-    const uint32_t mode = rd<uint32_t>(c->x[19] + kScreenMode);   // 2.0.1a holds it in w24 here, 3.0.0 in no register
+    const uint32_t mode = rd<uint32_t>(c->x[19] + kScreenMode);
     g.bar_extended = mode != 9;
     wr<int>(c->x[0] + 0x78, g.bar_extended ? g.tabs.count : kGameTabs);   // the list's columns: L and R only move within a row of the grid
     const uint64_t list = rd<uint64_t>(c->x[0] + 8);
     const uint64_t game_entries = list ? rd<uint64_t>(list + 8) : 0;
-    if (!g.bar_logged) {   // the game's own entry count is what tells its tab count (3.0.0: 4, 2.0.1a: 3; 2 in mode 9)
+    if (!g.bar_logged) {   // the game's own entry count is what tells its tab count (4; 2 in mode 9)
         g.bar_logged = true;
         NXLOG_I(kTag, "options: tab bar build: mode %u, %s, %llu entries of the game's, %d tabs of this build (%d the game's)", mode,
                 g.bar_extended ? "ours added" : "the game's only", static_cast<unsigned long long>(game_entries), g.tabs.count, kGameTabs);
@@ -428,7 +418,7 @@ void hook_bar_list(::Ctx* c, uint64_t, void*) {
 void hook_bar_state(::Ctx* c, uint64_t, void*) {
     if (!g.bar_extended) return;
     wr<uint8_t>(c->x[21] + 0xa4, g.tabs.count);
-    c->x[1] = rd<uint32_t>(c->x[9] + (g.tabs.count - 1) * 4);   // 2.0.1a masks this index to its three tabs; the 16 entries are 17 - the tab count
+    c->x[1] = rd<uint32_t>(c->x[9] + (g.tabs.count - 1) * 4);   // the 16 entries are 17 - the tab count
 }
 
 // The game sets the icons of its own three cells after this; ours get theirs here (pkp_options_icons.cpp).

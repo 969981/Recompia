@@ -261,7 +261,7 @@ int hook_ui_camera(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
-// The layout camera's perspective mode (0x2098b70 mode 0, 2.0.1a 0x1f528d0): the eye sits at (h / 2) / tan(half angle) with a half angle
+// The layout camera's perspective mode (0x2098b70 mode 0): the eye sits at (h / 2) / tan(half angle) with a half angle
 // of pi / 8, and below 1:1 the game takes aspect * pi / 8 instead, which shrank every 2D layout (title, loading screens) by about the
 // screen's width / height on a portrait screen. Kept at pi / 8, the canvas shows h units tall and w wide and the 16:9 layouts span the width.
 int hook_layout_angle(::Ctx* c, uint64_t, void*) {

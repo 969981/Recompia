@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// World server: the story is told of a find dug out of a dig spot (recomp/games/pkp/server_dig_find_300.py, which calls this from the
+// World server: the story is told of a find dug out of a dig spot (recomp/games/pkp/server_dig_find.py, which calls this from the
 // online arm of the game's own step). The game tells it only when it plays offline. Game thread, inside that step.
 #include <atomic>
 #include <cstdint>

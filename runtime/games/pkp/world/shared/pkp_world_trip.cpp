@@ -247,10 +247,9 @@ int on_filer(::Ctx* c, uint64_t pc, void* opaque) {
     } else {
         m.stage = static_cast<uint8_t>(c->x[1]);
         for (int i = 0; i < 4; ++i) m.w[i] = static_cast<uint32_t>(c->x[2 + i]);
-        if constexpr (kGameBuild >= 300)
-            if ((c->x[6] | c->x[7]) & 0xff)
-                NXLOG_W(kTag, "%s trip: the game's own move has the new flags %u %u, which are not passed on", g_who, unsigned(c->x[6] & 0xff),
-                        unsigned(c->x[7] & 0xff));
+        if ((c->x[6] | c->x[7]) & 0xff)
+            NXLOG_W(kTag, "%s trip: the game's own move has the new flags %u %u, which are not passed on", g_who, unsigned(c->x[6] & 0xff),
+                    unsigned(c->x[7] & 0xff));
     }
     report(m, false);
     return refuse_travel(c, pc, opaque);

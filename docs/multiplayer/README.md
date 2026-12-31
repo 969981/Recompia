@@ -7,7 +7,7 @@ the parent project's co-op protocol, so you can also play with players of the **
 
 ## Before you start
 
-- **Cross-play** works with players of the parent project on game version **2.0.1**. Players on 1.0.5 cannot join (the game builds differ).
+- **Cross-play** with players of the parent project worked on game version 2.0.1 only, so it ended with release 0.28.10.
 - **Not compatible with earlier Link Play builds of this port** (the old relay on port 39660). Everyone needs a build with this protocol.
 - **Each player needs their own save.** The host refuses a visitor whose save it already has (error 9005, "Communication error"):
   two copies of one save cannot play together. Earlier builds gave every new save the same player id, so every visit failed with
@@ -134,7 +134,7 @@ cannot meet players of the parent project. When the file says it, the Link Play 
 
 - **The host is not found:** type the host's address in **Join directly** (Same network). Check the firewall prompt and the Private network profile.
   On cafe or hotel Wi-Fi that keeps devices apart, nothing on the LAN works: use **Internet**.
-- **Refused:** version or mods mismatch. Same game (2.0.1), same release or the parent project, same two switches.
+- **Refused:** version or mods mismatch. Same release, same two switches.
 - **Error 9005:** both players have the same player id: two copies of one save, or a player still on an earlier build (every save made
   before had the same id). Update both; a copied save still needs a new game.
 

@@ -15,7 +15,6 @@
 #include <cstring>
 
 #include "core/pkp_layout.h"
-#include "core/pkp_port.h"
 #include "nxrt/log.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_entities.h"
@@ -46,8 +45,7 @@ std::string Server::travel_ask(const trip::Move& m, proto::TravelReason reason, 
     const int here = trip::stage(main_base_);
     const bool dream = trip::dream_mark(m);
     std::string why;
-    if (!ported(Part::Travel)) why = "area travel is not on for this game version yet";
-    else if (trip_.state != Trip::None) why = "another trip is under way";
+    if (trip_.state != Trip::None) why = "another trip is under way";
     else if (stop_saving_) why = "the server is stopping";
     else if (m.filer == trip::Filer::ByStage && (!m.stage || m.stage > trip::kMaxStage)) why = "there is no such area";
     else if (m.stage == layout::kStageCloudIsland || m.stage == layout::kStageDreamIsland)

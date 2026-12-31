@@ -34,7 +34,7 @@
 
 namespace nxrt::games::pkp {
 
-#if PKP_GAME_BUILD == 300 && defined(__aarch64__)
+#if defined(__aarch64__)
 
 namespace {
 

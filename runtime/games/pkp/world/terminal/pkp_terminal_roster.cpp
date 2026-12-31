@@ -11,7 +11,6 @@
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
-#include "core/pkp_port.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/terminal/pkp_terminal_tunnel_session.h"
@@ -138,7 +137,7 @@ int on_picture(::Ctx* c, uint64_t, void*) {
 void install(HookSet& hooks, uint64_t base) {
     g_base = base;
     hooks.add_entry(base + L::kNetSessionGuard63c, &on_several_players);
-    if (!ported(Part::Travel) || !L::kNetForEachMember) return;
+    if (!L::kNetForEachMember) return;
     hooks.add_entry(base + L::kNetForEachMember, &on_walk);
     hooks.add_entry(base + L::kMemberPicture, &on_picture);
 }

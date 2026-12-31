@@ -549,7 +549,7 @@ extern "C" void pkp_client_selected(uint64_t address, uint8_t ability) {
     if (own && address == own + L::kPlayerAbility) input::notify_ability(ability);
 }
 
-// Around the game's own step that shows or takes away a building for this player only (client_building_preview_300.py). Its writes run as
+// Around the game's own step that shows or takes away a building for this player only (client_building_preview.py). Its writes run as
 // they are and stay in this game; the server's next word about one of the cells still wins.
 extern "C" bool pkp_client_building_preview(const ::Ctx* c, bool begin) {
     if (!begin) {
@@ -565,7 +565,7 @@ extern "C" bool pkp_client_building_preview(const ::Ctx* c, bool begin) {
     return true;
 }
 
-// The step of a meal that teaches a move (client_move_learn_300.py). This player's own takes the host's arm, any other body's stays a visitor's.
+// The step of a meal that teaches a move (client_move_learn.py). This player's own takes the host's arm, any other body's stays a visitor's.
 // The game takes the step inside the server's answer to the eating, so an answer being applied says nothing about whose meal it is.
 extern "C" bool pkp_client_own_meal(uint64_t player) {
     if (!player || !st().base || !tunnel::active()) return false;
@@ -855,7 +855,7 @@ static bool current_part(const ::Ctx* c) {
     return (impact.move == L::kCutAbility ? input::registered_cut(owner) : input::registered_break(owner)) == impact.cast;
 }
 
-// The game's removal runs here only when its own break calls it (visitor_break_201.py), so who called the break is not asked again.
+// The game's removal runs here only when its own break calls it (visitor_break.py), so who called the break is not asked again.
 static bool part_removal(const ::Ctx* c) { return impact.scratch && current_part(c); }
 
 // An object the water met has put its own removal or change into the game's list.
@@ -1061,13 +1061,13 @@ int break_visitor(::Ctx* c, uint64_t, void*) {
 bool verify_break_roles(uint64_t base) {
     // The two midhooks, the instructions around them, and the completed ChangeBlock send.
     constexpr HookSite sites[] = {
-        {L::kEditOnlineSite - 4, V300(0x97f6a89fu, 0x97f72258u), true},
+        {L::kEditOnlineSite - 4, 0x97f6a89fu, true},
         {L::kEditOnlineSite, 0x36000140u, false},
-        {L::kChangeBlockOnlineReturn - 4, V300(0x9404afb1u, 0x94047e1eu), true},
-        {L::kEditVisitorSite - 4, V300(0x3942c108u, 0x39424108u), true},
-        {L::kEditVisitorSite, V300(0x37089408u, 0x37080d08u), false},
-        {L::kEditVisitorSite + 4, V300(0x36109528u, 0x36100e48u), true},
-        {L::kChangeBlockSendDone - 4, V300(0x9406abc9u, 0x9406470bu), true},
+        {L::kChangeBlockOnlineReturn - 4, 0x9404afb1u, true},
+        {L::kEditVisitorSite - 4, 0x3942c108u, true},
+        {L::kEditVisitorSite, 0x37089408u, false},
+        {L::kEditVisitorSite + 4, 0x36109528u, true},
+        {L::kChangeBlockSendDone - 4, 0x9406abc9u, true},
     };
     const auto* kind = proto::kind_info(static_cast<uint8_t>(proto::Kind::NativeTunnel));
     if (!kind || !kind->live) {
@@ -1371,7 +1371,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kBagSortR, &on_native_bag_sort);
     hooks.add_entry(base + L::kBagDrop, &cut_server_writer);
     // Native item-history/toast owner (kItemHistoryMark) runs natively so native pickup toasts enqueue into off-R actor+0x7a80;
-    // its server-owned m_itemHistory inline stores are skipped by client_tunnel_stores_201.py, and server-owned progression
+    // its server-owned m_itemHistory inline stores are skipped by client_tunnel_stores.py, and server-owned progression
     // callees on the ResponseResourceUse path stay cut outside OwnerScope below.
     hooks.add_entry(base + L::kItemAcquireNotice, &cut_outside_owner);
     if (L::kChallengeProgressCommit) hooks.add_entry(base + L::kChallengeProgressCommit, &cut_outside_owner);

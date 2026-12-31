@@ -140,7 +140,7 @@ bool buy(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in, std::s
         *why = "the server's records are not readable";
         return false;
     }
-    const auto left = [&] { return static_cast<uint32_t>(guest::call(c, base + L::kShopLeft201, entry, 0, 0, 0, 0, sp)); };
+    const auto left = [&] { return static_cast<uint32_t>(guest::call(c, base + L::kShopEntryLeft, entry, 0, 0, 0, 0, sp)); };
     const uint32_t before = left();
     // The last argument would make it a visitor's order, put aside in the world. Here it goes into the buyer's bag.
     const bool bought = guest::call_n<4>(c, base + L::kShopBuy, {0, entry, count, 0}, sp) & 1;

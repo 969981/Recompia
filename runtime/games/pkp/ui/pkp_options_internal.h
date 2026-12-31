@@ -162,20 +162,20 @@ uint64_t slot_pane(::Ctx* c, uint64_t handler, uint32_t slot);
 
 // ---- pkp_options_ids.cpp ----
 namespace ids {
-// The first of our kSlots option ids: 2.0.1a's empty ids 0x25..0x32; on 3.0.0, whose rows go up to 0x2c, ids 0x34..0x41 past the
-// screen's walk (which ends at 0x33).
-constexpr uint8_t kFirst = V300<uint8_t>(0x34, 0x25);
-// At every open: the record of each slot (kSlots pointers), or nullptr when the option table is not there. 3.0.0: our records, served
+// The first of our kSlots option ids: the game's rows go up to 0x2c, so ids 0x34..0x41 past the screen's walk (which ends
+// at 0x33).
+constexpr uint8_t kFirst = 0x34;
+// At every open: the record of each slot (kSlots pointers), or nullptr when the option table is not there. Our records, served
 // through the table's lookup. Also counts the game's rows per group, and logs which ids the slots are.
 uint8_t** records(::Ctx* c, uint64_t base);
 int game_rows(uint8_t group);                 // the game's rows of a group in the table, as counted at the last open
-void install(HookSet& hooks, uint64_t base);  // 3.0.0: the screen's walks and id tests reach our ids
+void install(HookSet& hooks, uint64_t base);  // the screen's walks and id tests reach our ids
 void restore();                               // the table's own lookup back
 }  // namespace ids
 
 // ---- pkp_options_icons.cpp ----
 namespace icons {
-constexpr int kTabs = 13;                     // our tabs, each with its own icon (tools/settings_tab_icons.py); 3.0.0 shows 12 (no Items tab)
+constexpr int kTabs = 13;                     // our tabs, each with its own icon (tools/settings_tab_icons.py); 12 are shown (no Items tab)
 // Once per build of the extended tab bar, before set_cell: finds the atlas of the game's tab icons and paints our tabs' icons into a part
 // of it nothing uses, unless that texture has them already. False when the atlas is not the one the icons were placed for.
 bool prepare(::Ctx* c, uint64_t base, uint64_t scratch, uint64_t sp);

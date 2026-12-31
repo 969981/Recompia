@@ -32,7 +32,7 @@
     <string name="ui_step_of">Passaggio %1$d di %2$d: %3$s</string>
     <string name="ui_welcome_title">Ti diamo il benvenuto in Recompia</string>
     <string name="ui_welcome_body">Recompia trasforma la tua copia del gioco in un programma che funziona in modo nativo su questo telefono. Il gioco viene compilato qui, su questo telefono, a partire dai tuoi file.</string>
-    <string name="ui_welcome_dump">Ti serve un tuo dump del gioco, versione 3.0.0 (funziona anche la 2.0.1a, aggiornamento 655360): le sue cartelle exefs e romfs.</string>
+    <string name="ui_welcome_dump">Ti serve un tuo dump del gioco, versione 3.0.0: le sue cartelle exefs e romfs.</string>
     <string name="ui_welcome_no_download">Recompia non scarica mai dati del gioco e non include file di gioco. Tutto resta su questo telefono.</string>
     <string name="ui_welcome_time">La compilazione richiede molto tempo su un telefono. Tienilo in carica e in un posto fresco.</string>
     <string name="ui_perm_title">Accesso alla memoria</string>
@@ -356,7 +356,7 @@
     <string name="ui_mod_save_now">Pulsante Salva nel menu di pausa</string>
     <string name="ui_mod_item_editor">Editor degli oggetti (sperimentale)</string>
     <string name="ui_mod_camera_aim_note">Le abilità e gli strumenti puntano dove guarda la camera invece che dove guarda il tuo personaggio, e il personaggio si gira verso il bersaglio quando l\'abilità parte.</string>
-    <string name="ui_mod_item_editor_note">Aggiunge opzioni alla schermata delle impostazioni del gioco (scheda Inventory; sulla 2.0.1 una scheda Items) con cui cambi quante unità hai di un oggetto nello zaino. Disattivato durante Link Play. Fai prima un backup del salvataggio.</string>
+    <string name="ui_mod_item_editor_note">Aggiunge opzioni alla schermata delle impostazioni del gioco (scheda Inventory) con cui cambi quante unità hai di un oggetto nello zaino. Disattivato durante Link Play. Fai prima un backup del salvataggio.</string>
     <string name="ui_mod_big_box_tabs_note">Ogni scheda ha 3 pagine (60 spazi) e usa uno dei 256 posti per bauli grandi dell\'isola. Con 6 schede (360 spazi), circa i primi 42 bauli grandi piazzati hanno tutte le schede. Quelli successivi ne hanno meno o nessuna. Con 1 è attivo solo il baule stesso. Le schede con oggetti restano disponibili se abbassi il limite. Le schede extra sono disattivate durante Link Play. Gli oggetti restano salvati.</string>
     <string name="ui_step_name_shaders">Shader</string>
     <string name="ui_do_later">Più tardi</string>
@@ -528,7 +528,7 @@
     <string name="ui_build_needs_files">Scegli prima i file di gioco: il gioco viene compilato a partire da quelli.</string>
     <string name="ui_help_title">Come portare i file di gioco sul telefono</string>
     <string name="ui_help_detail">Copia il tuo dump su questo telefono</string>
-    <string name="ui_help_intro">Recompia ha bisogno di una tua copia decifrata del gioco, la stessa cartella usata dal launcher per PC: versione 3.0.0 (funziona anche la 2.0.1a, aggiornamento 655360), con le sue cartelle exefs e romfs. Non viene scaricato nulla.</string>
+    <string name="ui_help_intro">Recompia ha bisogno di una tua copia decifrata del gioco, la stessa cartella usata dal launcher per PC: versione 3.0.0, con le sue cartelle exefs e romfs. Non viene scaricato nulla.</string>
     <string name="ui_help_1_title">Prepara il dump su un PC</string>
     <string name="ui_help_1">Una cartella con exefs/ e romfs/, oppure con base/ e updates/655360/ come la accetta il launcher per PC. Circa 7,3 GB.</string>
     <string name="ui_help_2_title">Fai spazio</string>

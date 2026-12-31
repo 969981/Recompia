@@ -32,7 +32,7 @@
     <string name="ui_step_of">Paso %1$d de %2$d: %3$s</string>
     <string name="ui_welcome_title">Te damos la bienvenida a Recompia</string>
     <string name="ui_welcome_body">Recompia convierte tu propia copia del juego en un programa que se ejecuta de forma nativa en este teléfono. El juego se compila aquí, en este teléfono, a partir de tus archivos.</string>
-    <string name="ui_welcome_dump">Necesitas tu propio volcado del juego, versión 3.0.0 (la 2.0.1a, actualización 655360, también funciona): sus carpetas exefs y romfs.</string>
+    <string name="ui_welcome_dump">Necesitas tu propio volcado del juego, versión 3.0.0: sus carpetas exefs y romfs.</string>
     <string name="ui_welcome_no_download">Recompia nunca descarga datos del juego y no incluye archivos del juego. Todo se queda en este teléfono.</string>
     <string name="ui_welcome_time">La compilación tarda mucho en un teléfono. Mantenlo enchufado y en un lugar fresco.</string>
     <string name="ui_perm_title">Acceso al almacenamiento</string>
@@ -356,7 +356,7 @@
     <string name="ui_mod_save_now">Botón Guardar en el menú de pausa</string>
     <string name="ui_mod_item_editor">Editor de objetos (experimental)</string>
     <string name="ui_mod_camera_aim_note">Las habilidades y herramientas apuntan hacia donde mira la cámara en lugar de hacia donde mira tu personaje, y tu personaje se gira hacia el objetivo cuando empieza la habilidad.</string>
-    <string name="ui_mod_item_editor_note">Añade opciones a la pantalla de ajustes del juego (pestaña Inventory; en la 2.0.1, una pestaña Items) con las que cambias cuántas unidades tienes de un objeto de tu mochila. Desactivado durante Link Play. Haz antes una copia de seguridad de tu partida.</string>
+    <string name="ui_mod_item_editor_note">Añade opciones a la pantalla de ajustes del juego (pestaña Inventory) con las que cambias cuántas unidades tienes de un objeto de tu mochila. Desactivado durante Link Play. Haz antes una copia de seguridad de tu partida.</string>
     <string name="ui_mod_big_box_tabs_note">Cada pestaña tiene 3 páginas (60 espacios) y usa uno de los 256 lugares para cajas grandes de la isla. Con 6 pestañas (360 espacios), aproximadamente las primeras 42 cajas grandes colocadas tienen todas las pestañas. Las siguientes tienen menos o ninguna. Con 1, solo se activa la propia caja. Las pestañas con objetos siguen disponibles si bajas el límite. Las pestañas adicionales se desactivan durante Link Play. Los objetos siguen guardados.</string>
     <string name="ui_step_name_shaders">Shaders</string>
     <string name="ui_do_later">Hacerlo más tarde</string>
@@ -528,7 +528,7 @@
     <string name="ui_build_needs_files">Elige primero los archivos del juego: el juego se compila a partir de ellos.</string>
     <string name="ui_help_title">Cómo pasar los archivos del juego al teléfono</string>
     <string name="ui_help_detail">Copia tu propio volcado a este teléfono</string>
-    <string name="ui_help_intro">Recompia necesita tu propia copia descifrada del juego, la misma carpeta que usa el launcher de PC: versión 3.0.0 (la 2.0.1a, actualización 655360, también funciona), con sus carpetas exefs y romfs. No se descarga nada.</string>
+    <string name="ui_help_intro">Recompia necesita tu propia copia descifrada del juego, la misma carpeta que usa el launcher de PC: versión 3.0.0, con sus carpetas exefs y romfs. No se descarga nada.</string>
     <string name="ui_help_1_title">Ten tu volcado en un PC</string>
     <string name="ui_help_1">Una carpeta con exefs/ y romfs/, o con base/ y updates/655360/ tal como la acepta el launcher de PC. Unos 7,3 GB.</string>
     <string name="ui_help_2_title">Haz espacio</string>

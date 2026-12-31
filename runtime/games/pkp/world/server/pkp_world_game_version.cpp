@@ -14,7 +14,7 @@ namespace nxrt::games::pkp::world::server::game_version {
 namespace {
 
 using proto::kTag;
-constexpr const char* kThisGame = kGameBuild == 300 ? "3.0.0" : "2.0.1a";
+constexpr const char* kThisGame = "3.0.0";
 
 // The version a save file was written with, 0 when it is none.
 uint32_t version_of(const std::filesystem::path& file) {
@@ -42,9 +42,8 @@ bool may_open(const std::filesystem::path& saves, const std::string& marked, std
         *error = std::string("this world belongs to another game version than ") + kThisGame + ": start it with the version it was last played in";
         return false;
     }
-    // Some areas stay in the old form until somebody goes there, so one file of this version is enough. 2.0.1a is the first version with
-    // co-op worlds: what is older still is a solo save it brings up to date.
-    if (kGameBuild > 201 && older && !same && marked.empty()) {
+    // Some areas stay in the old form until somebody goes there, so one file of this version is enough.
+    if (older && !same && marked.empty()) {
         *error = std::string("this world was made with an older game than ") + kThisGame + ", and the older game could never open it again. Copy the "
                  "world folder (the Co-op page does that), then write game_version = \"" + kThisGame + "\" into the copy's server.toml";
         return false;

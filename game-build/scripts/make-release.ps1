@@ -6,13 +6,12 @@
 # One zip (release_names.rs in the launcher): Recompia-<v>-windows-x64.zip, folder Recompia-<v>/ with Recompia.exe and the small
 # starter under the old name PokopiaLauncher.exe, both from the newest launcher release (fetch-launcher.sh), so shortcuts of an install from before the rename keep working.
 #   pwsh game-build\scripts\make-release.ps1 -Version 0.2.0 -Base PokopiaRecomp-0.8.2-win64.zip -RtDir game-build\build\rtdll `
-#        -Rt201Dir game-build\build\rtdll201 -Launcher build\launcher `
+#        -Launcher build\launcher `
 #        -Harness work\rel\harness -Out work\rel
 param(
     [Parameter(Mandatory)][string]$Version,
     [Parameter(Mandatory)][string]$Base,       # previous player zip (third-party payload)
     [Parameter(Mandatory)][string]$RtDir,      # folder with pkp_rt.dll + pkp_rt.lib (game-build, PKP_RT_DLL=ON PKP_RELEASE=ON)
-    [string]$Rt201Dir,                         # folder with pkp_rt201.dll + pkp_rt201.lib (the same build with PKP_GAME_BUILD=201); both must exist when given
     [string]$WorldRtDir,                       # folder with recompia_{server,world}_rt.dll + .lib (game-build/world, PKP_RT_DLL=ON PKP_RELEASE=ON): co-op; all four must exist when given
     [Parameter(Mandatory)][string]$Launcher,   # the launcher's release package, unpacked (fetch-launcher.sh windows-x64 <dir>)
     [Parameter(Mandatory)][string]$Harness,    # self-contained spirv_harness publish folder
@@ -56,14 +55,6 @@ function Mirror([string]$from, [string]$to, [string[]]$exclude = @()) {
 # built here
 Put (Join-Path $RtDir 'pkp_rt.dll') 'pkp_rt.dll'
 Put (Join-Path $RtDir 'pkp_rt.lib') 'tools\build\sdk\pkp_rt.lib'
-# the 2.0.1a twin (-DPKP_GAME_BUILD=201): pkp_build.py links a 2.0.1a dump against sdk\pkp_rt201.lib, the exe loads pkp_rt201.dll
-if ($Rt201Dir) {
-    foreach ($f in 'pkp_rt201.dll', 'pkp_rt201.lib') {
-        if (-not (Test-Path (Join-Path $Rt201Dir $f))) { throw "missing $f in -Rt201Dir $Rt201Dir" }
-    }
-    Put (Join-Path $Rt201Dir 'pkp_rt201.dll') 'pkp_rt201.dll'
-    Put (Join-Path $Rt201Dir 'pkp_rt201.lib') 'tools\build\sdk\pkp_rt201.lib'
-}
 # the co-op runtimes: with them in sdk\ and pkp_coop.py, pkp_build.py can build recompia-server.exe and recompia-world.exe
 if ($WorldRtDir) {
     foreach ($f in 'recompia_server_rt', 'recompia_world_rt') {
@@ -74,7 +65,7 @@ if ($WorldRtDir) {
         Put (Join-Path $WorldRtDir "$f.lib") "tools\build\sdk\$f.lib"
     }
     Put "$root\game-build\release_b\pkp_coop.py" 'tools\build\pkp_coop.py'
-    Get-ChildItem "$root\recomp\games\pkp\*_201.py", "$root\recomp\games\pkp\*_300.py", "$root\recomp\games\pkp\lift_edit.py" | ForEach-Object { Put $_.FullName "tools\build\recomp\games\pkp\$($_.Name)" }
+    Get-ChildItem "$root\recomp\games\pkp\*.py" -Exclude config.py | ForEach-Object { Put $_.FullName "tools\build\recomp\games\pkp\$($_.Name)" }
 }
 # libusb 1.0.30, unchanged official build (runtime/cmake/gfx_deps.cmake copies it next to pkp_rt.dll): SDL loads it by name for
 # controllers it reaches over USB, so it sits next to pkp.exe, ahead of any other libusb-1.0.dll on PATH.
@@ -117,11 +108,10 @@ Mirror "$root\runtime\assets\prompts" 'assets\prompts'   # button prompt icon pa
 Put "$root\recomp\LICENSE" 'tools\build\recomp\LICENSE'
 Mirror "$root\recomp\nxrecomp" 'tools\build\recomp\nxrecomp' @('*__pycache__*', '*.pyc')
 Mirror "$root\recomp\include\nxrecomp" 'tools\build\recomp\include\nxrecomp'
-# main201.sites: the hook sites of 2.0.1a dumps (config.py for_build)
-foreach ($f in 'CMakeLists.txt', 'config.py', 'main.sites', 'main201.sites', 'sdk.sites') { Put "$root\recomp\games\pkp\$f" "tools\build\recomp\games\pkp\$f" }
+foreach ($f in 'CMakeLists.txt', 'config.py', 'main.sites', 'sdk.sites') { Put "$root\recomp\games\pkp\$f" "tools\build\recomp\games\pkp\$f" }
 # what the package ships under tools\build\recomp: pkp_build.py stamps a build by these files only, so a file an older release
 # left in an updated install (an update never removes one) does not change the stamp
-$recompDir = Join-Path $pkg 'tools\build\recomp'
+$recompDir = (Resolve-Path (Join-Path $pkg 'tools\build\recomp')).Path   # a full path: -Out may be relative, and the names below are cut out of full ones
 $shipped = Get-ChildItem $recompDir -Recurse -File | ForEach-Object { $_.FullName.Substring($recompDir.Length + 1).Replace('\', '/') } | Sort-Object
 [IO.File]::WriteAllText((Join-Path $pkg 'tools\build\recomp.files'), (($shipped -join "`n") + "`n"))
 

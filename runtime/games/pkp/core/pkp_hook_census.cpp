@@ -8,7 +8,6 @@
 #include <string>
 #include <vector>
 
-#include "core/pkp_port.h"
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
 
@@ -16,7 +15,7 @@ namespace nxrt::games::pkp {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr size_t kNamedGaps = kGameBuild == 201 ? 16 : 1000;   // unhandled declared sites named; the rest are counted
+constexpr size_t kNamedGaps = 1000;   // unhandled declared sites named; the rest are counted
 constexpr size_t kNamesPerLine = 40;
 
 // The sites the lift was made from: generated at configure time from the version's site list (CMakeLists.txt). The trailing zero keeps
@@ -34,7 +33,7 @@ std::vector<uint64_t> declared_sites(HookKind kind) {
     return v;
 }
 
-// Hooks at a place the lift has no site for, which never run: a place that moved in another version of the game, or one not known there.
+// Hooks at a place the lift has no site for, which never run: a place that moved in another version of the game, or one without an address.
 void log_lost_hooks(const char* program, const HookSet* sets, size_t count) {
     static constexpr const char* kKinds[] = {"inline", "mid", "entry"};
     size_t places = 0, lost = 0, unknown = 0;
@@ -46,7 +45,7 @@ void log_lost_hooks(const char* program, const HookSet* sets, size_t count) {
                 ++places;
                 if (std::binary_search(sites.begin(), sites.end(), p.addr)) continue;
                 ++lost;
-                if (!(p.addr & 0xffffffffu)) ++unknown;   // an address V300 leaves at 0
+                if (!(p.addr & 0xffffffffu)) ++unknown;   // an address given as 0
                 else NXLOG_W(kTag, "hook census (%s): a hook of kind %s at 0x%llx has no site in the lift, so it never runs", program,
                              kKinds[static_cast<size_t>(kind)], static_cast<unsigned long long>(p.addr));
             }
@@ -90,7 +89,6 @@ void log_hook_census(const char* program, const HookSet* sets, size_t count) {
     NXLOG_I(kTag, "hook census (%s): %zu replacements, %zu with a problem; %zu of %zu declared entry sites have no handler at install:%s%s",
             program, replacements, problems, unhandled, sites.size(), named.c_str(), unhandled > kNamedGaps ? " ..." : "");
     log_lost_hooks(program, sets, count);
-    log_port_state(program);
 }
 
 }  // namespace nxrt::games::pkp

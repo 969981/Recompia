@@ -114,7 +114,7 @@ int on_resident_part(::Ctx* c, void* part) {
 }
 
 int on_resident_update(::Ctx* c, uint64_t, void* part) {
-    if constexpr (kGameBuild >= 300) return on_resident_part(c, part);
+    return on_resident_part(c, part);
     if (!g_paused.load(std::memory_order_relaxed)) return 0;
     const uint64_t a = c->x[0];
     if (a < kGuestFloor || guest::rd<uint64_t>(a) != g_res_vt) return 0;
@@ -137,7 +137,6 @@ int on_cm_frame(::Ctx* c, uint64_t, void*) {
 
 // 3.0.0: the three parts of a creature's update are held together or the pause lets a part of it run.
 void log_resident_parts() {
-    if constexpr (kGameBuild < 300) return;
     const uint64_t first = g_skip_res.load(), mid = g_skip_res_mid.load(), end = g_skip_res_end.load();
     if (!first && !mid && !end) {
         NXLOG_W(kTag, "pause: NO creature update was held; right only while an event runs or with no creature in the area");
@@ -153,7 +152,6 @@ void log_resident_parts() {
 
 // 3.0.0: the game's three creature jobs must call the three functions the hooks are on.
 void check_resident_jobs() {
-    if constexpr (kGameBuild < 300) return;
     const uint64_t want[] = {L::kResidentUpdate, L::kResidentUpdateMid, L::kResidentUpdateEnd};
     for (unsigned i = 0; i < 3; ++i) {
         const uint64_t at = g_base + L::kResidentUpdateCalls[i];
@@ -317,10 +315,8 @@ void install(HookSet& hooks, uint64_t main_base, bool enabled) {
     hooks.add_entry(main_base + L::kCreatureAiTick, &on_ai_tick);
     hooks.add_entry(main_base + L::kPopulationDriver, &on_population);
     hooks.add_entry(main_base + L::kResidentUpdate, &on_resident_update);
-    if constexpr (kGameBuild >= 300) {
-        hooks.add_entry(main_base + L::kResidentUpdateMid, &on_resident_update, &g_skip_res_mid);
-        hooks.add_entry(main_base + L::kResidentUpdateEnd, &on_resident_update, &g_skip_res_end);
-    }
+    hooks.add_entry(main_base + L::kResidentUpdateMid, &on_resident_update, &g_skip_res_mid);
+    hooks.add_entry(main_base + L::kResidentUpdateEnd, &on_resident_update, &g_skip_res_end);
     hooks.add_entry(main_base + L::kCharacterManagerFrame, &on_cm_frame);
     NXLOG_I(kTag, "pause: world_pause_when_empty = true (hooks on AI tick, population, residents, CM; pauses %.0f s after stage up when empty)",
             kSettleSeconds);

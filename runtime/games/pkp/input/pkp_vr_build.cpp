@@ -655,7 +655,7 @@ void game_frame(::Ctx* c) {
     vr::game_frames.fetch_add(1, std::memory_order_relaxed);
     if (vr::headset()) tell_hand(aim::player(), g.on && g.item[1]), tell_body(aim::player());   // also where no hand builds
     vr::Hand h;
-    static const bool wanted = config_get_bool("vr", "build", true) && PKP_GAME_BUILD == 300;   // aim::set_cells knows the registers of 3.0.0
+    static const bool wanted = config_get_bool("vr", "build", true);
     if (!wanted || g.visitor) return;
     const bool hands = vr::hand(0, h) || vr::hand(1, h);
     if (!hands && g.work.step != Work::Drop) return stop();
@@ -905,7 +905,7 @@ int target_marks(::Ctx* c, uint64_t, void*) {
     if (ours) aim::stand_in(0);
     const bool shown = guest::rd<uint8_t>(marks + layout::kMarksPreview) != 0;
     // The hand takes the game's own yes for a whole thing (a table, a cone) too
-    g.whole = PKP_GAME_BUILD == 300 && !ours && shown;
+    g.whole = !ours && shown;
     for (uint64_t i = 0; g.whole && i < layout::kMarksShownCount; ++i)
         g.whole = guest::rd<uint16_t>(marks + layout::kMarksShown + i * layout::kMarksShownStride + layout::kMarksShownHandle) == 0xffff;
     // what shows is what a press will do: no as well where somebody stands
@@ -921,8 +921,7 @@ int target_marks(::Ctx* c, uint64_t, void*) {
 void install(const FeatureInstall& in) {
     g.base = in.base, g.visitor = in.coop;
     if (vr::headset()) key_guide::add({.name = "vr body", .laying_out = &prompts_laid_out});
-    if constexpr (PKP_GAME_BUILD == 300)
-        if (vr::headset()) in.hooks.add_entry(in.base + layout::kTargetMarks, &target_marks);
+    if (vr::headset()) in.hooks.add_entry(in.base + layout::kTargetMarks, &target_marks);
     g.reach = 5;
     g.move_reach = 8;
 }

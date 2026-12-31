@@ -69,7 +69,7 @@ int hook_wait(::Ctx* c, uint64_t, void*) {
 }
 
 void install(const FeatureInstall& in) {
-    if constexpr (facts::kPhone && kGameBuild == 300) {
+    if constexpr (facts::kPhone) {
         g_base = in.base;
         g_woken.store(kCommonWorkers, std::memory_order_relaxed);
         in.hooks.add_entry(in.base + kWait, &hook_wait);   // first: it also ends a round the game started

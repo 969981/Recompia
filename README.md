@@ -15,7 +15,7 @@
 </p>
 
 > [!IMPORTANT]
-> **No game files are included.** You need your own dump of the game (title ID 0400A3A01EE4C000, version **3.0.0**, or 2.0.1a while it lasts). This project provides no game files, keys or dumping tools. See [LEGAL.md](LEGAL.md).
+> **No game files are included.** You need your own dump of the game (title ID 0400A3A01EE4C000, version **3.0.0**). This project provides no game files, keys or dumping tools. See [LEGAL.md](LEGAL.md).
 
 Download the latest release, run `Recompia`, pick your dump and press **Set up**, then **Play**. Features, setup on each platform, Link Play
 and help with problems are in the **[guide](docs/guide.md)**.

@@ -32,7 +32,7 @@
     <string name="ui_step_of">Schritt %1$d von %2$d: %3$s</string>
     <string name="ui_welcome_title">Willkommen bei Recompia</string>
     <string name="ui_welcome_body">Recompia macht aus deiner eigenen Kopie des Spiels ein Programm, das nativ auf diesem Handy läuft. Das Spiel wird hier, auf diesem Handy, aus deinen Dateien gebaut.</string>
-    <string name="ui_welcome_dump">Du brauchst deinen eigenen Dump des Spiels, Version 3.0.0 (2.0.1a, Update 655360, geht auch): seine Ordner exefs und romfs.</string>
+    <string name="ui_welcome_dump">Du brauchst deinen eigenen Dump des Spiels, Version 3.0.0: seine Ordner exefs und romfs.</string>
     <string name="ui_welcome_no_download">Recompia lädt niemals Spieldaten herunter und enthält keine Spieldateien. Alles bleibt auf diesem Handy.</string>
     <string name="ui_welcome_time">Das Bauen dauert auf einem Handy lange. Lass es am Ladegerät und an einem kühlen Ort.</string>
     <string name="ui_perm_title">Speicherzugriff</string>
@@ -356,7 +356,7 @@
     <string name="ui_mod_save_now">Speichern-Schaltfläche im Pausenmenü</string>
     <string name="ui_mod_item_editor">Item-Editor (experimentell)</string>
     <string name="ui_mod_camera_aim_note">Fähigkeiten und Werkzeuge zielen dorthin, wo die Kamera hinschaut, statt dorthin, wohin deine Figur blickt, und deine Figur dreht sich zum Ziel, wenn die Fähigkeit startet.</string>
-    <string name="ui_mod_item_editor_note">Fügt dem Einstellungsbildschirm des Spiels Zeilen hinzu (Tab Inventory, auf 2.0.1 ein Tab Items), in denen du änderst, wie viele Stück eines Items in deiner Tasche du hast. Aus während Link Play. Sichere vorher deinen Spielstand.</string>
+    <string name="ui_mod_item_editor_note">Fügt dem Einstellungsbildschirm des Spiels Zeilen hinzu (Tab Inventory), in denen du änderst, wie viele Stück eines Items in deiner Tasche du hast. Aus während Link Play. Sichere vorher deinen Spielstand.</string>
     <string name="ui_mod_big_box_tabs_note">Jeder Tab hat 3 Seiten (60 Plätze) und belegt einen der 256 Stellplätze für große Lagerkisten auf der Insel. Bei 6 Tabs (360 Plätze) erhalten etwa die ersten 42 aufgestellten großen Lagerkisten alle Tabs. Spätere Kisten erhalten weniger oder keine. Bei 1 ist nur die Kiste selbst aktiv. Tabs mit Items bleiben verfügbar, wenn du das Limit senkst. Während Link Play sind zusätzliche Tabs aus. Items bleiben gespeichert.</string>
     <string name="ui_step_name_shaders">Shader</string>
     <string name="ui_do_later">Später machen</string>
@@ -528,7 +528,7 @@
     <string name="ui_build_needs_files">Wähle zuerst deine Spieldateien: Daraus wird das Spiel gebaut.</string>
     <string name="ui_help_title">So kommen deine Spieldateien auf das Handy</string>
     <string name="ui_help_detail">Deinen eigenen Dump auf dieses Handy kopieren</string>
-    <string name="ui_help_intro">Recompia braucht deine eigene entschlüsselte Kopie des Spiels, denselben Ordner, den der PC-Launcher nimmt: Version 3.0.0 (2.0.1a, Update 655360, geht auch), mit den Ordnern exefs und romfs. Es wird nichts heruntergeladen.</string>
+    <string name="ui_help_intro">Recompia braucht deine eigene entschlüsselte Kopie des Spiels, denselben Ordner, den der PC-Launcher nimmt: Version 3.0.0, mit den Ordnern exefs und romfs. Es wird nichts heruntergeladen.</string>
     <string name="ui_help_1_title">Halte deinen Dump auf einem PC bereit</string>
     <string name="ui_help_1">Ein Ordner mit exefs/ und romfs/ oder mit base/ und updates/655360/, wie ihn der PC-Launcher annimmt. Etwa 7,3 GB.</string>
     <string name="ui_help_2_title">Schaffe Platz</string>

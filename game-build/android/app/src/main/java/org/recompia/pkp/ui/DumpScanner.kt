@@ -15,8 +15,9 @@ import java.io.RandomAccessFile
 object DumpScanner {
     val EXEFS_FILES = listOf("main", "sdk", "subsdk0", "rtld", "main.npdm")
     private val NSO_FILES = listOf("main", "sdk", "subsdk0", "rtld")
-    /** The start of an older game build's main build id (a .nup is told apart by it too, NupUnpack). */
-    const val OLDER_MAIN_BUILD = "816c5358e8178d802fcec4a7ce5a741a"
+    /** Is this main build id one of an older game version (a .nup is told apart by it too, NupUnpack)? The last one is 2.0.1a. */
+    fun olderMainBuild(id: String?): Boolean =
+        id != null && (id.startsWith("816c5358e8178d802fcec4a7ce5a741a") || id.startsWith("76a489f3bd3642fa5e18bd83d32c98ba"))
     private const val ROMFS_MARKER = "motor_asset_re/KIDS_PLATFORM_OUNCE/"
 
     /** One game build of dump_hashes.json "builds". */
@@ -24,7 +25,7 @@ object DumpScanner {
 
     /** What this release supports (dump_hashes.json), the main build (the version to dump) first; no builds skips every version check, as in a launcher dev checkout. */
     data class Supported(val builds: List<Build>) {
-        /** "3.0.0 or 2.0.1 (update 655360)" */
+        /** "3.0.0" */
         val versionsText: String get() = builds.joinToString(" or ") { it.versionText }
     }
 
@@ -190,7 +191,7 @@ object DumpScanner {
         if (want.builds.isNotEmpty() && File(exefs, "main").isFile) {
             val ok = matched != null
             checks += Check(CheckKind.VERSION, ok, want.versionsText)
-            if (!ok && got?.startsWith(OLDER_MAIN_BUILD) == true) checks += Check(CheckKind.OLDER, false)
+            if (!ok && olderMainBuild(got)) checks += Check(CheckKind.OLDER, false)
         }
         val exefsBytes = EXEFS_FILES.sumOf { File(exefs, it).length() }
         return Candidate(kind, version, dir.path, exefs.path, romfs.path, romfsBase, nFiles, nBytes, exefsBytes, matched?.id, missing, checks.all { it.ok }, checks)

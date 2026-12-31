@@ -37,7 +37,7 @@
 #include "world/terminal/pkp_terminal_ui_stores.h"
 #include "world/terminal/pkp_terminal_wall.h"
 
-// Defined only by the client lift whose Strength pickup and placement waits are gated (client_strength_201.py). A lift
+// Defined only by the client lift whose Strength pickup and placement waits are gated (client_strength.py). A lift
 // without the gates cannot link: its native wait would start without the reply deadline below.
 extern "C" bool pkp_strength_sender_lift();
 

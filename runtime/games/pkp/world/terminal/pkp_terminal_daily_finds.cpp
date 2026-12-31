@@ -74,5 +74,5 @@ bool may_write(uint64_t save_off) {
 
 }  // namespace nxrt::games::pkp::world::terminal::daily_finds
 
-// The game's own function that gives what is in a find calls this instead on a client (client_daily_find_201.py).
+// The game's own function that gives what is in a find calls this instead on a client (client_daily_find.py).
 extern "C" void pkp_client_find_taken(uint64_t find) { nxrt::games::pkp::world::terminal::daily_finds::taken(find); }

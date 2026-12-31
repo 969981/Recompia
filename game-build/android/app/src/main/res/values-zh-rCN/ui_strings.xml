@@ -32,7 +32,7 @@
     <string name="ui_step_of">第 %1$d 步，共 %2$d 步：%3$s</string>
     <string name="ui_welcome_title">欢迎使用 Recompia</string>
     <string name="ui_welcome_body">Recompia 将你自己的游戏副本转换为可在这台手机上原生运行的程序。游戏在此处、这台手机上由你的文件构建。</string>
-    <string name="ui_welcome_dump">你需要自己的游戏转储，版本 3.0.0（2.0.1a，即更新 655360，也可使用）：其中的 exefs 和 romfs 文件夹。</string>
+    <string name="ui_welcome_dump">你需要自己的游戏转储，版本 3.0.0：其中的 exefs 和 romfs 文件夹。</string>
     <string name="ui_welcome_no_download">Recompia 从不下载游戏数据，也不包含任何游戏文件。一切都保留在这台手机上。</string>
     <string name="ui_welcome_time">在手机上构建需要很长时间。请保持充电，并放在凉爽的地方。</string>
     <string name="ui_perm_title">存储访问</string>
@@ -528,7 +528,7 @@
     <string name="ui_build_needs_files">请先选择游戏文件：游戏由这些文件构建。</string>
     <string name="ui_help_title">如何将游戏文件传到手机上</string>
     <string name="ui_help_detail">将你自己的转储复制到这台手机</string>
-    <string name="ui_help_intro">Recompia 需要你自己解密的游戏副本，即电脑启动器所接受的同一文件夹：3.0.0 版（2.0.1a，即更新 655360，也可使用），包含 exefs 和 romfs 文件夹。不会下载任何内容。</string>
+    <string name="ui_help_intro">Recompia 需要你自己解密的游戏副本，即电脑启动器所接受的同一文件夹：3.0.0 版，包含 exefs 和 romfs 文件夹。不会下载任何内容。</string>
     <string name="ui_help_1_title">在电脑上准备好转储</string>
     <string name="ui_help_1">一个包含 exefs/ 和 romfs/ 的文件夹，或电脑启动器所接受的包含 base/ 和 updates/655360/ 的文件夹。约 7.3 GB。</string>
     <string name="ui_help_2_title">腾出空间</string>

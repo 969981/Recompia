@@ -129,7 +129,7 @@ std::vector<proto::AbilityCredit> take_credits() {
     return out;
 }
 
-// Called from the client lift transform of kAbilityUseSave (client_ability_use_201.py) in place of
+// Called from the client lift transform of kAbilityUseSave (client_ability_use.py) in place of
 // the server-owned use-count increment and the three server-owned event raisers.
 extern "C" void pkp_client_ability_credit(uint64_t component, uint32_t move, uint8_t write_count) {
     State& s = st();

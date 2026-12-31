@@ -16,7 +16,7 @@
 
 namespace nxrt::games::pkp::audio_dsp_detail {
 
-#if PKP_GAME_BUILD == 300 && defined(__aarch64__)
+#if defined(__aarch64__)
 
 
 // ---- Raw unaligned-safe guest memory access ----

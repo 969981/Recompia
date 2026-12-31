@@ -1,5 +1,5 @@
 # What recompia_world_rt exports besides pkp_rt.def: the functions the co-op edits of the game code call in recompia-world
-# (recomp/games/pkp/*_201.py, applied on the player's PC by game-build/release_b/pkp_coop.py). One name per line. A name missing
+# (recomp/games/pkp/*.py, applied on the player's PC by game-build/release_b/pkp_coop.py). One name per line. A name missing
 # here fails the link of recompia-world; one the library no longer has fails the library's own link.
 pkp_begin_impact
 pkp_begin_till

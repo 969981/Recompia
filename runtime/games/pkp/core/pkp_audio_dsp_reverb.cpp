@@ -4,7 +4,7 @@
 
 namespace nxrt::games::pkp::audio_dsp_detail {
 
-#if PKP_GAME_BUILD == 300 && defined(__aarch64__)
+#if defined(__aarch64__)
 
 // =================================================================================================
 // 6. 0x133b4e0: Reverb / FDN Pipeline (reached via 0x1326730 -> 0x1349e70, 99.4% of calls)

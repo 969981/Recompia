@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// pkp.exe: this cozy life-simulation and sandbox builder with fantastical creatures (Switch 2, 0400A3A01EE4C000, 2.0.1) as a native Windows process.
+// pkp.exe: this cozy life-simulation and sandbox builder with fantastical creatures (Switch 2, 0400A3A01EE4C000, 3.0.0) as a native Windows process.
 //
 // This is the part of the process that Horizon's kernel and loader do before the first guest instruction:
 //   1. map the four NSOs of the ExeFS (rtld, main, sdk, subsdk0) at the bases the lifter baked into the generated code,

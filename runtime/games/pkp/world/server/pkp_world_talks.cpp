@@ -71,7 +71,7 @@ constexpr uint32_t kSlowCommands[] = {0x1c, 0x21, 0x3c, 0x2d, 0x4c, 0x5c, 0x72, 
                                       0x92, 0xd1, 0xd2, 0xd4, 0xd6, 0xda, 0xdd, 0xe1, 0xe3, 0xe4,
                                       // these never ask for the game's limit
                                       0x2c, 0x33, 0x34, 0x3b, 0x56, 0x68, 0x6a, 0x93, 0x95, 0x96, 0x9c, 0x9e, 0xa6, 0xa8, 0xaa, 0xb3, 0xbb, 0xc0, 0xcb};
-constexpr double kStateSeconds = V300(13.0, 10.0);   // a runner state other than the script's; one of 3.0.0's may take 10 s
+constexpr double kStateSeconds = 13.0;   // a runner state other than the script's; one of 3.0.0's may take 10 s
 constexpr double kRecordSeconds = 5.0;   // a forced end lets the states that record and call back finish this long
 constexpr uint32_t kTypesAgain = 0x45;   // goes back to a keyboard's command
 constexpr uint32_t kNobodysTalk = ~0u;   // the window's talk while a scene without a player asks something

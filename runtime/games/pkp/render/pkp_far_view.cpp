@@ -222,7 +222,7 @@ void game_frame(::Ctx*) {
 }
 
 void install(const FeatureInstall& in) {
-    if (kGameBuild != 300 || !config_get_bool("vr", "active", false)) return;   // the addresses above are 3.0.0's; no hook without a headset
+    if (!config_get_bool("vr", "active", false)) return;   // no hook without a headset
     g_base = in.base;
     in.hooks.add_mid(in.base + kObjectSite, &hook_object);
     in.hooks.add_mid(in.base + kParamSite, &hook_params);

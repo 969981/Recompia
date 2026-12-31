@@ -109,16 +109,14 @@ inline void missing_address(void* caller) {
 
 }  // namespace detail
 
-// dispatch_call for a function named in pkp_layout.h. On 3.0.0 a function without a checked address there is V300(0, ...), so it comes here
+// dispatch_call for a function named in pkp_layout.h. A function without a checked address is 0 there, so it comes here
 // as the start of main: the call is left out, answers 0 and is named in the log by the place that asked. It must not happen at all: what
-// needs such a function is off (core/pkp_port.h).
+// needs such a function is off.
 inline void run(::Ctx* c, uint64_t fn) {
-    if constexpr (kGameBuild != 201) {
-        if (fn == mem::kMainBase || !fn) [[unlikely]] {
-            detail::missing_address(__builtin_return_address(0));
-            c->x[0] = 0;
-            return;
-        }
+    if (fn == mem::kMainBase || !fn) [[unlikely]] {
+        detail::missing_address(__builtin_return_address(0));
+        c->x[0] = 0;
+        return;
     }
     dispatch_call(c, fn);
 }

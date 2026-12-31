@@ -78,8 +78,8 @@ void block(const ::Ctx* c, bool admitted) {
     const uint64_t edit = c->x[6];
     const bool readable = guest::ok(edit, L::kEditDescriptorSize);
     unsigned flags = readable ? guest::rd<uint16_t>(edit + L::kEditDescriptorFlags) : 0;
-    if constexpr (kGameBuild >= 300)   // bits 12 to 15 have a word of their own there
-        flags = (flags & 0xfffu) | (readable ? (guest::rd<uint16_t>(edit + L::kEditDescriptorFlagsHigh) & 0xfu) << 12 : 0u);
+    // bits 12 to 15 have a word of their own there
+    flags = (flags & 0xfffu) | (readable ? (guest::rd<uint16_t>(edit + L::kEditDescriptorFlagsHigh) & 0xfu) << 12 : 0u);
     write(c, "block", flags, admitted, int32_t(c->x[1]), int32_t(c->x[2]), int32_t(c->x[3]), uint32_t(c->x[4]));
 }
 

@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// In-game Options: the option ids our slots use, and their records (pkp_options_internal.h, ids). The one place the builds differ in it.
+// In-game Options: the option ids our slots use, and their records (pkp_options_internal.h, ids).
 //
 // The game's Settings rows are the records of one data table (manager + 0x10 + kOptionTable), looked up by id through the table's sheet
 // (vtable +0x38 (0) gives the sheet, sheet vtable +0x30 (id) an entry whose +8 is the record). The screen walks ids 0..0x32.
-//  * 2.0.1a has rows up to id 0x24 (the get/set switch, 0xe81bd8), so ids 0x25..0x32 are empty records: the slots are those ids and the
-//    table's records.
-//  * 3.0.0 has rows up to id 0x2c (0xf771d8; handlers for 0x25..0x28 and 0x2a..0x2c, the "Screen" tab among them), so the slots are ids
+//  * It has rows up to id 0x2c (0xf771d8; handlers for 0x25..0x28 and 0x2a..0x2c, the "Screen" tab among them), so the slots are ids
 //    0x34..0x41, past the walk's end (0x33). Their records are ours: the sheet gets a copy of its vtable whose lookup serves them and
 //    passes every other id to the game's. Four hooks let the screen reach them: its two walks over the ids (the value vector and the row
 //    list) go on from the game's last id to our first, and its two "id 1..0x32" tests (the row redraw and the row's widget) pass ours.
@@ -32,13 +30,12 @@ using guest::call;
 using guest::rd;
 using guest::wr;
 
-constexpr uint64_t kOptionTable = 0x10 + V300(0x910ull, 0x828ull);
+constexpr uint64_t kOptionTable = 0x10 + 0x910ull;
 constexpr uint32_t kWalkEnd = 0x33;            // the screen's walks over the ids stop here (3.0.0 0x1120244, 0x1120628)
-constexpr bool kOwnRecords = kFirst + kSlots > kWalkEnd;
-static_assert(!kOwnRecords || kFirst > kWalkEnd, "the walk ends at 0x33, so no slot may be that id");
+static_assert(kFirst > kWalkEnd, "the walk ends at 0x33, so no slot may be that id");
 static_assert(kFirst + kSlots <= 0x100, "an id is a byte");
 
-// 3.0.0 only (kOwnRecords). The walks: an inline hook at the walk's step (add 1 to the id).
+// The walks: an inline hook at the walk's step (add 1 to the id).
 constexpr uint64_t kVectorStep = M(0x1120240);   // the value vector's fill (0x11201c0): add w22, w22, #1
 constexpr uint64_t kListStep = M(0x1120620);     // the row list (0x11205a0): add x21, x21, #1, then x26 (id << 32 | 0x27) += 1 << 32
 // The tests: an inline hook where w8 = (id - 1) & 0xff is about to be tested below 0x32.
@@ -110,7 +107,7 @@ void probe(::Ctx* c, uint64_t base, uint64_t sheet, uint64_t lookup_fn) {
     }
 }
 
-// 3.0.0: the sheet's vtable is our copy (again after the game made a new sheet or put its own back).
+// The sheet's vtable is our copy (again after the game made a new sheet or put its own back).
 bool serve(::Ctx* c, uint64_t base, uint64_t sheet) {
     if (sheet == s.sheet && rd<uint64_t>(sheet) == reinterpret_cast<uint64_t>(&s.own->vt[kVtBefore])) return true;
     const uint64_t vt = rd<uint64_t>(sheet);
@@ -140,21 +137,7 @@ bool serve(::Ctx* c, uint64_t base, uint64_t sheet) {
     return true;
 }
 
-// 2.0.1a: the table's own records of the slot ids.
-bool table_records(::Ctx* c, uint64_t sheet) {
-    if (s.rec[0] && sheet == s.sheet) return true;
-    const uint64_t lookup_fn = rd<uint64_t>(rd<uint64_t>(sheet) + 0x30);
-    for (int i = 0; i < kSlots; ++i) {
-        const uint64_t entry = call(c, lookup_fn, sheet, kFirst + i);
-        const uint64_t rec = entry ? rd<uint64_t>(entry + 8) : 0;
-        if (!rec || !mem::is_mapped(rec, 24)) return false;
-        s.rec[i] = reinterpret_cast<uint8_t*>(rec);
-    }
-    s.sheet = sheet;
-    return true;
-}
-
-// The game's rows per group (the slot ids left out: on 2.0.1a they are ours after the first open), and on the first open each game row
+// The game's rows per group (the slot ids left out), and on the first open each game row
 // on an id our slots might take (6.8).
 void count_rows(::Ctx* c, uint64_t sheet) {
     const uint64_t lookup_fn = rd<uint64_t>(rd<uint64_t>(sheet) + 0x30);
@@ -203,16 +186,14 @@ uint8_t** records(::Ctx* c, uint64_t base) {
     const uint64_t sheet = sheet_of(c, base);
     if (!sheet) return nullptr;
     count_rows(c, sheet);   // before serve: the game's own lookup
-    const bool ok = kOwnRecords ? serve(c, base, sheet) : table_records(c, sheet);
-    NXLOG_I(kTag, "options: our slots are ids 0x%x..0x%x (%s)", kFirst, kFirst + kSlots - 1,
-            kOwnRecords ? "past the game's ids, our records" : "the table's empty records");
+    const bool ok = serve(c, base, sheet);
+    NXLOG_I(kTag, "options: our slots are ids 0x%x..0x%x (past the game's ids, our records)", kFirst, kFirst + kSlots - 1);
     return ok ? s.rec : nullptr;
 }
 
 int game_rows(uint8_t group) { return s.rows[group]; }
 
 void install(HookSet& hooks, uint64_t base) {
-    if (!kOwnRecords) return;   // 2.0.1a: the slot ids are inside the walks
     hooks.add_inline(base + kVectorStep, &hook_vector_step);
     hooks.add_inline(base + kListStep, &hook_list_step);
     hooks.add_inline(base + kRedrawTest, &hook_redraw_test);
@@ -223,7 +204,6 @@ void restore() {
     if (s.sheet && s.own && guest::ok(s.sheet, 8) && rd<uint64_t>(s.sheet) == reinterpret_cast<uint64_t>(&s.own->vt[kVtBefore]))
         wr<uint64_t>(s.sheet, s.game_vt);
     s.sheet = 0;   // the next install serves the sheet again; own memory and the thunk are kept
-    if (!kOwnRecords) std::fill(std::begin(s.rec), std::end(s.rec), nullptr);
 }
 
 }  // namespace nxrt::games::pkp::options_detail::ids

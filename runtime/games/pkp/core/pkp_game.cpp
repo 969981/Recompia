@@ -43,7 +43,6 @@
 #include "core/pkp_audio_dsp.h"
 #include "core/pkp_job_spin.h"
 #include "core/pkp_load_failures.h"
-#include "core/pkp_worker_inputs.h"
 #include "render/pkp_gfx_heap.h"
 #include "render/pkp_quality.h"
 #include "core/pkp_save_uuid.h"
@@ -134,7 +133,7 @@ constexpr Entry kEntries[] = {
 #endif
     port(&prompt_scale::kPromptScaleFeature), port(&kVrPromptsFeature), port(&kHandArtFeature), port(&kMenuFeature), port(&kCrossGuideFeature), port(&kLoadingBackdropFeature), port(&kQualityFeature), port(&kJobSpinFeature), port(&kAudioDspFeature),
     port(&kFarViewFeature), port(&kJobPoolFeature),   // in this order: both hook the job pool's start, and the second ends the chain
-    port(&kWorkerInputsFeature), port(&kEffectTargetsFeature), port(&kLoadFailuresFeature), port(&kGfxHeapFeature),
+    port(&kEffectTargetsFeature), port(&kLoadFailuresFeature), port(&kGfxHeapFeature),
     port(&kTaaFeature),
 #if NXRT_TESTTOOLS
     port(&kTaaProbeFeature), port(&kTouchProbeFeature), port(&kWsProbeFeature),   // ws_probe: world-server Gate 0, env NXRT_WS_PROBE

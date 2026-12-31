@@ -142,27 +142,25 @@ int on_recipe(::Ctx* c, uint64_t, void*) {
 }
 
 void log_town(double after) {
-    if constexpr (kGameBuild >= 300) {
-        const uint64_t town = guest::deref(g_base + L::kArrivalManager), pm = players::manager(g_base), r = root();
-        if (!pm || !r || !guest::ok(town, L::kArrivalLargeTown + 1)) return;
-        unsigned all = 0, counted = 0;
-        for (uint64_t i = 0; i < L::kManagerKind2Count; ++i) {
-            const uint64_t a = guest::deref(pm + L::kManagerKind2 + 8 * i);
-            if (!guest::ok(a, L::kActorOffEdgeFlags + 4)) continue;
-            ++all;
-            counted += (guest::rd<uint32_t>(a + L::kActorOffEdgeFlags) >> L::kCreatureCountsBit) & 1;
-        }
-        const int area = trip::stage(g_base);
-        unsigned homes = 0;
-        for (uint32_t i = 0; i < L::kHomeCount; ++i) {
-            const uint64_t rec = r + L::kSaveHome + uint64_t{i} * L::kHomeSize;
-            homes += guest::rd<uint8_t>(rec + L::kHomeKind) != 0 && guest::rd<uint8_t>(rec + L::kHomeStage) == area;
-        }
-        NXLOG_I(kTag, "domains: town size, area %d, %.0f s after it came up: the game chose the %s limit, the save alone %s; %u creatures here, "
-                      "%u of them count for the limit; %u have their home in this area",
-                area, after, guest::rd<uint8_t>(town + L::kArrivalLargeTown) ? "larger (50)" : "smaller (25)",
-                (guest::rd<uint8_t>(r + L::kStoryFlagsEnd) & 1) ? "would give the larger" : "would not", all, counted, homes);
+    const uint64_t town = guest::deref(g_base + L::kArrivalManager), pm = players::manager(g_base), r = root();
+    if (!pm || !r || !guest::ok(town, L::kArrivalLargeTown + 1)) return;
+    unsigned all = 0, counted = 0;
+    for (uint64_t i = 0; i < L::kManagerKind2Count; ++i) {
+        const uint64_t a = guest::deref(pm + L::kManagerKind2 + 8 * i);
+        if (!guest::ok(a, L::kActorOffEdgeFlags + 4)) continue;
+        ++all;
+        counted += (guest::rd<uint32_t>(a + L::kActorOffEdgeFlags) >> L::kCreatureCountsBit) & 1;
     }
+    const int area = trip::stage(g_base);
+    unsigned homes = 0;
+    for (uint32_t i = 0; i < L::kHomeCount; ++i) {
+        const uint64_t rec = r + L::kSaveHome + uint64_t{i} * L::kHomeSize;
+        homes += guest::rd<uint8_t>(rec + L::kHomeKind) != 0 && guest::rd<uint8_t>(rec + L::kHomeStage) == area;
+    }
+    NXLOG_I(kTag, "domains: town size, area %d, %.0f s after it came up: the game chose the %s limit, the save alone %s; %u creatures here, "
+                  "%u of them count for the limit; %u have their home in this area",
+            area, after, guest::rd<uint8_t>(town + L::kArrivalLargeTown) ? "larger (50)" : "smaller (25)",
+            (guest::rd<uint8_t>(r + L::kStoryFlagsEnd) & 1) ? "would give the larger" : "would not", all, counted, homes);
 }
 
 void watch_town(double now_s) {

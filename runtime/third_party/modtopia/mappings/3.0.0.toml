@@ -1,7 +1,7 @@
 # Pokopia mappings for game version 3.0.0 (main build 24b7f279...). Names are the community's; every entry says where it is and how it was
-# Moved from 2.0.1.toml by the 2.0.1a -> 3.0.0 map of main (Recompia tools/version_map); entries the map could not
-# place surely are commented out with the reason, so a mod that needs one is refused instead of hooking a wrong place.
 # checked. Addresses are module + offset; `word` is the instruction at a function's entry, so a host refuses a wrong match.
+# Entries that could not be placed surely are commented out with the reason, so a mod that needs one is refused instead of hooking a
+# wrong place.
 # Format: docs/mappings.md. Evidence for each entry is in mappings/NOTES.md.
 game = "3.0.0"
 build_id = "24b7f2793553d9d274609fdd0db4b90f"

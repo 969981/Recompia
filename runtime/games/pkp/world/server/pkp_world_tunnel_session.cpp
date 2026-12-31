@@ -173,20 +173,18 @@ bool activate(::Ctx* c) {
     s.active.store(true, std::memory_order_release);
 
     // On 3.0.0, stage-ready skips setting the 14 ability emote flags (ids 117..130) once online; older saves lack them.
-    if constexpr (kGameBuild >= 300) {
-        const uint64_t root = guest::deref(s.base + L::kSaveRoot);
-        if (root && guest::ok(root + L::kEmoteKnown + 117, 14)) {
-            unsigned migrated = 0;
-            for (uint32_t id = 117; id <= 130; ++id) {
-                const uint64_t at = root + L::kEmoteKnown + id;
-                const uint8_t b = guest::rd<uint8_t>(at);
-                if (!(b & 1)) {
-                    guest::wr<uint8_t>(at, static_cast<uint8_t>(b | 1));
-                    ++migrated;
-                }
+    const uint64_t root = guest::deref(s.base + L::kSaveRoot);
+    if (root && guest::ok(root + L::kEmoteKnown + 117, 14)) {
+        unsigned migrated = 0;
+        for (uint32_t id = 117; id <= 130; ++id) {
+            const uint64_t at = root + L::kEmoteKnown + id;
+            const uint8_t b = guest::rd<uint8_t>(at);
+            if (!(b & 1)) {
+                guest::wr<uint8_t>(at, static_cast<uint8_t>(b | 1));
+                ++migrated;
             }
-            if (migrated) NXLOG_I(kTag, "server tunnel: migrated %u ability emote flags (ids 117..130) for 3.0.0", migrated);
         }
+        if (migrated) NXLOG_I(kTag, "server tunnel: migrated %u ability emote flags (ids 117..130) for 3.0.0", migrated);
     }
 
     const uint64_t sp = guest::scratch(c, 0x200);

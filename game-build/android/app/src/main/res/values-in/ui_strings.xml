@@ -32,7 +32,7 @@
     <string name="ui_step_of">Langkah %1$d dari %2$d: %3$s</string>
     <string name="ui_welcome_title">Selamat datang di Recompia</string>
     <string name="ui_welcome_body">Recompia mengubah salinan game milik Anda sendiri menjadi program yang berjalan native di ponsel ini. Game dibangun di sini, di ponsel ini, dari file Anda.</string>
-    <string name="ui_welcome_dump">Anda memerlukan dump game milik Anda sendiri, versi 3.0.0 (2.0.1a, pembaruan 655360, juga bisa): folder exefs dan romfs-nya.</string>
+    <string name="ui_welcome_dump">Anda memerlukan dump game milik Anda sendiri, versi 3.0.0: folder exefs dan romfs-nya.</string>
     <string name="ui_welcome_no_download">Recompia tidak pernah mengunduh data game dan tidak menyertakan file game. Semuanya tetap berada di ponsel ini.</string>
     <string name="ui_welcome_time">Proses build memakan waktu lama di ponsel. Biarkan ponsel tetap dicas dan taruh di tempat yang sejuk.</string>
     <string name="ui_perm_title">Akses penyimpanan</string>
@@ -356,7 +356,7 @@
     <string name="ui_mod_save_now">Tombol Simpan di menu jeda</string>
     <string name="ui_mod_item_editor">Editor item (eksperimental)</string>
     <string name="ui_mod_camera_aim_note">Kemampuan dan alat membidik ke arah pandangan kamera, bukan arah hadap karakter Anda, dan karakter akan berbalik ke target saat kemampuan dimulai.</string>
-    <string name="ui_mod_item_editor_note">Menambahkan baris di layar Settings game (tab Inventory, di 2.0.1 tab Items) untuk mengubah jumlah suatu item di tas Anda. Mati saat Link Play. Cadangkan save Anda terlebih dahulu.</string>
+    <string name="ui_mod_item_editor_note">Menambahkan baris di layar Settings game (tab Inventory) untuk mengubah jumlah suatu item di tas Anda. Mati saat Link Play. Cadangkan save Anda terlebih dahulu.</string>
     <string name="ui_mod_big_box_tabs_note">Setiap tab memiliki 3 halaman (60 slot) dan memakai satu dari 256 jatah kotak besar di pulau. Pada 6 tab (360 slot), sekitar 42 kotak besar pertama yang diletakkan mendapat semua tab. Kotak berikutnya mendapat lebih sedikit atau tidak sama sekali. Pada 1, hanya kotak itu sendiri yang aktif. Tab yang berisi item tetap tersedia jika batasnya Anda turunkan. Tab tambahan mati saat Link Play. Item tetap tersimpan.</string>
     <string name="ui_step_name_shaders">Shader</string>
     <string name="ui_do_later">Lakukan nanti</string>
@@ -528,7 +528,7 @@
     <string name="ui_build_needs_files">Pilih file game Anda terlebih dahulu: game dibangun dari file tersebut.</string>
     <string name="ui_help_title">Cara memindahkan file game Anda ke ponsel</string>
     <string name="ui_help_detail">Salin dump milik Anda ke ponsel ini</string>
-    <string name="ui_help_intro">Recompia membutuhkan salinan game milik Anda sendiri yang sudah didekripsi, folder yang sama dengan yang dipakai launcher PC: versi 3.0.0 (2.0.1a, pembaruan 655360, juga bisa), dengan folder exefs dan romfs-nya. Tidak ada yang diunduh.</string>
+    <string name="ui_help_intro">Recompia membutuhkan salinan game milik Anda sendiri yang sudah didekripsi, folder yang sama dengan yang dipakai launcher PC: versi 3.0.0, dengan folder exefs dan romfs-nya. Tidak ada yang diunduh.</string>
     <string name="ui_help_1_title">Siapkan dump Anda di PC</string>
     <string name="ui_help_1">Folder dengan exefs/ dan romfs/, atau dengan base/ dan updates/655360/ seperti yang diterima launcher PC. Sekitar 7,3 GB.</string>
     <string name="ui_help_2_title">Sediakan ruang</string>

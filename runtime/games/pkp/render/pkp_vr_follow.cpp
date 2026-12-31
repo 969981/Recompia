@@ -47,9 +47,9 @@ using guest::rd;
 using guest::wr;
 
 constexpr uint64_t kBodyHeight = 0x28;                          // body vtable +: () -> s0, its height now
-constexpr uint64_t kHideReasons = V300(0x25c4ull, 0x241cull);   // body +: the reasons that hide it (kActorFadeSet's kinds, one bit each)
+constexpr uint64_t kHideReasons = 0x25c4ull;   // body +: the reasons that hide it (kActorFadeSet's kinds, one bit each)
 constexpr uint32_t kHideKind = 0;
-constexpr uint64_t kNearTable = 0x40, kNearCfg = V300(0x6b0ull, 0ull);   // in *kGotVisCfg: a table, and in it the s32 distance to the head that counts as too close
+constexpr uint64_t kNearTable = 0x40, kNearCfg = 0x6b0ull;   // in *kGotVisCfg: a table, and in it the s32 distance to the head that counts as too close
 constexpr float kEyes = 0.87f;                                  // of the height
 constexpr float kLifeUnits = 100.f, kThirdUnits = 285.f;        // world units in a metre: a block is a metre in First, 35 cm in Third
 constexpr float kFar = 540.f, kFarLeast = 296.f, kFarMost = 985.f;   // Third: from the character's eyes; as far as the stick goes, two steps each way
@@ -59,7 +59,7 @@ constexpr float kSlopes[] = {0.28f, 0.5f};                      // how steep, ra
 constexpr float kLag = 200.f;                                   // the most it falls behind on one axis, also in a long fall
 constexpr float kDrift = 90.f;                                  // the most it falls behind over the ground from kFar, less from nearer: 10 degrees
 constexpr float kJump = 400.f;                                  // world units in one frame: a warp, not a walk
-constexpr uint64_t kStickInput = V300(0x35fa768ull, 0x3483d40ull), kLeftStick = V300(0x2d0ull, 0x270ull);   // main +: -> -> the sticks; float x, y of player 0
+constexpr uint64_t kStickInput = 0x35fa768ull, kLeftStick = 0x2d0ull;   // main +: -> -> the sticks; float x, y of player 0
 constexpr uint64_t kLockedNs = 1'000'000'000, kFreeNs = 300'000'000, kOpenNs = 1'500'000'000, kBehindNs = 400'000'000;
 constexpr float kPi = 3.14159265f;
 

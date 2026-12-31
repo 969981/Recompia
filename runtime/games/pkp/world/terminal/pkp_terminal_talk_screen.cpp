@@ -1033,9 +1033,9 @@ void over(::Ctx* c, bool stage_up, const char* why) {
         if (s->after) guest::call(c, g_base + s->after, 0);
         if (s->after == L::kEventCamRestore) {
             const uint64_t cm = guest::deref(guest::deref(g_base + L::kGotCameraMgr));
-            const int idx = (cm && guest::ok(cm + V300(0xd08, 0xcc8), 1)) ? static_cast<int>(static_cast<int8_t>(guest::rd<uint8_t>(cm + V300(0xd08, 0xcc8)))) : -1;
-            const uint64_t cam = (cm && idx >= 0 && idx < 16 && guest::ok(cm + V300(0xc98, 0xc58) + uint64_t(idx) * 8, 8))
-                                     ? guest::rd<uint64_t>(cm + V300(0xc98, 0xc58) + uint64_t(idx) * 8) : 0;
+            const int idx = (cm && guest::ok(cm + 0xd08, 1)) ? static_cast<int>(static_cast<int8_t>(guest::rd<uint8_t>(cm + 0xd08))) : -1;
+            const uint64_t cam = (cm && idx >= 0 && idx < 16 && guest::ok(cm + 0xc98 + uint64_t(idx) * 8, 8))
+                                     ? guest::rd<uint64_t>(cm + 0xc98 + uint64_t(idx) * 8) : 0;
             const uint64_t vt = (cam && guest::ok(cam, 8)) ? guest::rd<uint64_t>(cam) : 0;
             const uint64_t ls = guest::deref(g_base + L::kLaneStates);
             const int busy = (ls && guest::ok(ls + L::kLaneStateBusy, 1)) ? int(guest::rd<uint8_t>(ls + L::kLaneStateBusy)) : -1;

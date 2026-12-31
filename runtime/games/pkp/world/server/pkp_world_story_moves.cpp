@@ -99,7 +99,7 @@ std::vector<Move> take() {
 
 }  // namespace nxrt::games::pkp::world::server::story_moves
 
-// The call in which a story warp puts its own player somewhere (server_story_warp_300.py).
+// The call in which a story warp puts its own player somewhere (server_story_warp.py).
 extern "C" void pkp_story_warp(const ::Ctx* c) {
     nxrt::games::pkp::world::server::story_moves::on_warp(c);
 }

@@ -162,7 +162,7 @@ private fun Hero(vm: AppViewModel, ui: UiState, job: org.recompia.pkp.build.Buil
         if (profiles.profiles.size > 1) {
             Pill(stringResource(R.string.ui_profiles_active_pill, profiles.activeProfile().name), Rc.accent, Rc.tintAccent, Icons.Rounded.Person)
         }
-        // the game version of the chosen dump ("3.0.0", "2.0.1"), from the same check the status comes from
+        // the game version of the chosen dump ("3.0.0"), from the same check the status comes from
         ui.report?.chosen?.let { c ->
             val v = ui.supported.builds.firstOrNull { it.id == c.build }?.versionText?.substringBefore(' ') ?: c.version
             if (v.isNotEmpty()) Pill(stringResource(R.string.ui_dump_version_pill, v), Rc.text2, Rc.surface2, Icons.Rounded.Storage)
