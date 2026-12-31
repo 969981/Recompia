@@ -33,6 +33,8 @@ constexpr uint64_t kSaveCloudLevel = V300(0x1003970ull, 0xfd84a7ull);        // 
 constexpr uint8_t kCloudStage = 0x11;
 constexpr size_t kAreaStages = 32;
 constexpr uint64_t kLevelOf = M(0x5e75c0);             // (stage) -> u8 the Environment Level the game reads here
+constexpr uint64_t kEnvLevelNotice = V300(0xbf740, 0); // (0, 0x30) top-right "environment level increased" notice (c_038.cpp:35453, c_034.cpp:11453)
+constexpr uint32_t kEnvLevelNoticeId = 0x30;
 // GM + this: the stage-change record (u32 phase, 0xffffffff idle; a filer files only from phase 5 up). Active while the phase is below 5.
 constexpr uint64_t kStageRecord = V300(0x43c3e0ull, 0x3bb600ull);
 constexpr uint32_t kStageRecordReady = 5;
@@ -234,6 +236,12 @@ constexpr uint64_t kHeldPartObj = 0x4b8, kHeldPartExtra = 0x5c, kHeldItemObj = 0
 constexpr uint64_t kHeldShowBlock = V300(0x2cf6f0ull, 0ull), kHeldShowPart = V300(0x2cfb30ull, 0ull);
 constexpr uint64_t kHeldShowItem = V300(0x2ce938ull, 0ull), kHeldClear = V300(0x2cefb0ull, 0ull);
 constexpr uint64_t kHeldItemClear = V300(0x43b1c0ull, 0ull);
+// What the player's own hand-item slot holds (3.0.0: read by f_710042ad08 on the server to arm a Search follower's Dowsing[idx]+8 flag):
+// +0x1614 u16 item id (e.g. 3100 = Dowsing Machine, 1898), +0x1618 u8 state (<= 2), +0x161e u8 flags (bit 3 = active).
+constexpr uint64_t kPlayerHeldItemId = V300(0x1614ull, 0ull);
+constexpr uint64_t kPlayerHeldState = V300(0x1618ull, 0ull);
+constexpr uint64_t kPlayerHeldFlags = V300(0x161eull, 0ull);
+constexpr bool dowses(uint32_t item) { return item == 1898 || item == 3100; }   // the two items that test asks for
 // An actor's face: actor + kActorFace, u8 which (0 none), + kFaceHolds u8. The game sets it when it starts a motion by its record, and the online
 // record carries it next to the motion, because kPlayMotionById does not set it. kFaceSet(actor, face, holds).
 constexpr uint64_t kActorFace = V300(0x1b58, 0), kFaceHolds = 0x14, kFaceSet = V300(0x2991b4, 0);
@@ -241,6 +249,15 @@ constexpr uint64_t kActorFace = V300(0x1b58, 0), kFaceHolds = 0x14, kFaceSet = V
 // kActorEyeSet(actor + kActorOffAnimPlay, actor, mode): 0 normal blink (re-opens eyes), 1 forced open, 2 forced closed (sleeping).
 constexpr uint64_t kActorBlinkTimer = V300(0x1a3cull, 0ull), kActorEyeClosure = V300(0x1f80ull, 0ull);
 constexpr uint64_t kActorEyeSet = V300(0x2897b4ull, 0ull);
+// The effect (particles and their sound) an emotion or a talk's tag gives an actor: actor + kActorEmoteEff, u8 each. The game counts the
+// last one up with every new effect, and the online record carries all three. kEmoteEffPlay(model, effect 1..100, loop byte is 0).
+constexpr uint64_t kActorEmoteEff = V300(0x618ull, 0ull), kEmoteEffLoop = 0x73, kEmoteEffId = 0x74, kEmoteEffSeq = 0x75;
+constexpr uint64_t kModelHolderGetObj = V300(0x720370ull, 0ull), kEmoteEffStop = V300(0x996758ull, 0ull), kEmoteEffPlay = V300(0x9a64ecull, 0ull);
+// Creature authoritative facial expression byte (replicated in native f_7100297aa0 dirty bit 8, applied by kActorPreStepB -> f_710079ff60).
+constexpr uint64_t kActorExprId = V300(0x18ull, 0ull), kActorExprDefault = V300(0x19ull, 0ull);
+// Voice-tag (<$voicel>) eyelid-close pending byte (actor + 0x20 + 39) and opener (f_710028bea0 L_710028bf34).
+constexpr uint64_t kActorVoiceEyePending = V300(0x47ull, 0ull);
+constexpr uint64_t kGotSoundMgr = V300(0x35faf70ull, 0ull), kVoiceIsPlaying = V300(0x0fee40ull, 0ull), kFacialVoiceEyeOpen = V300(0x7a01f0ull, 0ull);
 // The part of a player that runs the air bubble around its head under water: u8 +kWaterIn, the player is in water (its own game works it
 // out each frame), u8 +kWaterBubble, the bubble's state (0 none, 1 appearing, 2 there, 3 popping). kPlayerBubbleStep(part, s0 = dt) is the
 // state's per-frame step; it reads +kWaterIn.
@@ -714,7 +731,8 @@ constexpr uint64_t kQuestMet = V300(0x6475ac, 0x5d86e4), kQuestCondition = V300(
 // How far from the story's place the player may go in this area while it teaches them: *(GM + kGmStoryGateOff) + kStoryLeash, u8 + kLeashOn
 // 1 while a quest sets such a limit (0 none). Each story frame the game asks it for PM slot 0's player; outside, that player gets a talk
 // ("you've wandered too far") and is taken back.
-constexpr uint64_t kStoryLeash = V300(0x6f0, 0x6f0), kLeashOn = 0x12;
+constexpr uint64_t kStoryLeash = V300(0x6f0, 0x6f0), kLeashRow = 0x8, kLeashOn = 0x12;
+constexpr uint64_t kStoryPlayAreaRow = V300(0x121c60, 0), kStoryPlayAreaOn = V300(0x121de0, 0);
 // The rest of kQuestsWait: lane 0's event kLaneEvent(0) -> u16, and two u8 at *(GM + kGmStoryGateOff) +.
 constexpr uint64_t kLaneEvent = V300(0x2bdb70, 0x2946d0), kQuestsWaitMarks = 0x6eb;
 constexpr uint64_t kQuestTypes = V300(0x1d9, 0x1a2) * 8;   // the table's offset in the manager (kTables)
@@ -837,7 +855,7 @@ constexpr uint64_t kStoryCamera = V300(0x13c7d4, 0), kStoryCameraVectors = V300(
 // w1 point, x2 &x, x3 &y, x4 &z, x5 &u8) -> bit 0 it exists; x, y, z are cells. s16 kStoryPointGroupStage below 0: no such group.
 constexpr uint64_t kStoryPoint = V300(0x17c514, 0), kStoryPointGroups = 0xe0, kStoryPointGroupSize = 0x20, kStoryPointGroupRow = 8, kStoryPointGroupStage = 0x18;
 constexpr uint64_t kPlayerCell = V300(0x1277c4, 0x117838), kStoryAreaCell = V300(0x13c018, 0x129d54), kQuestAreaCell = V300(0x12cb2c, 0x11cdec);
-constexpr uint64_t kPlayerNearCreature = V300(0x11ed94, 0x1106f0), kStoryInYard = V300(0x13a334, 0x1280b4), kStoryThingNear = V300(0x13ad6c, 0x128aa4), kStoryRecordRun = V300(0x143860, 0x131200);
+constexpr uint64_t kPlayerNearCreature = V300(0x11ed94, 0x1106f0), kStoryMood = V300(0x13a264, 0), kStoryInYard = V300(0x13a334, 0x1280b4), kStoryThingNear = V300(0x13ad6c, 0x128aa4), kStoryRecordRun = V300(0x143860, 0x131200);
 // Legendary encounter trigger (0x7e2408(this, paused, cell_ptr) -> queues event 3946): bit 2 at +0x4da marks it fired once.
 constexpr uint64_t kLegendEncounter = V300(0x7e2408, 0), kLegendFiredOff = 0x4da;
 // kResidentThankReady(friend part) -> bit 0: it wants to bring its thank-you gift; u32 +kResidentThankWho, whose part it is. Any thread.
@@ -1004,6 +1022,8 @@ constexpr uint16_t kClassStandTrade = 0x132;  // trading at a creature's stand: 
 constexpr uint16_t kClassFuel = V300(0x4c, 0);   // generator / machine fuel screen (f_7100b78924); opens plain Bag over itself via child widget class kFuelPanelClass
 constexpr uint16_t kFuelPanelClass = V300(0x37, 0);
 constexpr uint64_t kFuelPanelType = V300(0x109, 0), kFuelPanelId = V300(0x110, 0);   // u8 container_type, u16 container_id written by f_7100f52ca0
+constexpr uint16_t kClassRotomCd = V300(0x138, 0);   // Rotom CD menu (0x86, f_7100b7989c); moves CDs between the online bag and Rotom's type-4 creature storage
+constexpr uint64_t kRotomCdActorId = V300(0xa4, 0);  // u16 Rotom's actor id on screen 0x138 (written by f_7100b7989c, read by f_710103d618/f_710103e3c4)
 constexpr uint16_t kClassPhoto = 0xa2;         // photo mode: its own stack screen, no selector (a probe run)
 // ---- direct selection (ui/pkp_select.cpp) ----
 // A selector (above): +kSelCallback the changed callback fn(owner, arg) -> bool (true: play the move sound), +kSelOwner / +kSelArg its
@@ -2056,10 +2076,15 @@ constexpr uint16_t kComfortNoPart = 0xfff;
 // The game's bookkeeping of those places when a part goes (x1 part, x2 i16[3] cell, w3 bit 0 on), was moved or was put down. On a visitor
 // they write the visitor's copy. Nothing they return is used.
 constexpr uint64_t kComfortPartRemoved = V300(0x300e40, 0), kComfortPartMoved = V300(0x3007c0, 0), kComfortPartPlaced = V300(0x300160, 0);
+// Dowsing follower readiness (one 16-byte record per creature, byte +8 = Search follower ready to dowse):
+// written on the server by f_710042ad08 -> f_710042af5c, read on visitors by f_71005ff1c0 at save root + kSaveDowsingHostCopy.
+constexpr uint32_t kSaveDowsing = 0x81450u, kSaveDowsingSize = 0x10u, kSaveDowsingCount = 1050u;
+constexpr uint32_t kSaveDowsingHostCopy = V300(0x1514328u, 0x1544058u);
 inline constexpr SharedRegion kSharedRegions[] = {
     {kFriendOwn, kFriendOwn + kFriendCount * kFriendSize, "friendship (one record per creature)", true},
 #if PKP_GAME_BUILD == 300
     {kCraftWorkOwn, kCraftWorkOwn + kCharaCount * kCraftWorkSize, "material jobs", true},
+    {kSaveDowsing, kSaveDowsing + kSaveDowsingCount * kSaveDowsingSize, "dowsing follower readiness (one record per creature)", true},
 #endif
     {0x8b860, 0x93ba0, "homes (m_Home: which habitat or house each creature lives in, P7w)"},
     {kTalkRecOwn, kTalkRecEnd, "story talks (one record per creature)", true},   // what the story lets a creature say: its bubble
@@ -2155,6 +2180,7 @@ inline constexpr HostCopy kHostCopies[] = {
     {kFriendOwn, kFriendOwn + kFriendCount * kFriendSize, kFriendHostCopy, kFriendSize, "friendship"},
 #if PKP_GAME_BUILD == 300
     {kCraftWorkOwn, kCraftWorkOwn + kCharaCount * kCraftWorkSize, kCraftWorkHostCopy, kCraftWorkSize, "material jobs"},
+    {kSaveDowsing, kSaveDowsing + kSaveDowsingCount * kSaveDowsingSize, kSaveDowsingHostCopy, kSaveDowsingSize, "dowsing follower readiness"},
 #endif
     {kComfortOwn, kComfortEnd, kComfortHostCopy, kComfortSize, "resident comfort"},
     {kGeneralRequests, kGeneralRequests + kGeneralRequestCount * kGeneralRequestSize, kGeneralRequestsHostCopy, kGeneralRequestSize, "daily requests"},
@@ -2216,6 +2242,12 @@ constexpr uint32_t kBubbleHeart = 0;
 // Per-frame timer step on a creature's kBubbleView (view, s0 = dt): counts down the speech (+0x28) and friendship-heart (+0x20) timers.
 constexpr uint64_t kBubbleTimerStep = V300(0x2c3440, 0);
 constexpr uint64_t kBubbleSpeechTimer = 0x28, kBubblePersistent = 0x3e;   // f32 speech timer; u8 persistent (flags & 0x1) for player 0
+// Smooth turn target on a character actor (CharaBase + kActorTurnTarget, idle kTurnIdleYaw = 2*PI from 0x2958c58;
+// + kActorTurnBusy u8 AI turn/motion busy byte). Written by f_71004a2e00 (script cmd 0x19/0x1c/0x5f and inline text tags
+// <turn>/<$lookat>) and polled by f_71002a6720 (and 4 inlined copies). kActorTurnInstant(actor, s0 = yaw) snaps yaw and resets +kActorTurnTarget.
+constexpr uint64_t kActorTurnInstant = V300(0x29fb30ull, 0ull);
+constexpr uint64_t kActorTurnTarget = V300(0x25ecull, 0ull), kActorTurnBusy = V300(0x25fcull, 0ull);
+constexpr float kTurnIdleYaw = 6.2831854820251465f, kTurnIdleEps = 1.1920929e-5f;
 // A UI the game opens for a script's player (by the runner's slot byte, kRunnerSlot) reads and answers that slot's runner
 // (ER + slot * kRunnerSize): command 0x42's bag picker (0x43ce14 step 1) takes per slot an enable filter (GOT 0x34857e8 = 0x456cb4 for
 // slot 0, 0x34857e0 = 0x456d00 for slot 1 -> 0x46eb30(slot, item): reads the runner's subject actor id at + kRunnerSubject (bit 0xb set

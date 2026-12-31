@@ -241,9 +241,19 @@ int building_visitor(::Ctx* c, uint64_t, void*) {
 
 // Popup A keeps native tutorial eligibility and UI, and writes to private rows. Only the server records unlocks and seen flags.
 int present_tip(::Ctx* c, uint64_t, void*) {
-    if ((c->x[0] & 0xff) == 0 && (c->x[3] & 1)) {
-        trace::activity(trace::client, "tutorial id=%u persistent history protected", unsigned(c->x[1]));
-        c->x[3] &= ~uint64_t{1};
+    if ((c->x[0] & 0xff) == 0) {
+        const uint32_t tip = static_cast<uint32_t>(c->x[1]);
+        const bool seen = ui_stores::tip_seen(tip);
+        if (c->x[3] & 1) {
+            trace::activity(trace::client, "tutorial id=%u persistent history protected (a=%u seen=%u caller=+%llx)",
+                            tip, unsigned(c->x[2] & 0xff), unsigned(seen),
+                            static_cast<unsigned long long>(c->x[30] - st().base));
+            c->x[3] &= ~uint64_t{1};
+        } else {
+            trace::activity(trace::client, "tutorial id=%u open (a=%u b=0 seen=%u caller=+%llx)",
+                            tip, unsigned(c->x[2] & 0xff), unsigned(seen),
+                            static_cast<unsigned long long>(c->x[30] - st().base));
+        }
     }
     return 0;
 }
@@ -750,8 +760,9 @@ extern "C" void pkp_capture_activation(const ::Ctx* c, uint64_t msg) {
     const auto part = placing::part_id(record);
     const auto requested = guest::rd<uint16_t>(msg + L::kActivatePart);
     const auto desired = guest::rd<uint8_t>(msg + L::kActivateDesired);
+    const bool active = (guest::rd<uint32_t>(record + L::kPartActivationWord) >> 31) != 0;
     const bool matches = cell.x() == x && cell.y() == y && cell.z() == z && part && part == requested &&
-                         !desired && (guest::rd<uint32_t>(record + L::kPartActivationWord) >> 31);
+                         desired <= 1 && (desired != 0) != active;
     trace::activity(trace::client, "Water Gun SyncPartsActivate cast=%u cell=%08x part=%u desired=%u "
                     "anchor=(%u,%u,%u) current=%u matches=%d", edit.cast, cell.word, unsigned(requested),
                     unsigned(desired), unsigned(x), unsigned(y), unsigned(z), unsigned(part), matches);

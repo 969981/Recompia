@@ -1163,6 +1163,7 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
     std::memcpy(s.pos, p.pos, sizeof s.pos);
     s.heading = p.heading;
     const bool idle = (p.flags & proto::kPosIdle) != 0;
+    const uint16_t held_item = p.anim.held.kind == 2 && layout::dowses(p.anim.held.id) ? p.anim.held.id : 0;
     entities::report(static_cast<unsigned>(slot), p.anim, (p.flags & proto::kPosAirborne) != 0);   // its rows carry its own client's pose
     story_players::camera(static_cast<unsigned>(slot), p.cam_pos, p.cam_dir, (p.flags & proto::kPosHasRay) != 0);
     story_players::holds(static_cast<unsigned>(slot), p.hand_item);
@@ -1175,7 +1176,7 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
     if (s.absent) {
         renew_ability_stream(s, "seat is back", !s.placed);   // not placed: it was put down elsewhere while it was silent
         s.absent = false;
-        bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle, p.emote);
+        bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle, p.emote, held_item);
         entities::seat(static_cast<unsigned>(slot), true);
         followers::seat(static_cast<unsigned>(slot), s.uuid, s.name + " " + short_uuid(s.uuid));   // the restore gives its followers back
         NXLOG_I(kTag, "server: %s (slot %d) is back after %.1f s with no position: shown again at %.1f %.1f %.1f", s.name.c_str(), slot,
@@ -1185,7 +1186,7 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
         s.placed = true;
         if (s.travelling) travel_arrived(s);
         entities::seat(static_cast<unsigned>(slot), true);
-        bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle, p.emote);
+        bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle, p.emote, held_item);
         followers::seat(static_cast<unsigned>(slot), s.uuid, s.name + " " + short_uuid(s.uuid));
         NXLOG_I(kTag, "server: %s (slot %d) is placed at %.1f %.1f %.1f heading %.2f (after %llu unplaced positions, %.1f s after its join); its body "
                       "and record follow it now",
@@ -1208,7 +1209,7 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
                 indoors ? "inside" : "outside", p.pos[0], p.pos[1], p.pos[2], indoors ? "stays at the door" : "follows it again");
     }
     if (!indoors && !dream::active(main_base_)) records::set_position(s.uuid, p.pos, p.heading);
-    bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle, p.emote);
+    bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle, p.emote, held_item);
 }
 
 std::string Server::kick(const std::string& who) {

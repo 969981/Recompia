@@ -17,6 +17,7 @@
 #include "input/pkp_kbm.h"
 #include "input/pkp_play.h"
 #include "input/pkp_touch.h"
+#include "input/pkp_vr_build.h"
 #include "render/pkp_gfx_heap.h"
 #include "render/pkp_loading_backdrop.h"
 #include "render/pkp_quality.h"
@@ -269,6 +270,9 @@ const play::GamePlay& game_play() {
 }
 
 }  // namespace
+
+// Building by hand (input/pkp_vr_build.cpp) is not in co-op, so the first-person view keeps the aim's pointer.
+bool vr_build_on() { return false; }
 
 const game::Info& full_info() {
     static const game::Info info = [] {

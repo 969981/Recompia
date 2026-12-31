@@ -63,6 +63,8 @@ struct Scope {
     bool identity_swapped = false;
     bool name_slot_swapped = false;
     uint32_t name_slot_lang = 0;
+    bool house_inside_swapped = false;
+    uint32_t saved_house_inside = 0;
     bool logged = false;      // whether enter() emitted a swap-in log line (so leave() logs symmetrically)
     std::array<uint64_t, players::kSlots> saved_pm{};
     std::array<uint8_t, layout::kOwnIdentityBytes> own_identity{};

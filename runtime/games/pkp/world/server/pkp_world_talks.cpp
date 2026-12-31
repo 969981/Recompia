@@ -17,6 +17,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "nxrt/qpc.h"
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_arrival.h"
@@ -364,10 +365,34 @@ bool scoped(::Ctx* c, Talk& t, F&& fn, std::string* why) {
         uint16_t servers_search = 0;
         const bool search = outer && search::read(body, &servers_search);
         if (search) search::write(body, t.search);
+        // Talk-side form/disguise checks (0x531bb8 cond 0x2c, 0x53f924 choice 0x190, 0x4ea1f4, 0x4a30bc) read the acting body's
+        // kPlayerForm and kPlayerCarried. The server's own body never transforms, so expose the talking player's reported look (#1736).
+        uint16_t saved_form = 0, saved_carried[3] = {};
+        bool look_applied = false;
+        if (outer && body && L::kPlayerCarried) {
+            const proto::Anim rep = entities::reported(t.slot);
+            if (rep.form && guest::ok(body + L::kPlayerForm, 2) && guest::ok(body + L::kPlayerCarried + L::kCarriedBlock, 6)) {
+                saved_form = guest::rd<uint16_t>(body + L::kPlayerForm);
+                saved_carried[0] = guest::rd<uint16_t>(body + L::kPlayerCarried + L::kCarriedBlock);
+                saved_carried[1] = guest::rd<uint16_t>(body + L::kPlayerCarried + L::kCarriedPart);
+                saved_carried[2] = guest::rd<uint16_t>(body + L::kPlayerCarried + L::kCarriedItem);
+                guest::wr<uint16_t>(body + L::kPlayerForm, rep.form);
+                guest::wr<uint16_t>(body + L::kPlayerCarried + L::kCarriedBlock, rep.carried.block);
+                guest::wr<uint16_t>(body + L::kPlayerCarried + L::kCarriedPart, rep.carried.part);
+                guest::wr<uint16_t>(body + L::kPlayerCarried + L::kCarriedItem, rep.carried.item);
+                look_applied = true;
+            }
+        }
         std::optional<talk_photo::Guard> photo_guard;
         if (outer) photo_guard.emplace(c, g_base);
         fn();
         photo_guard.reset();
+        if (look_applied) {
+            guest::wr<uint16_t>(body + L::kPlayerForm, saved_form);
+            guest::wr<uint16_t>(body + L::kPlayerCarried + L::kCarriedBlock, saved_carried[0]);
+            guest::wr<uint16_t>(body + L::kPlayerCarried + L::kCarriedPart, saved_carried[1]);
+            guest::wr<uint16_t>(body + L::kPlayerCarried + L::kCarriedItem, saved_carried[2]);
+        }
         if (hand) {
             item_out::read(g_base, body, &t.hand);   // the talk's own commands change it too
             item_out::write(g_base, body, servers);
@@ -759,10 +784,11 @@ void start(::Ctx* c, const Ask& ask, bool up) {
         NXLOG_I(kTag, "talks: slot %u meets the newcomer of shaking grass row %d (creature %u, held by %u); lane %s, event bus hold %u", slot, ask.row,
                 in.chara, arrival::holder(g_base, ask.row), event_lane::line(r).c_str(), bus_byte());
     } else {
-        // The form: some creatures have another talk for a player who rolls or surfs (#1613).
+        // The form: some creatures have another talk for a player who rolls or surfs (#1613, #1736).
         const entities::ReportedForms form = entities::reported_forms(slot);
-        NXLOG_I(kTag, "talks: ask %u from slot %u in form %u (before that %u), creature %u (actor 0x%x there); lane %s", in.seq, slot, form.current,
-                form.previous, in.chara, in.actor, event_lane::line(r).c_str());
+        const uint64_t ago_ms = form.changed_ns ? (qpc::now_ns() - form.changed_ns) / 1'000'000ull : 0ull;
+        NXLOG_I(kTag, "talks: ask %u from slot %u in form %u (before that %u, %llu ms ago), creature %u (actor 0x%x there); lane %s", in.seq, slot,
+                form.current, form.previous, static_cast<unsigned long long>(ago_ms), in.chara, in.actor, event_lane::line(r).c_str());
         if (in.swap == proto::Intent::kTalkCraftInspect)
             NXLOG_I(kTag, "talks: ask %u is craft-station inspect (param 0x%x)", in.seq, in.swap_items[0] & 0xffffu);
         else if (in.swap == proto::Intent::kTalkWornTake)

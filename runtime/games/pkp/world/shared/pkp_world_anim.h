@@ -31,6 +31,16 @@ bool show_held(::Ctx* c, uint64_t base, uint64_t player, const proto::Held& want
 bool show_face(::Ctx* c, uint64_t base, uint64_t actor, const proto::Anim& want);
 // Eyelid mode (0 normal blink, 1 forced open, 2 forced closed), set with kActorEyeSet. True when changed.
 bool show_eye_mode(::Ctx* c, uint64_t base, uint64_t actor, uint8_t want_mode);
+// Creature authoritative facial expression (actor + 0x18/+0x19), applied on puppets by kActorPreStepB. True when changed.
+bool show_expr(uint64_t actor, uint8_t expr_id, uint8_t expr_default);
+// The effect of an emotion or a talk's tag, with its sound. Not played again when this game has just played the same one itself (a talk's
+// tags run here too). True when one was played or ended.
+struct EffectSeen {
+    uint8_t server = 0, own = 0;   // the counters at the last look
+    double own_s = 0;              // when this game last played one itself
+    bool known = false;
+};
+bool show_effect(::Ctx* c, uint64_t base, uint64_t actor, const proto::Anim& want, EffectSeen& seen, double t);
 // Whether another player is in water, as its own client's game has it. The body's bubble step reads it (terminal puppets). True when the
 // body had something else before.
 bool show_water(uint64_t player, bool in);

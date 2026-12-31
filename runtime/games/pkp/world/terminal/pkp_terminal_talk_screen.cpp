@@ -77,7 +77,7 @@ constexpr Screen kScreens[] = {
     {0x71, true, true, 0, 0, "the number picker"},
     {proto::kNamesTown, true, false, 0, 0, "the keyboard for the town's name"},
     {proto::kPointsAt, true, false, 0, 0, "the card of what a creature points at"},
-    {0x86, true, true, L::kRotomCdClose, 0, "Rotom's CD menu"},
+    {proto::kOpensRotomCd, true, true, L::kRotomCdClose, 0, "Rotom's CD menu", false, &item_requests::drop_box_edit},
     {0xa8, true, false, 0, 0, "the credits screen"},
     {0x8a, false, false, 0, L::kMaterialsDropClose, "the materials panel"},
     {0x97, true, false, 0, 0, "a card"},
@@ -348,7 +348,7 @@ void finish(::Ctx* c, uint64_t r, uint64_t result) {
     a.index = static_cast<uint8_t>(result);
     a.text = std::move(g_run->typed);
     a.patches = changes(r);
-    if (g_run->p.command == proto::kOpensStorage) hand_over_storage(c, r, &a);
+    if (g_run->p.command == proto::kOpensStorage || g_run->p.command == proto::kOpensRotomCd) hand_over_storage(c, r, &a);
     if (g_run->p.command == proto::kPicksPhoto) hand_over_photo(c, r, &a);
     std::string line;
     const uint64_t body = players::in_slot(g_base, 0);
@@ -612,7 +612,7 @@ void step(::Ctx* c) {
     if (now_at - g_run->seen_s > limit) {
         NXLOG_W(kTag, "talk screen: command 0x%x (%u), %s, is not done after %.0f s: given up", p.command, p.seq, g_run->screen->what, limit);
         proto::Answer a = answer_to(c, p);
-        if (p.command == proto::kOpensStorage) hand_over_storage(c, r, &a);
+        if (p.command == proto::kOpensStorage || p.command == proto::kOpensRotomCd) hand_over_storage(c, r, &a);
         close_screen(c);
         put_back();
         answer(a);
@@ -886,8 +886,8 @@ void see(::Ctx* c, const proto::Present& p) {
             const unsigned ready = (L::kHeldReady && guest::ok(comp + L::kHeldReady, 1)) ? guest::rd<uint8_t>(comp + L::kHeldReady) : 0xffu;
             const unsigned mode = guest::ok(own + L::kPlayerPickupStateOff, 1) ? guest::rd<uint8_t>(own + L::kPlayerPickupStateOff) : 0xffu;
             const proto::Held h = anim::held(own);
-            NXLOG_I(kTag, "talk screen: held diag (cmd 0x%x): own motion=%u action=%u mode=%u ready=%u held=(kind %u slot %u id %u)",
-                    p.command, anim::motion_index(c, g_base, own), anim::action(own), mode, ready, h.kind, h.slot, h.id);
+            NXLOG_I(kTag, "talk screen: held diag (cmd 0x%x, arg0=0x%x, chara=%u): own motion=%u action=%u mode=%u ready=%u held=(kind %u slot %u id %u)",
+                    p.command, first, p.chara, anim::motion_index(c, g_base, own), anim::action(own), mode, ready, h.kind, h.slot, h.id);
         }
     }
 }
@@ -1031,6 +1031,18 @@ void over(::Ctx* c, bool stage_up, const char* why) {
     for (const Screen* s : g_left) {
         if (s->let_go) s->let_go(c);
         if (s->after) guest::call(c, g_base + s->after, 0);
+        if (s->after == L::kEventCamRestore) {
+            const uint64_t cm = guest::deref(guest::deref(g_base + L::kGotCameraMgr));
+            const int idx = (cm && guest::ok(cm + V300(0xd08, 0xcc8), 1)) ? static_cast<int>(static_cast<int8_t>(guest::rd<uint8_t>(cm + V300(0xd08, 0xcc8)))) : -1;
+            const uint64_t cam = (cm && idx >= 0 && idx < 16 && guest::ok(cm + V300(0xc98, 0xc58) + uint64_t(idx) * 8, 8))
+                                     ? guest::rd<uint64_t>(cm + V300(0xc98, 0xc58) + uint64_t(idx) * 8) : 0;
+            const uint64_t vt = (cam && guest::ok(cam, 8)) ? guest::rd<uint64_t>(cam) : 0;
+            const uint64_t ls = guest::deref(g_base + L::kLaneStates);
+            const int busy = (ls && guest::ok(ls + L::kLaneStateBusy, 1)) ? int(guest::rd<uint8_t>(ls + L::kLaneStateBusy)) : -1;
+            const uint32_t mode = (ls && guest::ok(ls + L::kLaneStateMode, 4)) ? guest::rd<uint32_t>(ls + L::kLaneStateMode) : 0xffffffffu;
+            NXLOG_I(kTag, "talk screen: camera after restore (%s): cm idx=%d vt=+0x%llx lane_busy=%d lane_mode=%u",
+                    why, idx, static_cast<unsigned long long>(vt >= g_base ? vt - g_base : 0), busy, mode);
+        }
         NXLOG_I(kTag, "talk screen: the talk is over (%s): %s %s", why, s->what, s->after ? "taken away" : "let go");
     }
     g_left.clear();

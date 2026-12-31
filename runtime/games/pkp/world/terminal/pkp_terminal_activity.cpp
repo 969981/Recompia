@@ -123,11 +123,15 @@ int event_offer(::Ctx* c, uint64_t, void*) {
     // The Inspect press at a doll asks the save itself whether the tutorial was seen. The save here is the server's copy, and what one player
     // has read is not in it: the tutorial would come again with every press.
     if constexpr (L::kQueueRecTip != 0) {
-        if (slot == 0 && id == 0 && peek<uint32_t>(record + L::kQueueRecKind) == L::kTipEventKind &&
-            peek<uint32_t>(record + L::kQueueRecTip) == L::kDollTip && ui_stores::tip_seen(L::kDollTip)) {
-            trace::activity(trace::client, "event offer slot=0: tutorial id=%u was read already: not shown again", L::kDollTip);
-            c->x[0] = 0;
-            return 1;
+        if (slot == 0 && id == 0 && peek<uint32_t>(record + L::kQueueRecKind) == L::kTipEventKind) {
+            const uint32_t tip = peek<uint32_t>(record + L::kQueueRecTip);
+            if (ui_stores::tip_seen(tip)) {
+                trace::activity(trace::client, "event offer slot=0: tutorial id=%u was read already: not shown again", tip);
+                c->x[0] = 0;
+                return 1;
+            }
+            trace::activity(trace::client, "event offer slot=0: tutorial id=%u not yet seen locally (caller=+%llx)",
+                            tip, static_cast<unsigned long long>(c->x[30] - g_base));
         }
     }
     const auto now = qpc::now_ns();

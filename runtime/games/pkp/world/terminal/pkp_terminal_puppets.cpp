@@ -114,6 +114,29 @@ void creature_bubble_timers(::Ctx* c, uint64_t base, uint64_t actor, float dt) {
     }
 }
 
+// Smooth turns requested on a puppet (script cmd 0x19/0x1c/0x5f or inline talk tags <turn>/<$lookat> via f_71004a2e00)
+// write the target yaw to +kActorTurnTarget (idle 2*PI). On a host, the resident/player logic step rotates the actor and
+// resets +kActorTurnTarget to 2*PI and +kActorTurnBusy to 0. Because client puppets skip that step, f_71002a6720 (and its
+// 4 inlined copies in cmd 0x0b/0x0d/0x48/0x6a) would otherwise report busy until a 500-frame command timeout (#1742) or
+// forever in the text writer's wait callback f_7100baa28c (#1740). Finish any pending puppet turn via f_710029fb30.
+void puppet_finish_turn(::Ctx* c, uint64_t base, uint64_t actor) {
+    if constexpr (L::kActorTurnInstant != 0) {
+        if (!actor || !guest::ok(actor + L::kActorTurnTarget, L::kActorTurnBusy - L::kActorTurnTarget + 1)) return;
+        static uint32_t logs = 0;
+        const float target = guest::rd<float>(actor + L::kActorTurnTarget);
+        const bool turning = std::isfinite(target) && std::fabs(target - L::kTurnIdleYaw) > L::kTurnIdleEps;
+        const uint8_t busy = guest::rd<uint8_t>(actor + L::kActorTurnBusy);
+        if (!turning && !busy) return;
+        if (turning) call_dt(c, base + L::kActorTurnInstant, actor, target);
+        if (busy) guest::wr<uint8_t>(actor + L::kActorTurnBusy, 0);
+        if (++logs <= 40 || logs % 50 == 0) {
+            const uint16_t id = guest::ok(actor + L::kPlayerActorId, 2) ? guest::rd<uint16_t>(actor + L::kPlayerActorId) : 0;
+            NXLOG_I(kTag, "puppets: finished pending turn on actor 0x%x (target %.3f, busy %u; %u so far)",
+                    id, target, busy, logs);
+        }
+    }
+}
+
 // Pure puppet pre-step: wholesale replacement of actor vt+0x58 (0x265780) for non-local actors.
 // Runs model/motion-pack loader FSM (0x268a80), render-handle alpha submit (0x109ca4), and all visual
 // sub-components; omits OOB respawn warp (0x265844), online-session fade (0x26590c), and deferred warp
@@ -136,6 +159,21 @@ void puppet_pre_step(::Ctx* c, uint64_t base, uint64_t pm, uint64_t gm, uint64_t
 
     // 2. Visual / attachment / transform sub-components
     guest::call(c, base + L::kActorPreStepA, actor + L::kActorOffPreA);
+    // kActorPreStepA returns early when actor + 0x3a4 (in_talk) is 0 on puppets, leaking <$voicel>'s FLT_MAX eyelid hold (#1712).
+    if constexpr (L::kActorVoiceEyePending != 0 && L::kGotSoundMgr != 0 && L::kVoiceIsPlaying != 0 && L::kFacialVoiceEyeOpen != 0) {
+        if (guest::ok(actor + L::kActorVoiceEyePending, 1) && guest::rd<uint8_t>(actor + L::kActorVoiceEyePending) != 0) {
+            const uint64_t smgr = guest::deref(guest::deref(base + L::kGotSoundMgr));
+            if (!smgr || (guest::call(c, base + L::kVoiceIsPlaying, smgr) & 1) == 0) {
+                const uint16_t mov = anim::movement_index(c, base, actor);
+                guest::call(c, base + L::kFacialVoiceEyeOpen, mov);
+                guest::wr<uint8_t>(actor + L::kActorVoiceEyePending, 0);
+                static uint32_t reopened = 0;
+                if (++reopened <= 100 || reopened % 50 == 0)
+                    NXLOG_I(kTag, "puppets: reopened voice-closed eyes on actor 0x%x (mov %u, #%u)",
+                            guest::rd<uint16_t>(actor + L::kPlayerActorId), mov, reopened);
+            }
+        }
+    }
     guest::call(c, base + L::kActorPreStepB, actor + L::kActorOffPreB);
 
     set_s0(c, dt);
@@ -611,6 +649,7 @@ void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt) {
             puppet_pre_step(c, base, pm, gm, e.actor, dt, creature);
             form_settle(c, base, e.actor, asked);
             if (creature) creature_bubble_timers(c, base, e.actor, dt);
+            if (creature || e.is_player) puppet_finish_turn(c, base, e.actor);
             if (e.is_player) bubble_step(c, base, e.actor, dt);
             if (e.is_player && guest::ok(e.actor + L::kPlayerLook, 0x110))
                 guest::call(c, base + L::kLookApply, e.actor + L::kPlayerLook);

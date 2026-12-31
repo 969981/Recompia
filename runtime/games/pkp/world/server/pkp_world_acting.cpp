@@ -343,6 +343,16 @@ bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope*
             }
         }
     }
+    if constexpr (L::kPlayerRoomState != 0) {
+        if (r && guest::ok(r + L::kHouseInside, 4) && guest::ok(s->body + L::kPlayerRoomState, L::kPlayerRoomId + 1)) {
+            s->saved_house_inside = guest::rd<uint32_t>(r + L::kHouseInside);
+            const uint32_t room = guest::rd<uint8_t>(s->body + L::kPlayerRoomState + L::kPlayerRoomId);
+            if (room != s->saved_house_inside) {
+                guest::wr<uint32_t>(r + L::kHouseInside, room);
+                s->house_inside_swapped = true;
+            }
+        }
+    }
     s->prev_slot = g_current_slot;
     s->prev_into = g_current_into;
     s->prev_own = g_server_own_body;
@@ -372,9 +382,11 @@ void leave(uint64_t base, Scope& s, bag::Contents* after) {
     g_current_into = s.prev_into;
     g_server_own_body = s.prev_own;
     g_acting_body = s.prev_body;
-    if (s.identity_swapped || s.name_slot_swapped || s.saved_known_count) {
+    if (s.identity_swapped || s.name_slot_swapped || s.saved_known_count || s.house_inside_swapped) {
         const uint64_t r = guest::deref(base + L::kSaveRoot);
         if (r) {
+            if (s.house_inside_swapped && guest::ok(r + L::kHouseInside, 4))
+                guest::wr<uint32_t>(r + L::kHouseInside, s.saved_house_inside);
             if (s.saved_known_count && guest::ok(r + L::kKnownPlayers, uint64_t{L::kKnownPlayerCount} * L::kKnownPlayerStride)) {
                 for (uint32_t k = s.saved_known_count; k > 0; --k) {
                     const auto& sv = s.saved_known[k - 1];

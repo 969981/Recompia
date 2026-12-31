@@ -187,6 +187,15 @@ void handcar_step(::Ctx* c, uint64_t pctrl, float dt) {
         for (uint32_t i = 0; i < L::kTramRows; ++i) any_riding |= (seen[i] & 0xffu) == 4u;
         if (any_riding && t - ride_diag_s >= 1.0) {
             ride_diag_s = t;
+            for (uint32_t i = 0; i < L::kTramRows; ++i) {
+                if ((seen[i] & 0xffu) != 4u) continue;
+                const uint64_t row = cars + i * L::kTramRowSize;
+                float seat0[3] = {};
+                if (guest::ok(row, sizeof seat0)) guest::read(row, seat0, sizeof seat0);
+                const uint16_t rider0 = guest::ok(row + 32, 2) ? guest::rd<uint16_t>(row + 32) : 0u;
+                NXLOG_I(kTag, "tram diag: row %u seat0=(%.0f %.0f %.0f) rider0=0x%04x",
+                        i, seat0[0], seat0[1], seat0[2], rider0);
+            }
             for (unsigned s = 0; s < world::players::kSlots; ++s) {
                 const uint64_t ch = world::players::in_slot(g_base, s);
                 if (!ch) continue;
@@ -194,13 +203,19 @@ void handcar_step(::Ctx* c, uint64_t pctrl, float dt) {
                 world::players::position(ch, pos);
                 if (guest::ok(ch + L::kActorOffXformPos, sizeof xform)) guest::read(ch + L::kActorOffXformPos, xform, sizeof xform);
                 const uint64_t body = guest::ok(ch + L::kPlayerBody, 8) ? guest::rd<uint64_t>(ch + L::kPlayerBody) : 0;
+                float body_a0[3] = {};
                 if (body && guest::ok(body + L::kBodySettled, sizeof settled)) guest::read(body + L::kBodySettled, settled, sizeof settled);
+                if (body && guest::ok(body + 0xa0, sizeof body_a0)) guest::read(body + 0xa0, body_a0, sizeof body_a0);
                 const unsigned draw = guest::ok(ch + L::kActorDrawFlag, 1) ? guest::rd<uint8_t>(ch + L::kActorDrawFlag) : 0xffu;
                 const unsigned mode = guest::ok(ch + L::kPlayerPickupStateOff, 1) ? guest::rd<uint8_t>(ch + L::kPlayerPickupStateOff) : 0xffu;
                 const uint64_t mov = guest::ok(ch + L::kPlayerBody + 8, 8) ? guest::rd<uint64_t>(ch + L::kPlayerBody + 8) : 0;
                 const unsigned mflags = (mov && guest::ok(mov + 34, 1)) ? guest::rd<uint8_t>(mov + 34) : 0xffu;
-                NXLOG_I(kTag, "tram diag: PM slot %u mode=%u draw=%u mflags=0x%02x pos=(%.0f %.0f %.0f) xform=(%.0f %.0f %.0f) settled=(%.0f %.0f %.0f)",
-                        s, mode, draw, mflags, pos[0], pos[1], pos[2], xform[0], xform[1], xform[2], settled[0], settled[1], settled[2]);
+                const unsigned cstate = guest::ok(ch + L::kCharState, 1) ? guest::rd<uint8_t>(ch + L::kCharState) : 0xffu;
+                const unsigned visbit = guest::ok(ch + L::kActorOffVisBit, 1) ? guest::rd<uint8_t>(ch + L::kActorOffVisBit) : 0xffu;
+                const unsigned xflag = guest::ok(ch + L::kActorXformFlag, 1) ? guest::rd<uint8_t>(ch + L::kActorXformFlag) : 0xffu;
+                const unsigned xskip = guest::ok(ch + L::kActorOffXformSkip, 1) ? guest::rd<uint8_t>(ch + L::kActorOffXformSkip) : 0xffu;
+                NXLOG_I(kTag, "tram diag: PM slot %u mode=%u draw=%u cstate=0x%02x vis=0x%02x xf=%u xs=%u mflags=0x%02x pos=(%.0f %.0f %.0f) xform=(%.0f %.0f %.0f) settled=(%.0f %.0f %.0f) bodyA0=(%.0f %.0f %.0f)",
+                        s, mode, draw, cstate, visbit, xflag, xskip, mflags, pos[0], pos[1], pos[2], xform[0], xform[1], xform[2], settled[0], settled[1], settled[2], body_a0[0], body_a0[1], body_a0[2]);
             }
         }
     }
@@ -558,7 +573,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
                             const uint64_t cmds = guest::rd<uint64_t>(sc + L::kScriptCommandArray);
                             if (!cmds || !guest::ok(cmds + uint64_t{idx} * L::kScriptCommandSize, 4)) continue;
                             const uint32_t cmd = guest::rd<uint32_t>(cmds + uint64_t{idx} * L::kScriptCommandSize);
-                            if (cmd == 0x03 || cmd == 0x04 || cmd == 0x1e || cmd == 0x68 || cmd == 0xa4 || cmd == 0xb3 || cmd == 0xc8 || cmd == 0xe3) {
+                            if (cmd == 0x03 || cmd == 0x04 || cmd == 0x1e || cmd == 0x68 || cmd == 0xa4 || cmd == 0xb3 || cmd == 0xd4 || cmd == 0xd6) {
                                 if (++wait_skip_logs <= 40)
                                     NXLOG_I(kTag, "local event %u track %u cmd 0x%x step 1: fast-forwarding wait timer (%.1f -> 200.0)",
                                             ev_id, ti, cmd, wt);
@@ -568,12 +583,15 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
                         if (stall_ev != ev_id) { stall_ev = ev_id; stall_frames = 0; }
                         if (++stall_frames == 120) {
                             const uint64_t tr0 = r0 + L::kRunnerTracks;
-                            const uint64_t sc0 = guest::ok(tr0, L::kTrackStep + 4) ? guest::rd<uint64_t>(tr0 + L::kTrackScript) : 0;
+                            const uint64_t sc0 = guest::ok(tr0, L::kTrackTimer + 4) ? guest::rd<uint64_t>(tr0 + L::kTrackScript) : 0;
                             const uint32_t idx0 = sc0 ? guest::rd<uint32_t>(tr0 + L::kTrackCommandIndex) : 0;
                             const uint32_t cmd0 = (sc0 && guest::ok(sc0, L::kScriptCommandCount + 4) && idx0 < guest::rd<uint32_t>(sc0 + L::kScriptCommandCount))
                                 ? guest::rd<uint32_t>(guest::rd<uint64_t>(sc0 + L::kScriptCommandArray) + uint64_t{idx0} * L::kScriptCommandSize) : 0xffffu;
-                            NXLOG_I(kTag, "local event %u: 2s in State 4: track 0 cmd 0x%x step %u timer %.1f",
-                                    ev_id, cmd0, sc0 ? guest::rd<uint32_t>(tr0 + L::kTrackStep) : 0u, sc0 ? guest::rd<float>(tr0 + L::kTrackWaitTimer) : 0.0f);
+                            NXLOG_I(kTag, "local event %u: 2s in State 4: track 0 cmd 0x%x hstep %u step %u frames %u wt %.1f",
+                                    ev_id, cmd0, sc0 ? guest::rd<uint32_t>(tr0 + L::kTrackHandlerStep) : 0u,
+                                    sc0 ? guest::rd<uint32_t>(tr0 + L::kTrackStep) : 0u,
+                                    sc0 ? guest::rd<uint32_t>(tr0 + L::kTrackTimer) : 0u,
+                                    sc0 ? guest::rd<float>(tr0 + L::kTrackWaitTimer) : 0.0f);
                         }
                     }
                 }

@@ -26,6 +26,7 @@ namespace L = layout;
 uint64_t g_base = 0;
 domains::Ticker g_ticker("server");
 uint64_t g_recompute = 0, g_batch = 0, g_homes = 0, g_detects = 0, g_found = 0, g_scenes = 0, g_dex = 0, g_dex_scenes = 0, g_recipes = 0;
+uint64_t g_comfort_placed = 0;
 
 uint32_t g_dex_load = UINT32_MAX;
 
@@ -38,6 +39,25 @@ double g_town_since = 0;
 bool due(uint64_t n) { return n <= kLogFirst || n % kLogEvery == 0; }
 uint64_t root() { return guest::deref(g_base + L::kSaveRoot); }
 unsigned long long from(::Ctx* c) { return static_cast<unsigned long long>(c->x[30] - g_base); }
+
+int on_comfort_placed(::Ctx* c, uint64_t, void*) {
+    if (due(++g_comfort_placed)) {
+        int16_t cell[3] = {};
+        const bool have_cell = c->x[2] && guest::ok(c->x[2], 6);
+        if (have_cell) {
+            cell[0] = guest::rd<int16_t>(c->x[2]);
+            cell[1] = guest::rd<int16_t>(c->x[2] + 2);
+            cell[2] = guest::rd<int16_t>(c->x[2] + 4);
+        }
+        const uint16_t who = c->x[4] && guest::ok(c->x[4], 2) ? guest::rd<uint16_t>(c->x[4]) : 0xffffu;
+        const uint64_t gs = guest::deref(g_base + L::kGameState);
+        const uint32_t kind = gs && guest::ok(gs + L::kStateWorldKind, 4) ? guest::rd<uint32_t>(gs + L::kStateWorldKind) : 0xffffffffu;
+        NXLOG_I(kTag, "domains: comfort part placed: part=%u cell=(%d,%d,%d) placed=%u flag=%u actor=0x%04x world_kind=%u (from 0x%llx; run %llu)",
+                unsigned(c->x[1] & 0xffffu), int(cell[0]), int(cell[1]), int(cell[2]), unsigned(c->x[3] & 1u), unsigned(c->x[5] & 1u),
+                unsigned(who), kind, from(c), static_cast<unsigned long long>(g_comfort_placed));
+    }
+    return 0;
+}
 
 int on_recompute(::Ctx* c, uint64_t, void*) {
     if (due(++g_recompute))
@@ -274,6 +294,7 @@ void install(HookSet& hooks, uint64_t base) {
     g_ticker.reset();
     g_town_load = g_dex_load = UINT32_MAX;
     g_recompute = g_batch = g_homes = g_detects = g_found = g_scenes = g_dex = g_dex_scenes = g_recipes = 0;
+    g_comfort_placed = 0;
     hooks.add_entry(base + L::kHabitatRecompute, &on_recompute);
     hooks.add_entry(base + L::kPopulationBatch, &on_batch);
     hooks.add_entry(base + L::kHomeWrite, &on_home);
@@ -283,6 +304,7 @@ void install(HookSet& hooks, uint64_t base) {
     for (uintptr_t i = 0; i < std::size(L::kDexSetters); ++i) hooks.add_entry(base + L::kDexSetters[i], &on_dex, reinterpret_cast<void*>(i));
     hooks.add_entry(base + L::kDexScene, &on_dex_scene);
     hooks.add_entry(base + L::kRecipeLearn, &on_recipe);
+    if constexpr (L::kComfortPartPlaced != 0) hooks.add_entry(base + L::kComfortPartPlaced, &on_comfort_placed);
     NXLOG_I(kTag, "domains: log hooks on the habitat recompute, population batch, home writer, habitat detection / find / scene, the dex "
                   "setters and scene and the recipe learn; %zu world domains digested",
             std::size(L::kWorldDomains));

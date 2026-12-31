@@ -1,13 +1,41 @@
 # Changelog
 
-## Unreleased
+## 0.28.11
 
 - **Report a bug** (F1): the empty line now says what helps ("In a few words: what happened, and where?"), and **Send** needs more than a letter or two.
 - **Linux on Apple silicon** (and any other PC with 16 KB memory pages): characters, menus and textures no longer break into wrong shapes and colors about half a minute after the start.
 
+### Co-op
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+- Everyone can change the map, pick things up and use abilities outside the starting area as soon as the story opens it. Before, this stayed locked until a player left and came back, or until the server restarted (#1739, #1723).
+- All Pokémon of a large area exist in every player's game, not just 25 of them (#1749).
+- Looking at what a Pokémon sells no longer stops the game for about five seconds, and a talk no longer gets stuck when a friend uses the PC. Version 0.28.10 caused this (#1742, #1740, #1705).
+- Water Gun fills a bath and a water basin (#1737).
+- Smearguru gives the recipe for its signature jam and offers to go under water. The change for this in 0.28.10 was not enough (#1699).
+- Sleeping Pokémon close their eyes, and Pokémon open them again after they speak (#1712, #1714, #1689).
+- Pokémon show particles and play sounds when they copy your emote or show a feeling in a talk (#1721, #1706).
+- Pokémon cry again when they talk (#1743).
+- You can ask a Pokémon to move in while you stand inside the house (#1718).
+- Pokémon that follow you wait outside when you warp home into a house. Version 0.28.10 caused this (#1719).
+- The Dowsing Machine works with a Search Pokémon that follows you (#1750).
+- You can replace a stamp on a full stamp card (#1746).
+- Rotom's CDs stay where you put them, and what starts at mood 100 starts for every player in the area (#1738).
+- Balloon art changes its shape (#1724).
+- Both Pokémon on a seesaw move with it (#1754).
+- The message that the environment level has increased appears for everyone (#1720).
+- A tip you have read does not come back (#1741).
+- In a talk, the game sees when you roll, surf or are in disguise. This is a part of the quest with Graveler and Machoke (#1736).
+- Pokémon that want to bring you a thank-you gift look for the nearest player at every step (#1711).
+
 ### Play in VR on Meta Quest 3
 
 Put on the headset and step into the game. It is the same Android app as on a phone: no PC and no streaming.
+
+![Building by hand, and the controllers with a face.](https://raw.githubusercontent.com/Dittobyte/Recompia/main/docs/images/vr/quest3-preview.webp)
+
+**[Watch the video (one minute)](https://github.com/Dittobyte/Recompia/blob/main/docs/images/vr/quest3.mp4)**
 
 **To start:** copy the APK to the headset, prepare the game as on a phone and press **Play**. The app asks how you want to play; **Settings > Headset** changes it later. While you play, hold both sticks for half a second for the next view, or hold the **menu button** for all views, all buttons and the settings.
 

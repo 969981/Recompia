@@ -40,6 +40,7 @@ struct ResAnim {
     double held_s = 0;
     unsigned held_logs = 0;
     Face face;
+    anim::EffectSeen effect;
 };
 struct BodyAnim {
     Face face;
@@ -62,6 +63,9 @@ uint64_t g_res_motion_plays = 0, g_res_motion_refused = 0;
 
 // A motion played by its index leaves the face of the one before: creatures slept with open eyes or stood with closed ones (#1640, #1664).
 void face(::Ctx* c, const char* who, unsigned number, uint64_t actor, Face& f, const proto::Anim& want, double t) {
+    static uint32_t expr_lines = 0;   // game thread
+    if (anim::show_expr(actor, want.expr_id, want.expr_default) && (++expr_lines <= 200 || expr_lines % 100 == 0))
+        NXLOG_I(kTag, "remote anim: %s %u expr -> %u (default %u) with motion %u (line %u)", who, number, want.expr_id, want.expr_default, want.motion, expr_lines);
     static uint32_t eye_lines = 0;   // game thread
     if (want.eye_mode != f.eye_last || t - f.at >= kFaceRetrySeconds) {
         f.eye_last = want.eye_mode;
@@ -112,6 +116,9 @@ void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, boo
     }
     r.action = want.action;
     r.carried = want.carried;
+    static uint32_t effect_lines = 0;   // game thread
+    if (anim::show_effect(c, g_base, a, want, r.effect, t) && (++effect_lines <= 200 || effect_lines % 100 == 0))
+        NXLOG_I(kTag, "remote anim: resident %u effect %u (loop %u, number %u; line %u)", chara, want.effect, want.effect_loop, want.effect_seq, effect_lines);
     if (!(want.held == r.held) || t - r.held_s >= kHeldRetrySeconds) {
         r.held = want.held;
         r.held_s = t;

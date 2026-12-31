@@ -199,7 +199,7 @@ uint64_t apply(::Ctx* c, const Held& h, const proto::Answer& a) {
         write_field(body + want.at, want.size, value);
     }
     if (const L::UiCountField* f = count_field(h.wait.command)) picked = "hands over " + std::to_string(guest::rd<int32_t>(runner + f->at));
-    if (h.wait.command == proto::kOpensStorage && acting::current_slot() >= 0)
+    if ((h.wait.command == proto::kOpensStorage || h.wait.command == proto::kOpensRotomCd) && acting::current_slot() >= 0)
         picked = "storage: " + talk_storage::settle(c, g_base, static_cast<unsigned>(acting::current_slot()), guest::rd<uint16_t>(runner + L::kRunnerSubject), a);
     if (h.wait.command == proto::kPicksPhoto) talk_photo::apply(c, g_base, runner, a, &picked);
     if (h.wait.command == proto::kNamesTown) picked = name_town(c, h, a.text);
@@ -251,7 +251,7 @@ uint64_t run(::Ctx* c, uint64_t track, uint64_t command) {
         }
         if (id == proto::kPointsAt) add_place(c, runner, &p, &args);
         if (id == proto::kAsksSwaps && ported(Part::Items)) add_held(runner, &p, &args);
-        if (id == 0x86) talk_window::close_before_screen();
+        if (id == proto::kOpensRotomCd) talk_window::close_before_screen();
         p.seq = talk_window::next_seq();
         NXLOG_I(kTag, "talk screen: talk %u command 0x%x (%u) runs in the player's game, arguments [%s]", g_talk, id, p.seq, args.c_str());
         g_held.push_back({Wait{p.seq, id, now_s()}, track, command, std::nullopt, {}});

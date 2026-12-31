@@ -6,6 +6,7 @@
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "nxrt/log.h"
 
 namespace nxrt::games::pkp::world::anim {
 namespace {
@@ -60,6 +61,20 @@ proto::Anim read(::Ctx* c, uint64_t base, uint64_t actor, bool player) {
             const float timer = guest::rd<float>(actor + L::kActorBlinkTimer);
             const float closure = guest::rd<float>(actor + L::kActorEyeClosure);
             a.eye_mode = timer < 0.0f ? (closure > 0.5f ? 2 : 1) : 0;
+        }
+    }
+    if constexpr (L::kActorExprId != 0) {
+        if (guest::ok(actor + L::kActorExprId, 2)) {
+            a.expr_id = guest::rd<uint8_t>(actor + L::kActorExprId);
+            a.expr_default = guest::rd<uint8_t>(actor + L::kActorExprDefault);
+        }
+    }
+    if constexpr (L::kActorEmoteEff != 0) {
+        const uint64_t part = actor + L::kActorEmoteEff;
+        if (guest::ok(part + L::kEmoteEffLoop, 3)) {
+            a.effect = guest::rd<uint8_t>(part + L::kEmoteEffId);
+            a.effect_loop = guest::rd<uint8_t>(part + L::kEmoteEffLoop);
+            a.effect_seq = guest::rd<uint8_t>(part + L::kEmoteEffSeq);
         }
     }
     a.carried = carried(actor);
@@ -161,6 +176,12 @@ bool show_held(::Ctx* c, uint64_t base, uint64_t player, const proto::Held& want
         else if (want.kind == 1)
             guest::call_n<7>(c, base + L::kHeldShowPart, {comp, want.id, want.extra[0], want.extra[1], want.extra[2], want.slot, 0});
         else if (want.kind == 2) guest::call(c, base + L::kHeldShowItem, comp, want.id, want.slot, 0);
+        const proto::Held after = held(player);
+        static uint32_t miss_logs = 0;
+        if (!(after == want) && (++miss_logs <= 40 || miss_logs % 50 == 0))
+            NXLOG_W("world", "anim: show_held did not stick on actor 0x%x (want kind %u slot %u id %u, after kind %u slot %u id %u, ready %u, #%u)",
+                    guest::rd<uint16_t>(player + L::kPlayerActorId), want.kind, want.slot, want.id, after.kind, after.slot, after.id,
+                    guest::rd<uint8_t>(comp + L::kHeldReady), miss_logs);
     }
     return true;
 }
@@ -183,6 +204,42 @@ bool show_eye_mode(::Ctx* c, uint64_t base, uint64_t actor, uint8_t want_mode) {
     const uint8_t have_mode = timer < 0.0f ? (closure > 0.5f ? 2 : 1) : 0;
     if (have_mode == want_mode) return false;
     guest::call(c, base + L::kActorEyeSet, actor + L::kActorOffAnimPlay, actor, want_mode);
+    return true;
+}
+
+bool show_expr(uint64_t actor, uint8_t expr_id, uint8_t expr_default) {
+    if constexpr (L::kActorExprId == 0) return false;
+    if (!guest::ok(actor + L::kActorExprId, 2)) return false;
+    const uint8_t have_id = guest::rd<uint8_t>(actor + L::kActorExprId);
+    const uint8_t have_def = guest::rd<uint8_t>(actor + L::kActorExprDefault);
+    if (have_id == expr_id && have_def == expr_default) return false;
+    guest::wr<uint8_t>(actor + L::kActorExprId, expr_id);
+    guest::wr<uint8_t>(actor + L::kActorExprDefault, expr_default);
+    return true;
+}
+
+bool show_effect(::Ctx* c, uint64_t base, uint64_t actor, const proto::Anim& want, EffectSeen& seen, double t) {
+    if constexpr (L::kActorEmoteEff == 0) return false;
+    constexpr double kOwnSeconds = 5.0;
+    const uint64_t part = actor + L::kActorEmoteEff;
+    if (!guest::ok(part + L::kEmoteEffLoop, 3) || !guest::ok(actor + L::kPlayerCharaRef, 8)) return false;
+    const uint8_t own = guest::rd<uint8_t>(part + L::kEmoteEffSeq);
+    if (!seen.known) {   // what it did before it came into view is over
+        seen = {want.effect_seq, own, -kOwnSeconds, true};
+        return false;
+    }
+    if (own != seen.own) {
+        seen.own = own;
+        seen.own_s = t;
+    }
+    if (want.effect_seq == seen.server) return false;
+    seen.server = want.effect_seq;
+    if (t - seen.own_s < kOwnSeconds && guest::rd<uint8_t>(part + L::kEmoteEffId) == want.effect) return false;
+    const uint64_t holder = guest::rd<uint64_t>(actor + L::kPlayerCharaRef);
+    const uint64_t model = holder ? guest::call(c, base + L::kModelHolderGetObj, holder) : 0;
+    if (!model) return false;
+    guest::call(c, base + L::kEmoteEffStop, model, 0);
+    if (want.effect >= 1 && want.effect <= 100) guest::call(c, base + L::kEmoteEffPlay, model, want.effect, want.effect_loop == 0 ? 1u : 0u);
     return true;
 }
 

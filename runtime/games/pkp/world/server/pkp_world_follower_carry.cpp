@@ -168,8 +168,15 @@ bool hand_over(::Ctx* c, Carried& k, double t) {
             const uint64_t it = player == own ? 0 : residents::actor_by_id(g_base, creature), body = players::in_slot(g_base, k.slot);
             float to[4] = {}, from[4] = {};
             if (leader == player && it && players::position(body, to) && (to[0] || to[1] || to[2]) && players::position(it, from)) {
+                const uint8_t room = (L::kPlayerRoomState && guest::ok(body + L::kPlayerRoomState, L::kPlayerRoomId + 1))
+                                         ? guest::rd<uint8_t>(body + L::kPlayerRoomState + L::kPlayerRoomId)
+                                         : 0u;
+                const bool indoors = room != 0 || (to[0] >= L::kRoomBandX && to[2] >= L::kRoomBandZ);
                 const float away = std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-                if (away > kFollowsFrom) {
+                if (indoors) {
+                    NXLOG_I(kTag, "followers: creature 0x%x (data %u) skipped warp to slot %u: leader is indoors (room %u, at %.0f %.0f %.0f)",
+                            creature, k.data, k.slot, room, to[0], to[1], to[2]);
+                } else if (away > kFollowsFrom) {
                     players::warp_creature(c, g_base, it, to);
                     NXLOG_I(kTag, "followers: creature 0x%x (data %u) was %.1f blocks from the player of slot %u: put next to them at %.0f %.0f %.0f", creature,
                             k.data, away / 100.f, k.slot, to[0], to[1], to[2]);

@@ -166,7 +166,17 @@ uint64_t fuel_panel(uint64_t base) {
     return ok(widget, layout::kFuelPanelId + 2) ? widget : 0;
 }
 
+uint64_t rotom_cd_panel(uint64_t base) {
+    if (!base || !layout::kClassRotomCd) return 0;
+    for (int d = 0; d < 4; ++d) {
+        const Top t = top(base, 0, d);
+        if (t.kind == Kind::None) return 0;
+        if (t.cls == layout::kClassRotomCd && ok(t.screen, layout::kRotomCdActorId + 2)) return t.screen;
+    }
+    return 0;
+}
+
 bool box_open(uint64_t base) { return bag_panel(base) > 0; }
-bool box_panel_open(uint64_t base) { return box_open(base) || kit_panel(base) || drop_panel(base) || fuel_panel(base); }
+bool box_panel_open(uint64_t base) { return box_open(base) || kit_panel(base) || drop_panel(base) || fuel_panel(base) || rotom_cd_panel(base); }
 
 }  // namespace nxrt::games::pkp::screens

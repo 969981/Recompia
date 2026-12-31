@@ -78,7 +78,7 @@ void count_water(unsigned slot, const proto::NativeTunnel& pkt, bool applied, co
 // A request that water makes: a block to be wet, an object water changes, or an object a swing puts out.
 bool asks_water(const proto::NativeTunnel& pkt, uint64_t msg) {
     if (pkt.type_hash == L::kMsgHashReplaceParts) return guest::rd<uint8_t>(msg + L::kReplacePartsWater) == 1;
-    if (pkt.type_hash == L::kMsgHashSyncPartsActivate) return pkt.cast_serial && !(guest::rd<uint8_t>(msg + L::kActivateDesired) & 1);
+    if (pkt.type_hash == L::kMsgHashSyncPartsActivate) return pkt.cast_serial != 0;
     return pkt.type_hash == L::kMsgHashChangeBlock && !pkt.liquid_origin && !hits::breaks_block(msg) &&
            (guest::rd<uint16_t>(msg + L::kChangeBlockDescriptor + L::kEditDescriptorFlags) & L::kTerrainEditWaterFlag);
 }

@@ -21,6 +21,7 @@
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
 #include "ui/pkp_screens.h"
+#include "world/client/pkp_world_replica.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_item_out.h"
 #include "world/shared/pkp_world_players.h"
@@ -43,7 +44,8 @@ constexpr double kOpenSeconds = 5.0;   // the game must be able to open its wind
 constexpr double kTypeSeconds = 5.0, kTypeAgainSeconds = 10.0;   // a text still not up after this long is logged, then this often
 constexpr uint64_t kStoryAnswerNs = 3'000'000'000;   // a story talk that starts this soon after the player used an object answers that use
 constexpr int kSettleFrames = 2;       // a window needs this long before it tells whether its text is up
-constexpr double kStuckAdvanceSeconds = 5.0;   // repeated A/B presses on an unchanged finished page that does not advance
+constexpr double kStuckAdvanceSeconds = 5.0;   // repeated A/B presses on an unchanged page that does not advance
+constexpr double kStuckStillSeconds = 2.0;     // unchanged writer time before A/B presses can escape a non-finished state
 constexpr unsigned kStuckAdvancePresses = 3;
 constexpr double kStuckChoiceSeconds = 15.0;   // the same for a list that gets no button: a card in front of it may take its own reading
 constexpr double kHudGraceSeconds = 0.30;      // keep only the HUD hidden briefly after a normal end so consecutive scenes do not flash the bars
@@ -83,6 +85,8 @@ double g_first_ignored_s = 0;              // timestamp of the first ignored A/B
 bool g_stuck_has_writer = false;           // whether the writer snapshot below is valid
 uint64_t g_stuck_read = 0, g_stuck_shown = 0;
 uint16_t g_stuck_state = 0;
+double g_stuck_still_s = 0;                // timestamp when read/shown/state last changed
+double g_stuck_log_s = 0;                  // next diagnostic log if the writer stalls mid-page after page 1 came up
 uint64_t g_choice_cover = 0;               // the screen in front of the list when the presses above began to count
 double g_open_s = 0;                       // since when the front message waits for a window
 
@@ -93,6 +97,8 @@ void reset_stuck_advance() {
     g_stuck_has_writer = false;
     g_stuck_read = g_stuck_shown = 0;
     g_stuck_state = 0;
+    g_stuck_still_s = 0;
+    g_stuck_log_s = 0;
     g_choice_cover = 0;
 }
 bool g_unseen = false;                     // the last message was answered without a window
@@ -285,9 +291,11 @@ int expand_ours(::Ctx* c, uint64_t, void*) {
 }
 
 // Resolves inline dialogue tag actor slots (<$motion>, <$comeff>, <$facial>, <$voicel>) against the server's runner registers while a
-// server talk window is open on an otherwise idle client lane 0 runner (#1706).
+// server talk message is opening or open on an otherwise idle client lane 0 runner (#1706, #1743).
+// Gate on !g_msg_image.empty() rather than g_window so tags parsed during kWinOpen on the first message resolve too, and remap the
+// server's resident actor id to this client's local actor id when they differ.
 int resolve_tag_actor(::Ctx* c, uint64_t, void*) {
-    if (g_in_tag_actor || !g_base || !g_window || g_msg_image.empty() || (c->x[0] & 0xff) != 0) return 0;
+    if (g_in_tag_actor || !g_base || g_msg_image.empty() || (c->x[0] & 0xff) != 0) return 0;
     const uint64_t er = guest::deref(g_base + L::kEventRunners);
     if (!er || !guest::ok(er, L::kRunnerNext + 4)) return 0;
     if (guest::rd<uint32_t>(er + L::kRunnerNow) < L::kRunnerIdleFrom || guest::rd<uint32_t>(er + L::kRunnerNext) < L::kRunnerIdleFrom) return 0;
@@ -296,8 +304,21 @@ int resolve_tag_actor(::Ctx* c, uint64_t, void*) {
     g_in_tag_actor = true;
     guest::call_n<2>(c, g_base + L::kTalkTagActor, {c->x[0], c->x[1]});
     g_in_tag_actor = false;
-    if (++g_tag_actor_logs <= 40 && guest::ok(c->x[8], 2))
-        NXLOG_I(kTag, "talk: tag actor slot %u -> 0x%x (#%u)", static_cast<unsigned>(c->x[1]), guest::rd<uint16_t>(c->x[8]), g_tag_actor_logs);
+    if (guest::ok(c->x[8], 2)) {
+        const uint16_t srv = guest::rd<uint16_t>(c->x[8]);
+        uint16_t loc = srv;
+        std::vector<client::replica::EntitySummary> alive;
+        client::replica::alive_summary(&alive);
+        for (const auto& e : alive) {
+            if (e.kind != proto::EntityKind::Resident || e.actor_id != srv) continue;
+            if (const uint64_t a = residents::actor_of(g_base, e.key); a && guest::ok(a + L::kPlayerActorId, 2))
+                loc = guest::rd<uint16_t>(a + L::kPlayerActorId);
+            break;
+        }
+        if (loc != srv) guest::wr<uint16_t>(c->x[8], loc);
+        if (++g_tag_actor_logs <= 40)
+            NXLOG_I(kTag, "talk: tag actor slot %u -> 0x%x (server 0x%x, #%u)", static_cast<unsigned>(c->x[1]), loc, srv, g_tag_actor_logs);
+    }
     return 1;
 }
 
@@ -749,45 +770,62 @@ void poll(::Ctx* c, uint64_t base) {
         const int32_t showing = static_cast<int32_t>(guest::call(c, base + L::kWinShowing, 0));
         const bool up = win(c, base, L::kWinUp);
         if (showing == -1 && up) {
-            if (watch_text(c, base)) {
-                if (!g_text_log_s) {
-                    const bool confirm = (hid::sampled_buttons() & (hid::btn(hid::kBtnA) | hid::btn(hid::kBtnB))) != 0;
-                    const bool edge = confirm && !g_prev_confirm;
-                    g_prev_confirm = confirm;
-                    const TextPlace t = text_place(c, base);
-                    if (!t.writer) {
-                        g_ignored_presses = 0;
-                        g_first_ignored_s = 0;
-                        g_stuck_has_writer = false;
-                    } else {
-                        const uint64_t read = guest::rd<uint64_t>(t.writer + L::kTextWriterRead);
-                        const uint64_t shown = guest::rd<uint64_t>(t.writer + L::kTextWriterShown);
-                        const uint16_t state = guest::rd<uint16_t>(t.writer + L::kTextWriterState);
-                        const bool moved = !g_stuck_has_writer || read != g_stuck_read || shown != g_stuck_shown || state != g_stuck_state;
-                        const bool finished = state == L::kTextWriterDone || (state == L::kTextWriterWaitsForKey && shown);
-                        g_stuck_has_writer = true;
-                        g_stuck_read = read;
-                        g_stuck_shown = shown;
-                        g_stuck_state = state;
-                        if (moved || !finished) {
-                            g_ignored_presses = 0;
-                            g_first_ignored_s = 0;
-                        } else if (edge) {
-                            if (!g_ignored_presses) g_first_ignored_s = now_s();
-                            ++g_ignored_presses;
-                        }
-                        if (g_ignored_presses >= kStuckAdvancePresses && now_s() - g_first_ignored_s >= kStuckAdvanceSeconds) {
-                            NXLOG_W(kTag, "talk: talk %u message %u did not advance after %u A/B presses over %.1f s (top screen 0x%x): closing stuck window",
-                                    g_talk, g_wait_seq, g_ignored_presses, now_s() - g_first_ignored_s, screens::top(base, 0).cls);
-                            close_window(c, base, 0, "window did not answer A/B presses");
-                            g_wait = Wait::None;
-                            reset_stuck_advance();
-                            return answer(proto::AnswerType::Advance, g_wait_seq);
+            bool up_ok = watch_text(c, base);
+            const bool confirm = (hid::sampled_buttons() & (hid::btn(hid::kBtnA) | hid::btn(hid::kBtnB))) != 0;
+            const bool edge = confirm && !g_prev_confirm;
+            g_prev_confirm = confirm;
+            const TextPlace t = text_place(c, base);
+            if (!t.writer) {
+                g_ignored_presses = 0;
+                g_first_ignored_s = 0;
+                g_stuck_has_writer = false;
+                g_stuck_still_s = 0;
+                g_stuck_log_s = 0;
+            } else {
+                const double now = now_s();
+                const uint64_t read = guest::rd<uint64_t>(t.writer + L::kTextWriterRead);
+                const uint64_t shown = guest::rd<uint64_t>(t.writer + L::kTextWriterShown);
+                const uint16_t state = guest::rd<uint16_t>(t.writer + L::kTextWriterState);
+                const bool moved = !g_stuck_has_writer || read != g_stuck_read || shown != g_stuck_shown || state != g_stuck_state;
+                const bool finished = state == L::kTextWriterDone || (state == L::kTextWriterWaitsForKey && shown);
+                g_stuck_has_writer = true;
+                g_stuck_read = read;
+                g_stuck_shown = shown;
+                g_stuck_state = state;
+                if (moved) {
+                    g_stuck_still_s = now;
+                    g_stuck_log_s = 0;
+                    g_ignored_presses = 0;
+                    g_first_ignored_s = 0;
+                } else {
+                    // After page 1 has come up (g_text_log_s == 0), a later page can still stall in a non-finished state
+                    // (e.g. a held inline tag wait). Log it and stop sending StillUp so the server's unseen timeout can recover.
+                    if (!finished && !g_text_log_s && g_stuck_still_s > 0 && now - g_stuck_still_s >= kTypeSeconds) {
+                        up_ok = false;
+                        if (now >= g_stuck_log_s) {
+                            log_text(base, t, "stalled mid-page");
+                            g_stuck_log_s = now + kTypeAgainSeconds;
                         }
                     }
+                    const bool can_escape = finished || (g_stuck_still_s > 0 && now - g_stuck_still_s >= kStuckStillSeconds);
+                    if (!can_escape) {
+                        g_ignored_presses = 0;
+                        g_first_ignored_s = 0;
+                    } else if (edge) {
+                        if (!g_ignored_presses) g_first_ignored_s = now;
+                        ++g_ignored_presses;
+                    }
+                    if (g_ignored_presses >= kStuckAdvancePresses && now - g_first_ignored_s >= kStuckAdvanceSeconds) {
+                        NXLOG_W(kTag, "talk: talk %u message %u did not advance after %u A/B presses over %.1f s (writer state %u, top screen 0x%x): closing stuck window",
+                                g_talk, g_wait_seq, g_ignored_presses, now - g_first_ignored_s, state, screens::top(base, 0).cls);
+                        close_window(c, base, 0, "window did not answer A/B presses");
+                        g_wait = Wait::None;
+                        reset_stuck_advance();
+                        return answer(proto::AnswerType::Advance, g_wait_seq);
+                    }
                 }
-                still_up();
             }
+            if (up_ok) still_up();
             return;
         }
         NXLOG_I(kTag, "talk: talk %u message %u read on after %.2f s (showing %d, window %s)", g_talk, g_wait_seq, now_s() - g_text_s, showing,

@@ -34,7 +34,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 94;   // 94: actor eye_mode (0 normal blink, 1 forced open, 2 forced closed) on EntityState and Position. 93: a player's emote on Position, and Rotom's CD menu (IntentType::RotomCd). 92: what a creature does at its machine. 91: what a player holds in its hand, and faces. 90: each creature's whole list of talks it offers, not one of them.
+inline constexpr uint16_t kProtocolVersion = 95;   // 95: creature expression and effect on EntityState and Position; the place of a stamp. 93: a player's emote on Position, and Rotom's CD menu (IntentType::RotomCd). 92: what a creature does at its machine. 91: what a player holds in its hand, and faces. 90: each creature's whole list of talks it offers, not one of them.
                                                    // 89: a meal can ask the server to learn its move (story notice 101).
                                                    // 87: talk messages and choices can be written in each player's own language.
                                                    // 84: Hello includes shared mod versions and settings.
@@ -282,8 +282,10 @@ struct Anim {
     Carried carried;      // players and residents
     Held held;            // players: item/block/object held in hand
     uint8_t face = 0, face_holds = 0;   // the face its motion has; 0: its usual one
-    uint8_t eye_mode = 0;               // eyelid controller: 0 normal blink, 1 forced open, 2 forced closed (sleeping)
+    uint8_t eye_mode = 0;               // eyelid controller: 0 normal blink, 1 forced open, 2 forced closed (human players)
+    uint8_t expr_id = 0, expr_default = 0;   // creature facial expression (actor + 0x18/+0x19; protocol 95)
     uint8_t water = 0;    // players: 1, in water, as its own client's game has it (the air bubble)
+    uint8_t effect = 0, effect_loop = 0, effect_seq = 0;   // the last effect of an emotion or a talk's tag, L::kActorEmoteEff
     bool operator==(const Anim&) const = default;
 };
 // What a creature is doing, as the game's record of it says: its activity (0: not in this world) and its mode (3: it follows a player).
@@ -419,7 +421,7 @@ enum class IntentType : uint8_t {
                     // (1 Start, 2 Recall, 3 Complete, 4 Press), bag = post-deposit bag (Start only, empty otherwise)
     Follow = 16,    // Reserved. The custom toggle is refused.
     Craft = 17,     // native Craft (0xe3/0xee) execution intercept 0x74df80: menu = {recipe_id, count, consume, 0}
-    Stamp = 18,     // the stamp card: menu = {StampAction, the stamps of places 0..3 as the player saw them, that of place 4, 0}
+    Stamp = 18,     // the stamp card: menu = {StampAction, the stamps of places 0..3 as the player saw them, that of place 4, place (0..4) for Press}
     Mark = 19,      // a "looked at" mark of the PC's lists: menu = {where in the save, the value, the bits of it that count, 0}. No answer.
                     // The unlocked flag of a tip (value 1): this player's game unlocked it
     HabitatFound = 20,  // menu[0] habitat, menu[1] trace creature or zero, menu[2] creation (1) or discovery (0)
@@ -641,7 +643,7 @@ inline constexpr uint16_t kSearchKept = 0xffff;   // Present::search: the talk l
 inline constexpr uint32_t kMakesCreature = 0x24, kMakesCreatureLooks = 2;
 // The command that opens the storage a creature keeps for the players: the bag at the top, this container below. Its answer carries both as
 // the player left them.
-inline constexpr uint32_t kOpensStorage = 0x29, kStoragePanel = 2, kStorageType = 4;
+inline constexpr uint32_t kOpensStorage = 0x29, kOpensRotomCd = 0x86, kStoragePanel = 2, kStorageType = 4;
 inline constexpr size_t kStoragePlacesMax = 60;
 // The command that picks a photo from the player's local album for the photo contest (3.0.0 only). Its answer carries the picked photo's
 // number and 0xf8-byte row (empty on cancel), for this command only.
@@ -698,7 +700,7 @@ struct Answer {   // client -> server, reliable
     std::vector<RunnerPatch> patches;   // CommandDone
     std::vector<BodyField> fields;      // CommandDone
     uint8_t window_up = 0;              // CommandDone: the message window is still up in the player's game
-    std::vector<BagSlot> bag, storage;  // CommandDone of kOpensStorage: after the screen; both empty when it did not run
+    std::vector<BagSlot> bag, storage;  // CommandDone of kOpensStorage / kOpensRotomCd: after the screen; both empty when it did not run
     uint16_t photo_number = 0;          // CommandDone of kPicksPhoto: picked photo album number (0..kPhotoMaxNumber)
     std::vector<uint8_t> photo_row;     // CommandDone of kPicksPhoto: kPhotoRowBytes, or empty on cancel
 };

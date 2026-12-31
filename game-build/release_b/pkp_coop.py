@@ -53,7 +53,8 @@ EDITS = {
         'client_creature_models_300.py', 'client_event_ownership_300.py', 'client_move_learn_300.py',
         'client_host_questions_300.py', 'client_choice_marker_300.py', 'client_building_preview_300.py',
         'client_rotom_cd_300.py', 'client_pc_link_play_300.py',
-        'client_talk_tag_actor_300.py', 'coop_underwater_unlock_300.py'],
+        'server_town_limit_300.py', 'client_resident_cap_300.py',
+        'client_talk_tag_actor_300.py', 'client_seesaw_seat_300.py', 'coop_underwater_unlock_300.py'],
 }
 GAME_DIR = 'games/pkp/'
 RECORD = 'coop.json'

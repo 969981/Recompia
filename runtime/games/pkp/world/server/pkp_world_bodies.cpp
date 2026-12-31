@@ -44,6 +44,7 @@ struct Seat {
     float target[3] = {}, heading = 0;
     bool idle = false;           // the player's own game counts it as standing idle
     uint8_t emote = 0;           // active emote id reported by the player's game
+    uint16_t held_item = 0;      // active held item id (kind 2) reported by the player's game
     // game thread
     uint32_t applied_gen = 0;    // the seating whose look / place / UUID were applied (slot 0) or whose body was made (1..3)
     unsigned uuid_stage = 0;     // the stage load and seating the UUID was written in
@@ -60,6 +61,7 @@ struct Seat {
     bool made = false;           // we made the player in this slot (and have not seen it go)
     unsigned spawns = 0;
     bool kept_for_grant = false;   // a freed body kept while strength::fenced (logged once)
+    uint16_t applied_held_item = 0;
 };
 std::array<Seat, players::kSlots> g_seats;
 std::mutex g_mu;
@@ -264,7 +266,7 @@ void on_travel() {
     NXLOG_I(kTag, "bodies: area travel: %u bodies' targets and every seating's place forgotten (they name the old area)", n);
 }
 
-void drive(unsigned pm_slot, const float pos[3], float heading, bool idle, uint8_t emote) {
+void drive(unsigned pm_slot, const float pos[3], float heading, bool idle, uint8_t emote, uint16_t held_item) {
     if (pm_slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
     Seat& s = g_seats[pm_slot];
@@ -272,6 +274,7 @@ void drive(unsigned pm_slot, const float pos[3], float heading, bool idle, uint8
     s.heading = heading;
     s.idle = idle;
     s.emote = emote;
+    s.held_item = held_item;
     s.have_target = s.target_new = true;
 }
 
@@ -325,6 +328,24 @@ void sync_room(::Ctx* c, unsigned slot, uint64_t ch, const float pos[3]) {
     NXLOG_I(kTag, "bodies: PM slot %u room state %u -> %u", slot, unsigned(cur), room);
 }
 
+// Mirrors the player's held item (kind 2) onto the server body so follower AI (e.g. Dowsing Machine readiness in f_710042ad08) sees it.
+void sync_held_item(unsigned slot, Seat& s, uint64_t ch, uint16_t held_item) {
+    if constexpr (L::kPlayerHeldItemId == 0) return;
+    if (!guest::ok(ch + L::kPlayerHeldItemId, 0x10)) return;
+    if (held_item == s.applied_held_item && (held_item == 0 || guest::rd<uint16_t>(ch + L::kPlayerHeldItemId) == held_item)) return;
+    const uint8_t flags = guest::rd<uint8_t>(ch + L::kPlayerHeldFlags);
+    if (held_item != 0) {
+        guest::wr<uint16_t>(ch + L::kPlayerHeldItemId, held_item);
+        guest::wr<uint8_t>(ch + L::kPlayerHeldState, 0);
+        guest::wr<uint8_t>(ch + L::kPlayerHeldFlags, static_cast<uint8_t>(flags | 0x08u));
+    } else if (s.applied_held_item != 0) {
+        guest::wr<uint16_t>(ch + L::kPlayerHeldItemId, 0);
+        guest::wr<uint8_t>(ch + L::kPlayerHeldFlags, static_cast<uint8_t>(flags & ~0x08u));
+    }
+    NXLOG_I(kTag, "bodies: PM slot %u held item %u -> %u", slot, s.applied_held_item, held_item);
+    s.applied_held_item = held_item;
+}
+
 // Game thread: each seated body to its player's newest position.
 void apply_targets(::Ctx* c) {
     for (unsigned i = 0; i < players::kSlots; ++i) {
@@ -332,6 +353,7 @@ void apply_targets(::Ctx* c) {
         float t[3], h;
         bool fresh, idle;
         uint8_t emote = 0;
+        uint16_t held_item = 0;
         {
             std::lock_guard<std::mutex> lk(g_mu);
             if (!s.have_target || !s.want || s.applied_gen != s.gen) continue;
@@ -339,6 +361,7 @@ void apply_targets(::Ctx* c) {
             h = s.heading;
             idle = s.idle;
             emote = s.emote;
+            held_item = s.held_item;
             fresh = s.target_new;
             s.target_new = false;
         }
@@ -348,6 +371,7 @@ void apply_targets(::Ctx* c) {
             NXLOG_I(kTag, "bodies: PM slot %u emote %u -> %u", i, players::emote(ch), emote);
             players::set_emote(ch, emote);
         }
+        sync_held_item(i, s, ch, held_item);
         sync_room(c, i, ch, t);
         if (i == 0) {   // the server's own body has a movement controller: warp on a new position, and watch for server-logic drift
             float p[4] = {};

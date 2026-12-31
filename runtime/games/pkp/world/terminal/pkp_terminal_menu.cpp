@@ -174,7 +174,7 @@ int on_claim(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
-uint32_t ask_stamp(proto::StampAction action) {
+uint32_t ask_stamp(proto::StampAction action, uint32_t place = 0) {
     std::array<uint8_t, L::kStampCurrentSize> card{};
     guest::read(guest::deref(g_base + L::kSaveRoot) + L::kStampCurrent, card.data(), card.size());
     proto::Intent in;
@@ -182,10 +182,11 @@ uint32_t ask_stamp(proto::StampAction action) {
     in.menu[0] = static_cast<uint32_t>(action);
     in.menu[1] = card[0] | card[1] << 8 | card[2] << 16 | uint32_t{card[3]} << 24;
     in.menu[2] = card[4];
+    in.menu[3] = place;
     const uint32_t seq = input::queue_intent(in);
-    NXLOG_I(kTag, "menu: stamp card: %s %u asked of the server, card here %u %u %u %u %u",
+    NXLOG_I(kTag, "menu: stamp card: %s %u asked of the server, card here %u %u %u %u %u (place %u)",
             action == proto::StampAction::Press ? "a stamp" : action == proto::StampAction::Exchange ? "the exchange" : "a new card", seq, card[0], card[1],
-            card[2], card[3], card[4]);
+            card[2], card[3], card[4], place);
     return seq;
 }
 
@@ -196,7 +197,8 @@ void release_stamp(::Ctx* c, uint32_t result) {
 
 // kStampPress(rally, place): the screen shows that it waits before it calls this, and goes on when kStampAnswer was called.
 int on_stamp(::Ctx* c, uint64_t, void*) {
-    if (tunnel::active() && !g_stamp.seq) g_stamp = {ask_stamp(proto::StampAction::Press), qpc::now_ns()};
+    const uint32_t place = static_cast<uint32_t>(c->x[1]);
+    if (tunnel::active() && !g_stamp.seq) g_stamp = {ask_stamp(proto::StampAction::Press, place), qpc::now_ns()};
     else if (!g_stamp.seq) release_stamp(c, L::kStampFailed);
     return 1;
 }

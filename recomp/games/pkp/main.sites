@@ -532,6 +532,7 @@ midhook 0x7100139158
 midhook 0x710013915c
 entryhook 0x7100139620
 entryhook 0x7100139700
+entryhook 0x710013a264
 entryhook 0x710013a334
 entryhook 0x710013ad6c
 midhook 0x710013c018

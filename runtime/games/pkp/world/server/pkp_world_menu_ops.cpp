@@ -178,17 +178,37 @@ bool stamp(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* why, u
     switch (static_cast<proto::StampAction>(in.menu[0])) {
         case proto::StampAction::Press: {
             guest::wr<uint32_t>(sp + 0x80, 0);
-            if (!(guest::call(c, base + L::kStampCheck, rally, sp + 0x80, 0, 0, 0, sp) & 1)) {
-                *value = guest::rd<uint32_t>(sp + 0x80);
+            const bool can = (guest::call(c, base + L::kStampCheck, rally, sp + 0x80, 0, 0, 0, sp) & 1) != 0;
+            const uint32_t reason = guest::rd<uint32_t>(sp + 0x80);
+            if (!can && reason != 1) {
+                *value = reason;
                 *why = "the game says no, reason " + std::to_string(*value) + ", card " + text(card);
                 return false;
             }
-            // The next empty place on this card: another player may have stamped since this one looked.
-            if (!(guest::call(c, base + L::kStampNextPlace, 0, sp + 0x80, 0, 0, 0, sp) & 1)) {
-                *why = "no empty place, card " + text(card);
-                return false;
+            uint32_t place = 0;
+            if (can) {
+                // The next empty place on this card: another player may have stamped since this one looked.
+                if (!(guest::call(c, base + L::kStampNextPlace, 0, sp + 0x80, 0, 0, 0, sp) & 1)) {
+                    *why = "no empty place, card " + text(card);
+                    return false;
+                }
+                place = guest::rd<uint32_t>(sp + 0x80);
+            } else {
+                // Full card (reason 1): the game's own kStampPress replaces the player's chosen place (0..4).
+                // Refuse if the player had not seen a full card (another player filled the last slot since).
+                const std::array<uint8_t, L::kStampCurrentSize> seen = {
+                    static_cast<uint8_t>(in.menu[1]), static_cast<uint8_t>(in.menu[1] >> 8), static_cast<uint8_t>(in.menu[1] >> 16),
+                    static_cast<uint8_t>(in.menu[1] >> 24), static_cast<uint8_t>(in.menu[2])};
+                bool seen_full = true;
+                for (const uint8_t s : seen) seen_full = seen_full && s >= 1 && s <= L::kStampKinds;
+                place = in.menu[3];
+                if (!seen_full || place >= L::kStampCurrentSize) {
+                    *value = reason;
+                    *why = "full card replace refused (seen " + text(seen) + ", place " + std::to_string(place) + "), card " + text(card);
+                    return false;
+                }
             }
-            guest::call(c, base + L::kStampPress, rally, guest::rd<uint32_t>(sp + 0x80), 0, 0, 0, sp);
+            guest::call(c, base + L::kStampPress, rally, place, 0, 0, 0, sp);
             break;
         }
         case proto::StampAction::Exchange: {
@@ -225,7 +245,13 @@ bool stamp(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* why, u
     }
     guest::read(root + L::kStampCurrent, now.data(), now.size());
     *why += "card " + text(card) + " -> " + text(now);
-    if (static_cast<proto::StampAction>(in.menu[0]) == proto::StampAction::NewCard || now != card) return true;
+    const auto action = static_cast<proto::StampAction>(in.menu[0]);
+    if (action == proto::StampAction::NewCard || now != card) return true;
+    if (action == proto::StampAction::Press) {
+        // Replacing a full-card slot with today's same stamp kind leaves the 5 bytes equal while still marking the player stamped today (reason 3).
+        guest::wr<uint32_t>(sp + 0x80, 0);
+        if (!(guest::call(c, base + L::kStampCheck, rally, sp + 0x80, 0, 0, 0, sp) & 1) && guest::rd<uint32_t>(sp + 0x80) == 3) return true;
+    }
     *why += "; the game left the card as it was; " + undo.put_back();
     return false;
 }

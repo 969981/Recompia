@@ -69,6 +69,9 @@ v = lift.v
 if lift.version == 300:
     # The break of a relic that a first hit has loosened. Only traced in 3.0.0.
     lift.moved.append((0xa4a090, 0xa4a368, 0xa4a090))
+    # What Water Gun fills: the bathtub, the water basin and their sibling, each its callback and the step it asks.
+    lift.moved += [(first, last, first) for first, last in ((0x826220, 0x826744), (0x827f9c, 0x827fc4), (0x865bc0, 0x866058),
+                                                            (0x866b7c, 0x866ba8), (0x8e13dc, 0x8e18dc), (0x8e2654, 0x8e26e0))]
 
 # The visitor's role is decided at two sites. Without them the edits below would let the host's part of the game run here.
 lift.once(0x276c88, "nx_site_midhook(c, 0x7100276c98ULL)")
@@ -315,6 +318,27 @@ if lift.version == 300:
     for lr, writer in (("7f7ef0", "f_71001b4420(c);"), ("7f7fa4", "f_7100149d80(c);")):
         lift.change(0x7f7b80, writer, "{ const bool own = pkp_queued_begin(c, x29 - 16); " + writer + " pkp_queued_end(c, own); }",
                     line=f"x30 = 0x7100{lr}ULL;")
+    # Bathtub (0x827f9c -> 0x826220), water basin (0x866b7c -> 0x865bc0) and their fill-with-water sibling (0x8e2654 -> 0x8e13dc)
+    # ask for SyncPartsActivate with desired=1, then return on a visitor. Skip the local flag write, host-only effects and local
+    # event notice when probing so the server's activation stream drives the fill for everyone.
+    for cb, helper, cb_call, cb_end, store_ctx, store_line, send_lr, helper_end in (
+        (0x827f9c, 0x826220, "x30 = 0x7100827fc4ULL;", "x31 = c->x[31]; {  uint64_t a = x31 + (uint64_t)32LL;",
+         "if (((x21 >> 0) & 1) == 0) goto L_710082658c;\n  x8 = (uint32_t)(0x1ULL);\n  x0 = (uint64_t)(0ULL | x22);\n  ",
+         "{  uint64_t a = x19 + 68ULL; wr8(a, (uint32_t)x8);  }", "x30 = 0x7100826454ULL;", "L_7100826744"),
+        (0x866b7c, 0x865bc0, "x30 = 0x7100866ba8ULL;", "x31 = c->x[31]; {  uint64_t a = x31 + (uint64_t)48LL;",
+         "x21 = c->x[21]; if (((x21 >> 0) & 1) == 0) goto L_7100865ea8;\n  x8 = (uint32_t)(0x1ULL);\n  x0 = (uint64_t)(0ULL | x22);\n  ",
+         "x19 = c->x[19]; {  uint64_t a = x19 + 40ULL; wr8(a, (uint32_t)x8);  }", "x30 = 0x7100865de8ULL;", "L_7100866058"),
+        (0x8e2654, 0x8e13dc, "x30 = 0x71008e2688ULL;", "L_71008e26e0:",
+         "L_71008e15ec: x8 = (uint32_t)(0x1ULL);\n  x0 = (uint64_t)(0ULL | x22);\n  ",
+         "x19 = c->x[19]; {  uint64_t a = x19 + 37ULL; wr8(a, (uint32_t)x8);  }", "x30 = 0x71008e1604ULL;", "L_71008e18dc"),
+    ):
+        other += f" && x8 != 0x7100{cb:06x}ULL"
+        lift.enter(cb, "\n  const bool probe = pkp_probe_water(c);")
+        lift.after(cb, cb_call, " if (probe) goto water_fill_done;")
+        lift.change(cb, cb_end, "water_fill_done:\n  " + cb_end)
+        lift.enter(helper, "\n  const bool probe = pkp_probe_water(c);")
+        lift.change(helper, store_ctx + store_line, store_ctx + "if (!probe) { " + store_line + " }")
+        lift.after(helper, send_lr, f" if (probe) goto {helper_end};")
 lift.change(0x39dd20, callback, "if (water && " + other + ") goto L_710039e79c; " + callback)
 # From there the worker goes on as it is: an object in the way passes the water to the ground below it, and is watered itself when that
 # ground takes none.
@@ -334,7 +358,7 @@ lift.after(0x7edd00, "x30 = 0x71007ee0a0ULL;", " if (probe) goto L_71007ee1e4;")
 
 # Enter only the visitor sender, with all original stage and record checks.
 gate = "x2 = c->x[2]; if (((x2 >> 0) & 1) == 0) goto L_710019373c;"
-lift.change(0x1936f8, gate, "if (probe && (x19 || c->x[2])) goto L_71001938a4;\n  " + gate)
+lift.change(0x1936f8, gate, "if (probe && ((x19 & ~1ULL) || c->x[2])) goto L_71001938a4;\n  " + gate)
 gate = "if (x8 == 0) goto L_710019375c;"
 lift.change(0x1936f8, gate, "if (probe) { if (!x8) goto L_71001938a4; goto L_7100193774; }\n  " + gate)
 lift.change(0x1936f8, "f_7100276c88(c);", "if (probe) c->x[0] = 1; else f_7100276c88(c);")

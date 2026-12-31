@@ -56,6 +56,7 @@ struct Whole {
 };
 constexpr std::array kWholes{
     Whole{L::kStoryCamera, "looks at the story target"},
+    Whole{L::kStoryMood, "meets the party mood in the area"},
     Whole{L::kStoryInYard, "stands in someone's area"},
     Whole{L::kStoryThingNear, "stands near a placed thing"},
     Whole{L::kStoryCreatureNear, "has a creature nearby"},
@@ -86,7 +87,7 @@ uint64_t g_base = 0;
 bool g_asking = false;                    // one of the game's functions is being asked again here
 std::map<Box, int> g_area;                // who was in it at the last look, -1 nobody
 std::map<std::pair<uint32_t, int>, int> g_near;   // creature data id and distance -> who was that near at the last look
-std::array<int, kWholes.size()> g_whole{-1, -1, -1, -1};
+std::array<int, kWholes.size()> g_whole{-1, -1, -1, -1, -1};
 std::array<int, kRequestNears.size()> g_request_near{-1, -1, -1};
 std::map<std::pair<uint32_t, uint32_t>, int> g_doing;       // condition and what it asks for -> who did it at the last look
 std::map<std::string, uint64_t> g_told;    // a question -> when its answer was last told in the log
@@ -418,7 +419,19 @@ int on_doing(::Ctx* c, uint64_t, void* user) {
         g_asking = false;
         if (yes && d.cond == L::kCondFollowed) who = story_followers::player_of(c, static_cast<uint16_t>(asked_for));
     }
-    if (tell(question)) tell_answer(question, who, yes && who < 0 ? " a creature of the story does, without a player" : " asked every player here and the story's own list");
+    if (tell(question)) {
+        std::string extra = yes && who < 0 ? " a creature of the story does, without a player" : " asked every player here and the story's own list";
+        if (d.cond == L::kCondLook) {
+            extra += " (forms:";
+            for (unsigned s = 0; s < players::kSlots; ++s) {
+                if (!g_arrived[s]) continue;
+                const proto::Anim a = entities::reported(s);
+                extra += " s" + std::to_string(s) + "=" + std::to_string(a.form);
+            }
+            extra += ")";
+        }
+        tell_answer(question, who, extra);
+    }
     note(g_doing.try_emplace({d.cond, asked_for}, -1).first->second, who, question);
     guest::wr<uint32_t>(out, yes);
     return 1;
@@ -581,6 +594,7 @@ extern "C" uint64_t pkp_resident_player(uint64_t own, uint64_t creature) {
     float at[3], to[4];
     if (!guest::read(creature + L::kPosition, at, sizeof at)) return own;
     uint64_t best = own;
+    unsigned best_slot = 0;
     float best_d2 = 0.f;
     for (unsigned slot = 1; slot < players::kSlots; ++slot) {
         const uint64_t body = g_arrived[slot] ? players::in_slot(g_base, slot) : 0;
@@ -588,7 +602,22 @@ extern "C" uint64_t pkp_resident_player(uint64_t own, uint64_t creature) {
         const float dx = to[0] - at[0], dy = to[1] - at[1], dz = to[2] - at[2], d2 = dx * dx + dy * dy + dz * dz;
         if (best != own && d2 >= best_d2) continue;
         best = body;
+        best_slot = slot;
         best_d2 = d2;
+    }
+    if (best != own) {
+        static std::atomic<unsigned> logged{0};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 16)
+            NXLOG_I(kTag, "story: resident AI picked slot %u (%.1f blocks away) instead of server body", best_slot,
+                    std::sqrt(best_d2) / 100.f);
+    }
+    // Tangrowth walks around the Pokémon Center of Rocky Ridges and never arrives (#1601): where it is and whom it goes by.
+    if (L::kResidentCharaField && guest::ok(creature + L::kResidentCharaField, 2) && guest::rd<uint16_t>(creature + L::kResidentCharaField) == 44) {
+        static std::atomic<uint64_t> last_ns{0};
+        uint64_t was = last_ns.load(std::memory_order_relaxed);
+        const uint64_t now = qpc::now_ns();
+        if (now - was >= 5'000'000'000ull && last_ns.compare_exchange_strong(was, now, std::memory_order_relaxed))
+            NXLOG_I(kTag, "story: Tangrowth at %.0f %.0f %.0f goes by slot %u, %.0f away", at[0], at[1], at[2], best_slot, std::sqrt(best_d2));
     }
     return best;
 }

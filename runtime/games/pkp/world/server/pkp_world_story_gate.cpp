@@ -82,10 +82,14 @@ int on_action(::Ctx* c, uint64_t, void*) {
 void no_leash() {
     const uint64_t gm = guest::deref(g_base + L::kGameState);
     const uint64_t gate = gm && guest::ok(gm + L::kGmStoryGateOff, 8) ? guest::rd<uint64_t>(gm + L::kGmStoryGateOff) : 0;
+    const uint64_t row = gate + L::kStoryLeash + L::kLeashRow;
     const uint64_t on = gate + L::kStoryLeash + L::kLeashOn;
-    if (!L::kStoryLeash || !gate || !guest::ok(on, 1) || !guest::rd<uint8_t>(on)) return;
+    if (!L::kStoryLeash || !gate || !guest::ok(row, 1) || !guest::ok(on, 1)) return;
+    const uint8_t was_row = guest::rd<uint8_t>(row), was_on = guest::rd<uint8_t>(on);
+    if (!was_row && !was_on) return;
+    guest::wr<uint8_t>(row, 0);
     guest::wr<uint8_t>(on, 0);
-    NXLOG_I(kTag, "story: players may go as far as they like: the game would keep the server's own body near the story's place");
+    NXLOG_I(kTag, "story: players may go as far as they like (play area row %u->0, leash %u->0)", unsigned(was_row), unsigned(was_on));
 }
 
 int on_tick(::Ctx*, uint64_t, void* user) {
