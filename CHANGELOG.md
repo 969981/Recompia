@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Report a bug** (F1): the empty line now says what helps ("In a few words: what happened, and where?"), and **Send** needs more than a letter or two.
+- **Linux on Apple silicon** (and any other PC with 16 KB memory pages): characters, menus and textures no longer break into wrong shapes and colors about half a minute after the start.
 
 ### Play in VR on Meta Quest 3
 
