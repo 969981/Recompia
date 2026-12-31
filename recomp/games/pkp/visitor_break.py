@@ -21,6 +21,8 @@ EDITED = (
           0x476708, 0x604ac0, 0x605378, 0x606700, 0x608700, 0x74d614, 0x77d814, 0x7edd00, 0x7ee5d4, 0xa99c70, 0xa9a9f0)
 
 EDITED += (0x852018,)   # the feather's Water Gun callback
+# What water fills: bathtub, water basin and their sibling, each with its callback and the helper that asks for the change.
+EDITED += (0x827f9c, 0x826220, 0x866b7c, 0x865bc0, 0x8e2654, 0x8e13dc)
 # Objects that water takes away or turns into another one, and the step that carries out what they asked for.
 EDITED += (0x7f7b80, 0x81f5e0)
 # The game's test whether a hit cell can break, for the log only.

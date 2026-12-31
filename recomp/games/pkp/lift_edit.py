@@ -133,7 +133,18 @@ class Lift:
             at = code.index('\n', last) + 1 if last >= 0 else 0
             self.text[name] = code[:at] + text + code[at:]
 
+    def declared(self, name):
+        """Every function of ours that the file calls has to be declared above its first call. Else only the compiler finds out, which
+        needs a whole Set up."""
+        text = self.text[name]
+        for function in sorted(set(re.findall(r'\bpkp_\w+(?=\()', text))):
+            first = re.search(r'\b%s\(' % function, text).start()
+            if not re.search(r'(?:\b(?:void|bool|int|unsigned|float|double|char|u?int\d+_t)|\*)\s*\Z', text[max(0, first - 40):first]):
+                self.stop('%s calls %s without a declaration: add the edited function to the list for top()' % (name, function))
+
     def save(self):
+        for name in self.text:
+            self.declared(name)
         changed = []
         for name, text in self.text.items():
             data = (text.replace('\n', '\r\n') if b'\r\n' in self.raw[name] else text).encode()
