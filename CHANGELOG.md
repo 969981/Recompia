@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.28.12
+
+**Update:** update the server and all co-op players together, then choose **Set up** once for co-op. Solo needs only **Update**. Shaders and saves are kept.
 
 ### Co-op
 
