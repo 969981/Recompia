@@ -1,11 +1,16 @@
 # Download totals for the README badges: counts the Windows and Linux files of every release (stable and Testing builds apart or
 # together, see .github/scripts/download-badges.sh) and publishes small JSON files that shields.io reads (an orphan `badges` branch
-# with one commit, replaced on every run).
+# with a normal commit for changed totals).
 # A release made by the release workflow does not start `release` workflows (GitHub does not chain runs started with its own token),
 # so this also follows the Release workflow finishing, and runs every six hours as a safety net.
 name: Download badges
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/download-badges.yml
+      - .github/scripts/download-badges.sh
   release:
     types: [published, deleted]
   workflow_run:
@@ -35,13 +40,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate | jq -s 'add // []' > releases.json
-          .github/scripts/download-badges.sh releases.json out
-      - name: Publish to the badges branch
+          bash .github/scripts/download-badges.sh releases.json out
+      - name: Check out existing badges branch
+        uses: actions/checkout@v4
+        with:
+          ref: badges
+          path: badges-tree
+      - name: Publish to the badges branch without rewriting history
+        shell: bash
         run: |
-          cd out
-          git init -q -b badges
+          set -euo pipefail
+          cp out/*.json badges-tree/
+          cd badges-tree
           git config user.name "github-actions"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .
-          git commit -q -m "Download totals"
-          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:badges
+          git add -- *.json
+          if git diff --cached --quiet; then
+            echo 'Download totals unchanged.'
+            exit 0
+          fi
+          git commit -m "Download totals"
+          git push origin HEAD:badges
