@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Temporal upscaling: the camera from the G-buffer uniform block, the input pass (motion vectors, depth and colour copies) and the
 // backend call (temporal.h).
+#include "extras/stereo.h"
 #include "extras/temporal.h"
 #include "extras/dlssg.h"
+#include "extras/framegen.h"
 #include "extras/fsr1_spatial.h"
+#include "extras/m4.h"
 
 #include <algorithm>
 #include <atomic>
@@ -29,48 +32,6 @@ constexpr uint32_t kMaxCameraWords = 256;   // a camera block longer than this (
 
 #include "extras/temporal_shaders.inc"
 
-// ---- 4x4 matrices, column-major (m[c * 4 + r]), column vectors ------------------------------------------------------------------
-struct M4 {
-    double m[16] = {};
-    double& at(int r, int c) { return m[c * 4 + r]; }
-    double at(int r, int c) const { return m[c * 4 + r]; }
-};
-M4 mul(const M4& a, const M4& b) {
-    M4 o;
-    for (int c = 0; c < 4; ++c)
-        for (int r = 0; r < 4; ++r) {
-            double s = 0;
-            for (int k = 0; k < 4; ++k) s += a.at(r, k) * b.at(k, c);
-            o.at(r, c) = s;
-        }
-    return o;
-}
-bool inverse(const M4& in, M4& out) {   // Gauss-Jordan with partial pivoting
-    double a[4][8];
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c) {
-            a[r][c] = in.at(r, c);
-            a[r][c + 4] = r == c ? 1.0 : 0.0;
-        }
-    for (int c = 0; c < 4; ++c) {
-        int p = c;
-        for (int r = c + 1; r < 4; ++r) if (std::fabs(a[r][c]) > std::fabs(a[p][c])) p = r;
-        if (std::fabs(a[p][c]) < 1e-300) return false;
-        if (p != c) for (int k = 0; k < 8; ++k) std::swap(a[p][k], a[c][k]);
-        const double d = a[c][c];
-        for (int k = 0; k < 8; ++k) a[c][k] /= d;
-        for (int r = 0; r < 4; ++r) {
-            if (r == c) continue;
-            const double f = a[r][c];
-            if (f != 0.0) for (int k = 0; k < 8; ++k) a[r][k] -= f * a[c][k];
-        }
-    }
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c) out.at(r, c) = a[r][c + 4];
-    return true;
-}
-void to_float(const M4& a, float* out) { for (int i = 0; i < 16; ++i) out[i] = static_cast<float>(a.m[i]); }
-
 // The camera of one frame, from the game's camera block in the G-buffer pass (game::CameraBlock, see temporal.h).
 struct Camera {
     M4 vpj, vpu, view, proj_u;
@@ -81,6 +42,14 @@ struct Camera {
     double p22 = 0, p23 = 0, p32 = -1;
     double fwd[3] = {}, pos[3] = {}, right[3] = {}, up[3] = {};
 };
+
+stereo::Camera stereo_camera(const Camera& c) {
+    stereo::Camera o;
+    for (int i = 0; i < 3; ++i) o.pos[i] = c.pos[i], o.right[i] = c.right[i], o.up[i] = c.up[i], o.fwd[i] = c.fwd[i];
+    o.tan[0] = 1.0 / std::fabs(c.proj_u.at(0, 0)), o.tan[1] = 1.0 / std::fabs(c.proj_u.at(1, 1));
+    o.jitter[0] = c.jit[0] * 0.5, o.jitter[1] = c.jit[1] * (c.proj_u.at(1, 1) > 0 ? -0.5 : 0.5);
+    return o;
+}
 
 // The block's length in words, every one of them a finite float: the view-projection and the view matrix and whatever lies before them.
 uint32_t camera_words(const game::CameraBlock& cb) { return std::max(cb.view_proj, cb.view) + 16; }
@@ -446,6 +415,43 @@ void temporal_drop_camera() {
     s.have_cam = false;
 }
 
+bool temporal_camera_wanted(bool headset) { return (headset || upscale_temporal() || framegen::wanted()) && temporal_camera_block(); }
+
+void temporal_camera_only(void* gfx_device, VkCommandBuffer cb, VkImageView depth, VkImageLayout depth_layout, VkExtent2D render, bool depth_neg_one) {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    if (!s.have_cam) return;
+    const Camera cur = s.cam;
+    s.have_cam = false;
+    if (!gfx_device || !depth || !render.width || !render.height) return;
+    const auto now = std::chrono::steady_clock::now();
+    const double ms = s.have_prev ? std::chrono::duration<double, std::milli>(now - s.last_eval).count() : 1e9;
+    bool reset = !s.have_prev || ms > 250.0;   // the same cuts as the temporal pass: menus and loading, a turn, a teleport
+    if (s.have_prev) {
+        const double dot = cur.fwd[0] * s.prev.fwd[0] + cur.fwd[1] * s.prev.fwd[1] + cur.fwd[2] * s.prev.fwd[2];
+        const double dx = cur.pos[0] - s.prev.pos[0], dy = cur.pos[1] - s.prev.pos[1], dz = cur.pos[2] - s.prev.pos[2];
+        const game::CameraBlock& block = *temporal_camera_block();
+        const double lim = std::max(block.cut_min, ms * block.cut_per_ms);
+        if (dot < 0.9 || dx * dx + dy * dy + dz * dz > lim * lim) reset = true;
+    }
+    const Camera& prev = reset ? cur : s.prev;
+    M4 inv_cur;
+    if (inverse(cur.vpu, inv_cur)) {
+        float reproj[16];
+        to_float(mul(prev.vpu, inv_cur), reproj);
+        const float jitter[2] = {0.0f, 0.0f};   // no temporal upscaler: the camera is not jittered
+        const float zmap[2] = {depth_neg_one ? 2.0f : 1.0f, depth_neg_one ? -1.0f : 0.0f};
+        const double a32 = std::fabs(cur.p32);
+        const float ab[2] = {static_cast<float>(cur.p22 * cur.zsgn / a32), static_cast<float>(cur.p23 / a32)};
+        stereo::scene(*static_cast<gfx::Device*>(gfx_device), cb, depth, depth_layout, render, zmap, ab, stereo_camera(cur));
+        const bool inverted = (cur.p22 * cur.zsgn + cur.p23) / a32 > (cur.p22 * cur.zsgn * 1000.0 + cur.p23) / (a32 * 1000.0);
+        if (framegen::wanted()) framegen::scene(*static_cast<gfx::Device*>(gfx_device), cb, depth, depth_layout, render, reproj, jitter, zmap, inverted, reset);
+    }
+    s.prev = cur;
+    s.have_prev = true;
+    s.last_eval = now;
+}
+
 bool temporal_camera_ready() {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
@@ -597,6 +603,12 @@ VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView 
     pc.size[1] = static_cast<float>(render.height);
     pc.zmap[0] = depth_neg_one ? 2.0f : 1.0f;
     pc.zmap[1] = depth_neg_one ? -1.0f : 0.0f;
+    {   // frame generation: the depth moved forward half a frame along this camera motion (extras/framegen.h)
+        const double ndc_near = (cur.p22 * cur.zsgn + cur.p23) / std::fabs(cur.p32), ndc_far = (cur.p22 * cur.zsgn * 1000.0 + cur.p23) / (std::fabs(cur.p32) * 1000.0);
+        framegen::scene(dev, cb, depth, depth_layout, render, pc.reproj, pc.jitter, pc.zmap, ndc_near > ndc_far, reset);
+        const float ab[2] = {static_cast<float>(cur.p22 * cur.zsgn / std::fabs(cur.p32)), static_cast<float>(cur.p23 / std::fabs(cur.p32))};
+        stereo::scene(dev, cb, depth, depth_layout, render, pc.zmap, ab, stereo_camera(cur));
+    }
     if (!fused) {
         for (Target* t : {&s.color, &s.depth, &s.motion}) {
             barrier(cb, t->img.image, t->ready ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED, any, rw, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,

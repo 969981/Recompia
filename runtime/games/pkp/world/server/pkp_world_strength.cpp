@@ -185,7 +185,7 @@ int carry_owner(::Ctx* c, uint64_t base, uint64_t world, uint32_t anchor, uint16
 }
 
 void on_seat(unsigned slot) {
-    if (slot < 1 || slot > 3) return;
+    if (slot >= players::kSlots) return;
     State& s = st();
     if (fenced(slot))   // the session layer refuses fenced seats; only a live carry's own stream renewal lands here
         NXLOG_I(kTag, "server strength: slot %u seated while fenced (grant=%d in_flight=%d quarantined=%d)", slot,
@@ -197,7 +197,7 @@ void on_seat(unsigned slot) {
 }
 
 void on_unseat(unsigned slot, bool departed) {
-    if (slot < 1 || slot > 3) return;
+    if (slot >= players::kSlots) return;
     State& s = st();
     std::lock_guard lock(s.mu);
     s.seated[slot] = false;
@@ -213,20 +213,20 @@ void on_unseat(unsigned slot, bool departed) {
 }
 
 void begin_request(unsigned slot, uint64_t epoch) {
-    if (slot < 1 || slot > 3) return;
+    if (slot >= players::kSlots) return;
     State& s = st();
     s.inflight_epoch[slot] = epoch;
     s.inflight.fetch_or(bit(slot), std::memory_order_acq_rel);
 }
 
 void end_request(unsigned slot) {
-    if (slot < 1 || slot > 3) return;
+    if (slot >= players::kSlots) return;
     st().inflight.fetch_and(static_cast<uint8_t>(~bit(slot)), std::memory_order_acq_rel);
 }
 
 int after_request(::Ctx* c, uint64_t base, unsigned slot, uint8_t mode, uint32_t anchor, uint32_t dest, uint16_t part, bool admitted,
                   bool host_active) {
-    if (slot < 1 || slot > 3) return -1;
+    if (slot >= players::kSlots) return -1;
     if (quarantined(slot)) return -1;   // terminal: never polled again
     State& s = st();
     const uint64_t world = cells::world(base);
@@ -274,7 +274,7 @@ int after_request(::Ctx* c, uint64_t base, unsigned slot, uint8_t mode, uint32_t
 }
 
 bool grant_of(unsigned slot, GrantRef* out) {
-    if (slot < 1 || slot > 3 || !out) return false;
+    if (slot >= players::kSlots || !out) return false;
     const Grant& g = st().grants[slot];
     *out = {g.world, g.actor, g.anchor, g.part};
     return g.world != 0;
@@ -283,7 +283,7 @@ bool grant_of(unsigned slot, GrantRef* out) {
 bool move_permitted(::Ctx* c, uint64_t base, unsigned slot, uint64_t epoch, uint32_t source, uint16_t part,
                        uint32_t revision, const char** why) {
     *why = nullptr;
-    if (slot < 1 || slot > 3 || quarantined(slot)) return (*why = "seat out of range or quarantined"), false;
+    if (slot >= players::kSlots || quarantined(slot)) return (*why = "seat out of range or quarantined"), false;
     if (!L::kChunkLoadedQuery) return (*why = "chunk query unmapped for this build"), false;
     const Grant& g = st().grants[slot];
     const uint64_t world = cells::world(base);
@@ -320,7 +320,7 @@ bool move_permitted(::Ctx* c, uint64_t base, unsigned slot, uint64_t epoch, uint
 
 bool take_drop(unsigned* slot, const char** why) {
     State& s = st();
-    for (unsigned i = 1; i <= 3; ++i) {
+    for (unsigned i = 0; i < players::kSlots; ++i) {
         if (!(s.drop.fetch_and(static_cast<uint8_t>(~bit(i)), std::memory_order_acq_rel) & bit(i))) continue;
         *slot = i;
         *why = s.drop_why[i].load(std::memory_order_acquire);
@@ -336,7 +336,7 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up, bool host_active) {
     s.was_up = stage_up;
     const uint8_t open = static_cast<uint8_t>(s.granted.load(std::memory_order_acquire) & ~s.quarantine.load(std::memory_order_acquire));
     if (!open) return;
-    for (unsigned slot = 1; slot <= 3; ++slot) {
+    for (unsigned slot = 0; slot < players::kSlots; ++slot) {
         if (!(open & bit(slot))) continue;
         Grant& g = s.grants[slot];
         bool seated = false, departed = false;
@@ -406,7 +406,7 @@ bool quarantined(unsigned slot) {
 void stop() {
     State& s = st();
     // Server stop tears down the original world: the only end for an unverified or quarantined grant.
-    for (unsigned slot = 1; slot <= 3; ++slot)
+    for (unsigned slot = 0; slot < players::kSlots; ++slot)
         if (s.grants[slot].world)
             NXLOG_W(kTag, "server strength: grant slot=%u anchor=%08x part=%u ends with the server stop (tried=%d quarantined=%d)", slot,
                     s.grants[slot].anchor, s.grants[slot].part, int(s.grants[slot].departure_tried), int(quarantined(slot)));

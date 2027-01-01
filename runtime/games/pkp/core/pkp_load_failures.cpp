@@ -111,7 +111,6 @@ std::string report() {
 }
 
 void install(const FeatureInstall& in) {
-    if constexpr (kGameBuild != 300) return;
     g_base = in.base;
     in.hooks.add_mid(in.base + kCreateFailed, &hook_create_failed);
     in.hooks.add_mid(in.base + kLoadFailedA, &hook_load_failed_a);
@@ -128,7 +127,6 @@ void remove() {
 }  // namespace
 
 bool loading_stopped(uint64_t base) {
-    if constexpr (kGameBuild != 300) return false;
     const uint64_t manager = base ? guest::deref(base + kManager) : 0;
     return manager && (state_of(manager) & kStopped) != 0;
 }

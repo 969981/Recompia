@@ -53,6 +53,17 @@ void show(::Ctx* c, uint64_t base, const proto::Cue& cue) {
         NXLOG_I(kTag, "story: hint %u %s", unsigned(cue.id), on ? (cue.actor_id ? "shown for a while" : "shown until it is taken away") : "taken away");
         return;
     }
+    // The ordinary find's item-get event normally gives the reward and asks for the toast in its end callback.
+    // The server already gave it. Keep the event's presentation and the one confirmed toast below.
+    if (L::kFindPresent && cue.kind == proto::CueKind::ItemGot && cue.at[1] >= 1 && cue.at[1] <= L::kFindRows) {
+        const auto row = static_cast<unsigned>(cue.at[1]) - 1;
+        const uint64_t sp = guest::scratch(c), detail = sp + 0x10;
+        guest::wr<uint32_t>(detail, 1);
+        guest::wr<uint32_t>(detail + 4, row);
+        guest::wr<uint16_t>(detail + 8, 0);
+        guest::call_n<8>(c, base + L::kFindPresent, {0, cue.id, cue.actor_id, L::kFindNoCallback, detail, L::kFindPresentSource, 0, 0xff}, sp);
+        NXLOG_I(kTag, "daily finds: offered item-get event for find %u (item %u x%u), no grant callback", row, unsigned(cue.id), unsigned(cue.actor_id));
+    }
     guest::call(c, base + L::kPickupToast, 0, cue.id, cue.actor_id, cue.at[0] != 0 ? 1 : 0);
     NXLOG_I(kTag, "story: got item %u x%u%s, the game's pickup message is asked for", unsigned(cue.id), unsigned(cue.actor_id), cue.at[0] != 0 ? " (new)" : "");
 }

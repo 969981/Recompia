@@ -499,7 +499,7 @@ void TerminalClient::send_position(double now_s) {
     if (now_s - pos_s_ < 1.0 / kPositionHz) return;
     proto::Position p;
     bool air = false, idle = false;
-    if (!wc::replica::own_position(p.pos, &p.heading, &air, &idle, &p.anim, &p.hand_item)) return;
+    if (!wc::replica::own_position(p.pos, &p.heading, &air, &idle, &p.anim, &p.hand_item, &p.emote)) return;
     pos_s_ = now_s;
     p.seq = ++pos_seq_;
     const bool placed = wc::own_player::placed() && !wc::own_player::hazard_active();
@@ -533,6 +533,8 @@ void TerminalClient::send_replies() {
     for (const proto::Intent& in : input::take_intents()) {
         const std::vector<uint8_t> body = proto::encode(in);
         const bool queued = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Intent, body.data(), body.size()));
+        if (in.type == proto::IntentType::StoryNotice)
+            NXLOG_I(kTag, "story trace seq=%u %s kind=%u", in.seq, queued ? "send" : "drop link rejected", in.menu[0]);
         trace::command(trace::client, queued ? "link-queued" : "link-rejected", in);
         if (in.type == proto::IntentType::Place) {
             // Log the actual serialized payload separately from the intercepted writer arguments.

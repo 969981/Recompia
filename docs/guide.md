@@ -4,18 +4,38 @@ Everything about Recompia that is not on the [front page](../README.md): what it
 common problems and where your files are.
 
 > [!WARNING]
-> **Game version 3.0.0 is now the main version. Support for 2.0.1a is limited and will end.** From release 0.25.0, Recompia is built for game update 3.0.0. A 2.0.1a dump still works for now, but it stays as it is today: new features and fixes are made for 3.0.0 only, and a future release will stop supporting 2.0.1a. Dump update 3.0.0 when you can: the launcher asks for the 3.0.0 files and builds the game from them (only the shaders the update changed are translated, your saves are kept).
+> **Recompia needs game version 3.0.0.** Release 0.28.10 was the last one that runs 2.0.1a: to stay on 2.0.1a, do not update Recompia. To move on, dump update 3.0.0 first and then update Recompia: the launcher asks for the 3.0.0 files and builds the game from them. Your saves and co-op worlds are kept.
+
+## The launcher at a glance
+
+The launcher holds **Recompia**, **Zonith** and **Crest** in one window. **Games** at the top left shows all three; press a game's name in the top bar to open its page.
+
+| Where | What you find there |
+|---|---|
+| **Overview** | What is new, your last backup, achievements and play time. Setup and updates show their progress here. **Versions** opens the update channel and older versions. |
+| **Mods** | Your mods, **Browse mods**, and the **Built-in extras** (camera aim, sort button, storage box tabs and more). |
+| **Saves** | Profiles, backups, the save editor, the save folder and importing a save. |
+| **Settings** | **Display**, **Graphics**, **Audio**, **Controls** and **Files**. Your game files, repair, the setup log and the game language are under **Files**. |
+| **Solo** / **Co-op** | The switch next to **Play**. **Co-op** shows your worlds, and the **Link Play** button. |
+| Magnifying glass | Searches games, settings, mods and actions. Type "fullscreen", for example. |
+| Pulse line | **Activity**: what is running, and what happened before. |
+| Gear | **Launcher settings**: language, updates, account, Steam, bug reports and Discord. |
+
+Zonith and Crest have an **Overview** and **Settings**, with their own **Play** and **Update**.
+
+- **Your own pictures:** press the picture button at the top right of a game's page to change its background, card, logo and icon, from a file or from SteamGridDB.
+- **With a controller:** the buttons to use are shown along the bottom of the window.
 
 ## Features
 
 ### Play together (Link Play)
 - **Visit a friend's island, or invite them to yours**, on the same Wi-Fi or over the internet.
-- **Cross-play with players of the [parent project](https://github.com/xFractals/pokopia-native)**.
-- Set it up in the launcher's **Link Play** page. No files to edit.
+- **Cross-play with players of pokopia-native**.
+- Set it up in the launcher: switch to **Co-op** and press **Link Play**. No files to edit.
 - Step-by-step guide: [Playing together](#playing-together).
 
 ### Import your saves
-- **Already playing on Eden or Ryujinx?** One button in **Settings** finds your save and brings it over. Your emulator's copy isn't touched.
+- **Already playing on Eden or Ryujinx?** One button under **Saves** finds your save and brings it over. Your emulator's copy isn't touched.
 - **Got a save somewhere else?** Pick its folder (the one with `B00`, `G00` and `S00` inside).
 - **Your current save is never deleted.** It's kept as a backup folder first.
 - If a save can't be written (a full disk, OneDrive or antivirus holding the file), your last good save is kept and the game tells you.
@@ -24,9 +44,12 @@ common problems and where your files are.
 - **Use your dump as it comes:** a folder (with `base` and `updates`) or a single `.nup` or `.nx` file.
 - **Clear messages if something is wrong with your dump:** the wrong game version, a missing update, or files damaged while copying. The launcher tells you what to do.
 - **Checks before it starts:** enough disk space, a working graphics driver, enough memory.
-- **Use fewer cores** keeps your PC usable while it builds. You can pause and carry on later.
+- **Slower, keeps the PC usable** does what it says while the game is built. You can pause and carry on later.
+- **Quick Start (experimental)** is available during desktop setup and in **Launcher settings > General**. Leave it off for the smoothest first session. Turn it on to prepare the opening and commonly used shaders first. **Overview** shows the percentage of the full shader list processed. The game can pause briefly the first time it needs a new effect.
+- Background translation slows down when frames take longer. Closing the game keeps completed work for your next session. With packed storage, new files take extra space until the game closes and the launcher packs them. To finish everything before playing, turn off Quick Start and press **Set up**. Finished shader caches stay valid.
+- **Play when it's done** starts the game after setup or an update, with a countdown you can cancel.
 - **Updates are quick:** only the parts that changed are rebuilt.
-- The launcher tells you when a new version is out.
+- The launcher tells you when a new version is out, also while it is open, and sends a notification when a long setup or update is finished.
 
 ### Controls
 - **Any controller:** Xbox, PlayStation, Switch Pro and more, with rumble and motion. Buttons follow the Switch layout by default.
@@ -51,8 +74,8 @@ common problems and where your files are.
 - Set up and play: see [Android](#android).
 
 ### Graphics
-- **Play at any resolution**, 4K and above. Lower **Render scale** if it runs slowly.
-- **Quality presets** (Switch 2, High, Ultra) set how far you can see and how sharp textures are.
+- **Play at any resolution**, 4K and above. Lower **Render resolution** (**Settings > Display**) if it runs slowly.
+- **Quality presets** (Switch 2, High, Ultra and more) set how far you can see and how sharp textures are. A preset for a handheld can also set the render resolution or the frame rate limit: the launcher then says so and offers **Undo**.
 - **HDR** on HDR screens.
 - **Window, borderless or full screen.** Choose the monitor, cap the frame rate, show an FPS counter. Alt+Enter switches modes while playing.
 - **Upscalers:** FSR 1 and NVIDIA Image Scaling work.
@@ -81,7 +104,7 @@ Nothing runs through Proton or Wine: the launcher, the game, the shader translat
 
 If `Recompia.AppImage` does not start on a system without FUSE, run `./Recompia.AppImage --appimage-extract-and-run`.
 
-To start from Steam (Game Mode on the Deck): add the launcher to Steam, either in the launcher's Settings (Steam, Add to Steam) or in Desktop Mode with **Add a Non-Steam Game**, picking `Recompia.AppImage` and leaving the launch options empty. The shortcut opens the launcher, which checks for updates; then press Play. More detail, and what was tested, in [launcher/README.md](../launcher/README.md#linux-steamos-the-steam-deck-bazzite-other-distributions).
+To start from Steam (Game Mode on the Deck): add the launcher to Steam, either in the launcher (the gear, **Steam**, **Add to Steam**) or in Desktop Mode with **Add a Non-Steam Game**, picking `Recompia.AppImage` and leaving the launch options empty. The shortcut opens the launcher, which checks for updates; then press Play. More detail, and what was tested, in [launcher/README.md](../launcher/README.md#linux-steamos-the-steam-deck-bazzite-other-distributions).
 
 On NixOS (x86_64-linux), install and run Recompia through the Nix flake (nix run github:Dittobyte/Recompia, or add the flake to your system or Home Manager configuration) instead of the AppImage; updates are also managed with Nix rather than the launcher's updater. See [docs/nixos.md](nixos.md) for setup and development.
 
@@ -130,19 +153,23 @@ And on the **Performance** tab:
 
 ## Mods and translations
 
-You can layer a folder of replacement files (a text or texture mod, a translation) over the game without touching the game dump: **Settings > Game > Mods**, or `romfs_mod` under `[fs]` in `pkp.ini`. Nothing is bundled with this project; get a mod from its author.
+You can layer a folder of replacement files (a text or texture mod, a translation) over the game without touching the game dump: **Settings > Files > Replacement game files**, or `romfs_mod` under `[fs]` in `pkp.ini`. Nothing is bundled with this project; get a mod from its author.
 
 The folder you choose must look like the game's own `romfs`: the same files and folders, starting at the top level. Its files replace the game's files with the same path, folders are merged, and files that only the mod has are served as well.
 
 ```text
-MyMod/                       <- choose this folder in Settings > Game > Mods
+MyMod/                       <- choose this folder in Settings > Files > Replacement game files
 ├── LD_C0_R.BIN              <- same path as in the game's romfs
 ├── LI_C0_R.IDX
 └── motor_asset_re/
     └── ...
 ```
 
-If a download has an outer folder (for example `2.0.1/romfs/...`), choose the inner `romfs` folder, the one that contains `LD_C0_R.BIN`, not the outer one. If the folder level is wrong, `pkp.log` says that none of the mod's files replaces a game file. Mods that replace files containing shaders are not supported.
+If a download has an outer folder (for example `3.0.0/romfs/...`), choose the inner `romfs` folder, the one that contains `LD_C0_R.BIN`, not the outer one. If the folder level is wrong, `pkp.log` says that none of the mod's files replaces a game file. Mods that replace files containing shaders are not supported.
+
+### Modtopia mods on PC
+
+Open **Mods** in the launcher and press **Browse mods**, or put a `.pkmod` file, a mod folder or a zip into the mods folder (**Open mods folder**) and press **Reload**. Switch each mod on or off in the list. **Needs your OK** means that the mod runs code on your PC: read what it does before you allow it. If the game does not start with a mod, use **Settings > Files > Start without mods**.
 
 ### Modtopia mods on Android
 
@@ -164,23 +191,29 @@ The `mv` is needed because the template names every ARM Linux build `linux-arm64
 
 ### Mods e traduções (Português do Brasil)
 
-Você pode colocar uma pasta de arquivos de substituição (um mod de texto ou de texturas, uma tradução) por cima do jogo sem mexer no dump: **Settings > Game > Mods**, ou `romfs_mod` em `[fs]` no `pkp.ini`. Este projeto não inclui nenhum mod; peça ao autor do mod.
+Você pode colocar uma pasta de arquivos de substituição (um mod de texto ou de texturas, uma tradução) por cima do jogo sem mexer no dump: **Settings > Files > Replacement game files**, ou `romfs_mod` em `[fs]` no `pkp.ini`. Este projeto não inclui nenhum mod; peça ao autor do mod.
 
 A pasta escolhida precisa ter a mesma estrutura da pasta `romfs` do jogo: os mesmos arquivos e pastas, a partir do nível mais alto. Os arquivos dela substituem os arquivos do jogo com o mesmo caminho, as pastas são mescladas, e arquivos que só existem no mod também são usados.
 
-Se o download tiver uma pasta externa (por exemplo `2.0.1/romfs/...`), escolha a pasta `romfs` de dentro, a que contém `LD_C0_R.BIN`, e não a pasta externa. Se o nível da pasta estiver errado, o `pkp.log` avisa que nenhum arquivo do mod substitui um arquivo do jogo. Mods que substituem arquivos com shaders não são suportados.
+Se o download tiver uma pasta externa (por exemplo `3.0.0/romfs/...`), escolha a pasta `romfs` de dentro, a que contém `LD_C0_R.BIN`, e não a pasta externa. Se o nível da pasta estiver errado, o `pkp.log` avisa que nenhum arquivo do mod substitui um arquivo do jogo. Mods que substituem arquivos com shaders não são suportados.
 
 ## Updating from an older version
 
-Your saves, settings and shaders stay.
+Your saves, settings and shaders stay. The launcher looks for Recompia updates when it starts, about every half hour while it is open, and when you press **Refresh** on the **Versions** page.
 
-**From 0.7.5 on:** press **Update** on Home (or in Settings > About). The launcher downloads the new release, checks it, swaps its own files and restarts. When the release changes the game code, the launcher first builds the new game program (`pkp.exe`) next to the one you have, with the new release's own tools. That takes from a few minutes to an hour, depending on your PC, and you can keep playing the whole time: Home shows the progress, and the update installs once the game is closed. **Cancel** stops it until then and changes nothing; the next **Update** picks up where it stopped.
+**The launcher updates on its own,** from version 1.0.0 on. It looks for its own update when it starts and every 5 minutes. When there is one, the update icon at the top shows a dot: press it, then **Update**. That takes seconds, no game is built again, and Recompia stays as it is. Updating Recompia, or going back to an older version of it, leaves the launcher as it is.
+
+**From 0.7.5 on:** press **Update** next to **Play**. The launcher downloads the new release, checks it, swaps its own files, closes and opens again by itself. When the release changes the game code, the launcher first builds the new game program (`pkp.exe`) next to the one you have, with the new release's own tools. That takes from a few minutes to an hour, depending on your PC, and you can keep playing the whole time: the **Overview** shows the progress, and the update installs once the game is closed. **Cancel** stops it until then and changes nothing; the next **Update** picks up where it stopped.
 
 **From 0.7.0 or older:** download the new zip (Windows) or `Recompia-<version>-linux-x86_64.tar.gz` (Linux) from the [latest release](https://github.com/Dittobyte/Recompia/releases/latest), close the game and the launcher, and extract it over your install, into the same folder. It holds no saves, settings, shader cache or game files, so nothing of yours is replaced.
 
-**If Home shows Finish update after an update:** that release changed the game code and it could not be built before the update (an install that was extracted by hand, or an older version picked in Settings), so the launcher builds the game program (`pkp.exe`) again from your game files. It also happens when you skipped such a release earlier and update by hand later. This takes from a few minutes to an hour, depending on your PC, and your shaders and saves are kept. It is not the long first setup: shaders are only translated again when the release notes say so, and then only the ones that changed. The old `pkp.exe` stays until the new one is ready.
+**If you see Finish update after an update:** that release changed the game code and it could not be built before the update (an install that was extracted by hand, or an older version picked under **Versions**), so the launcher builds the game program (`pkp.exe`) again from your game files. It also happens when you skipped such a release earlier and update by hand later. This takes from a few minutes to an hour, depending on your PC, and your shaders and saves are kept. It is not the long first setup: shaders are only translated again when the release notes say so, and then only the ones that changed. The old `pkp.exe` stays until the new one is ready.
 
-Copy the `save` folder somewhere first if you want a backup. A save that a newer version wrote may not load in an older one.
+**If an update fails,** the launcher says why (no space, no connection, the game still running). Nothing of yours was changed: fix the reason and press **Update** again.
+
+**To go back to an older version:** open **Overview**, press **Versions**, then **Go back to this**. The launcher copies your save and settings to `rollback-backups` first. **Update channel** on the same page (Recompia's only, the launcher has none) switches between **Stable** and **Experimental**: see [Experimental builds](testing-builds.md).
+
+Press **Back up now** under **Saves** first if you want a backup. A save that a newer version wrote may not load in an older one.
 
 **Android:** download the new `Recompia-<version>-android-arm64.apk` from the [latest release](https://github.com/Dittobyte/Recompia/releases/latest) and install it over the app you have. Your saves, settings, shader cache and game files in `/sdcard/Recompia` stay. If Home then shows **Set up again**, press it: the new version brings new build tools or a new game interface, so the game is built again on the phone. Saves and shaders are kept.
 
@@ -189,15 +222,15 @@ Copy the `save` folder somewhere first if you want a backup. A save that a newer
 ## Playing together
 
 > [!NOTE]
-> **Link Play supports game update 3.0.0 from release 0.25.6.** The launcher's **Link Play** page and the Android app's Link Play settings are there again. Co-op (Recompia: Co-op, the World Server) is there again on Windows, as a beta: see [the World Servers guide](world-servers.md).
+> **Link Play supports game update 3.0.0 from release 0.25.6.** The launcher's **Link Play** page and the Android app's Link Play settings are there again. Co-op, where everybody plays the story in one world, is there on Windows as a beta: see [the World Servers guide](world-servers.md).
 
-Link Play puts several players on one island. Everyone in a session needs the same game version: **3.0.0** with 3.0.0, or 2.0.1a with 2.0.1a. Cross-play with players of the parent project works on game version **2.0.1** only, so it needs a 2.0.1a dump. Players on game 1.0.5 cannot join.
+Link Play puts several players on one island. Everyone in a session needs game version **3.0.0**. Cross-play with players of pokopia-native worked on game version 2.0.1 only, so it ended with release 0.28.10.
 
-**What changed.** Link Play now speaks the parent project's co-op protocol. It does not work with earlier Link Play builds of this port, so everyone updates to this release.
+**What changed.** Link Play now speaks pokopia-native's co-op protocol. It does not work with earlier Link Play builds of this port, so everyone updates to this release.
 
 **Each player needs their own save.** A copy of someone else's save cannot join its original.
 
-**Set it up.** In the launcher, open **Link Play** and pick one:
+**Set it up.** In the launcher, open Recompia, switch to **Co-op**, press **Link Play** and pick one under **Who can visit**:
 
 | Choice | Use it for |
 |---|---|
@@ -211,7 +244,7 @@ Changes apply the next time the game starts.
 
 **Same network.** Everyone picks **Same network**. Steam Deck and other Proton or Linux devices find hosts and are found too, on whatever network they are on. Cafe, hotel and guest Wi-Fi often keeps devices apart: there, play over the internet instead.
 
-**Over the internet.** Everyone picks **Internet**. Nothing to forward and no code to type: the launcher uses the project's public relay, and every room on it shows up in the game's **Visit a Friend** list. For a private room, say yes when the game asks to set a **Link Code**: only players who type it can join. Your own relay or a forwarded port are under **Advanced**; any co-op relay of the parent project works there too, and `Recompia --host` runs one on a server. **[The Link Play guide](link-play.md)** has the steps and what to check when it does not connect; [the full multiplayer page](multiplayer/README.md) has relays and ports. The relay does not encrypt the game's traffic.
+**Over the internet.** Everyone picks **Internet**. Nothing to forward and no code to type: the launcher uses the project's public relay, and every room on it shows up in the game's **Visit a Friend** list. For a private room, say yes when the game asks to set a **Link Code**: only players who type it can join. Your own relay or a forwarded port are under **Advanced**; any co-op relay of pokopia-native works there too, and `Recompia --host` runs one on a server. **[The Link Play guide](link-play.md)** has the steps and what to check when it does not connect; [the full multiplayer page](multiplayer/README.md) has relays and ports. The relay does not encrypt the game's traffic.
 
 **Ports and firewall.** The first time you host, Windows Firewall asks about `pkp.exe`: allow **Private networks**. Your network must be Private too (Settings, Network & internet, your connection, Network profile type: **Private**).
 
@@ -220,7 +253,7 @@ Changes apply the next time the game starts.
 | 47600 | the host | TCP and UDP |
 | 47610 | the relay | TCP, and UDP for the faster path |
 
-**Interact everywhere (experimental, off by default).** In the story areas the game puts visitors in Spectator Mode. **Interact everywhere** lets them use moves and items, pick up, place and build there. Every player needs the same switch, or the host is not listed.
+**Visitors can build everywhere (experimental, off by default).** In the story areas the game puts visitors in Spectator Mode. **Visitors can build everywhere** lets them use moves and items, pick up, place and build there. Every player needs the same switch, or the host is not listed.
 
 Link Play: joining and walking around together work. See [docs/multiplayer](multiplayer/README.md) for how it works and the `pkp.ini` keys.
 
@@ -228,22 +261,23 @@ Link Play: joining and walking around together work. See [docs/multiplayer](mult
 
 ## Common problems
 
-- **The window is black, or the game stutters a lot, on the first launch.** The game makes some shaders while it runs. The launcher translates the ones it has seen before every start and again after you quit, so the first runs are rough and later ones are better. Give it a minute and keep playing. If the setup stopped half way, open **Game files** and press **Set up** to continue. It keeps finished work.
+- **The window is black, or the game stutters a lot, on the first launch.** The game makes some shaders while it runs. The launcher translates the ones it has seen before every start and again after you quit, so the first runs are rough and later ones are better. Give it a minute and keep playing. If the setup stopped half way, open **Overview** and press **Continue setup**. It keeps finished work.
 - **Windows says "Smart App Control blocked" the launcher, the setup or the game.** Smart App Control only runs programs that are digitally signed or already known to Microsoft, and it has no **Run anyway** button. The game (`pkp.exe`) is compiled on your own PC during setup, so it can never carry a signature. Turn Smart App Control off: **Windows Security**, **App & browser control**, **Smart App Control settings**, **Off**. On some Windows 11 versions it cannot be turned back on without resetting Windows, so read Windows' own message before you confirm. Then run `Recompia.exe` again and press **Set up** if it stopped.
-- **The launcher says the game files are from an older version, or that the update is missing.** This release needs version 3.0.0 (2.0.1a still works, with limited support that will end). Dump the game again with the update installed. The base game alone is not enough.
-- **The launcher says it found no usable game files, or Set up says a file does not match.** Pick the folder that holds `base` and `updates` (for example `Game_v3.0.0`). Each needs `exefs` (`main`, `sdk`, `subsdk0`, `rtld`, `main.npdm`) and `romfs`. A file that does not match is damaged. Dump it again, or copy it again.
+- **The launcher says the game files are from an older version, or that the update is missing.** This release needs version 3.0.0. Dump the game again with the update installed. The base game alone is not enough.
+- **The launcher says it found no usable game files, or Set up says a file does not match.** Pick the folder that holds `base` and `updates` (for example `Game_v3.0.0`). Each needs `exefs` (`main`, `sdk`, `subsdk0`, `rtld`, `main.npdm`) and `romfs`. A file that does not match is damaged. Dump it again, or copy it again. You choose another folder with **Change** on the **Overview** during setup, or later under **Settings > Files**.
 - **The launcher says the game data (romfs) is incomplete, or the game closed at start with "pkp.exe exited with code 4".** Your dumping tool wrote the update's `romfs` without the base game's files under it (an update only holds the files it changes). Keep the base game in the same dump (`base` next to `updates`, each with `exefs` and `romfs`) and pick the folder that holds both: the launcher adds the missing files from `base` itself. Then press **Set up** once more. Otherwise dump the game again with the update merged into the base game.
 - **The launcher says the dump was copied in text mode.** You copied it with FTP in text mode, which damages `main`, `sdk` and `subsdk0`. Copy the `exefs` and `romfs` folders again with the transfer type set to **Binary** (FileZilla: Transfer, Transfer type, Binary).
 - **Your dump is one file** (`.nsp`, `.xci`). The launcher takes the game as folders, or as a `.nup` or `.nx` package (an `.nx` made from extracted files or from a `.nup`, not straight from the `.nsp` or `.xci`). Extract the `.nsp` or `.xci` to folders with your dumping tool.
-- **Setup stops with an error about a file that cannot be opened or removed.** Put the folder somewhere plain, like `C:\Recompia`, not in a folder that OneDrive syncs. Your antivirus may be scanning the files it is building: wait for it, or allow the folder. **Open setup log** shows where it stopped.
-- **Set up warns before it starts.** It checks free disk space (about 14 GB with packed shader files, the default, or about 31 GB with loose ones), Vulkan, memory and the processor first. On an Intel 13th or 14th generation desktop CPU, update the BIOS before you set up: without Intel's fix these CPUs can crash under long full load. If the PC gets hot or hard to use while it builds, tick **Use fewer cores**.
+- **Setup stops with an error about a file that cannot be opened or removed.** Put the folder somewhere plain, like `C:\Recompia`, not in a folder that OneDrive syncs. Your antivirus may be scanning the files it is building: wait for it, or allow the folder. **Open setup log** shows where it stopped (later: **Settings > Files > Setup log**).
+- **Set up warns before it starts.** It checks free disk space (about 14 GB with packed shader files, the default, or about 31 GB with loose ones), Vulkan, memory and the processor first. On an Intel 13th or 14th generation desktop CPU, update the BIOS before you set up: without Intel's fix these CPUs can crash under long full load. If the PC gets hot or hard to use while it builds, turn on **Slower, keeps the PC usable**.
 - **Low frame rate, or a blurry picture.** The picture size is fixed when the game starts. It is the size of the window or screen at that moment (**Settings**, **Display**).
-  - Start in **Borderless** on a 4K screen and the game draws at 4K. That is heavy. Lower **Render scale**.
-  - Start **Windowed** (1280x720 by default) and press Alt+Enter, and the picture stays 720p, scaled up. Set **Window mode** before you press **Play**.
+  - Start in **Borderless** on a 4K screen and the game draws at 4K. That is heavy. Lower **Render resolution**.
+  - Start **Windowed** (1280x720 by default) and press Alt+Enter, and the picture stays 720p, scaled up. Set **Window** to **Borderless** or **Fullscreen** before you press **Play**.
   - Set **Frame rate limit** to what your screen can show.
-- **Link Play: the visitor cannot find the host.** Pick **Visit by address** and type the host's address (the host's Link Play page shows it). Check that the host started the game and picked **Invite Others to Visit**, that Windows Firewall allows `pkp.exe` on Private networks, and that the network is Private. Cafe, hotel and guest Wi-Fi that keeps devices apart blocks LAN play for everyone: use **Internet** with a relay and a room code. Over the internet, check the relay address and the room code. Changes on the Link Play page apply the next time the game starts.
-- **Link Play: the connection is refused.** The players do not match. Everyone needs the same game version (3.0.0, or 2.0.1a), the same release (or the parent project for cross-play), and the same mods and the same **Interact everywhere** switch.
+- **Link Play: the visitor cannot find the host.** Type the host's address in **Join directly** on the Link Play page (the host finds it there under **This PC**). Check that the host started the game and picked **Invite Others to Visit**, that Windows Firewall allows `pkp.exe` on Private networks, and that the network is Private. Cafe, hotel and guest Wi-Fi that keeps devices apart blocks LAN play for everyone: use **Internet**. If a room is private, check the Link Code. Changes on the Link Play page apply the next time the game starts.
+- **Link Play: the connection is refused.** The players do not match. Everyone needs the same release and the same mods and the same **Visitors can build everywhere** switch.
 - **Link Play: "Communication error" (9005) when you visit.** You are both playing copies of the same save, so both have the same player ID. Each player needs their own save.
+- **The game crashed or does not start.** The **Overview** then offers what usually helps: **Start again**, and under **Other ways** starting without mods, with safe graphics or with the previous version. **Settings > Files > Repair and reset** clears settings, caches and old copies, and shows what changes first.
 - **The controller is not detected.** Open the game with F1 and look at the **Gamepad** line on the Controls page. It says "No gamepad open" when the game sees none. Connect it before you press **Play**, then try the other cable or port. Close other programs that may be holding the pad.
 
 **On Android:**
@@ -257,11 +291,12 @@ If it is none of these, see [Reporting problems](#reporting-problems).
 
 ## Where your saves, logs and settings are
 
-All of these are in the game folder: the folder with `Recompia.exe` and `pkp.exe`, unless you chose another one in **Settings**, **Game folder**.
+All of these are in the game folder: the folder with `Recompia.exe` and `pkp.exe`, unless you chose another one in **Settings > Files > Install folder**.
 
 | What | Where |
 |---|---|
-| Saves | `save` (**Settings** can point it elsewhere: **Save folder**) |
+| Saves | `save` (**Saves > Save folder** can point it elsewhere) |
+| Backups of your save | `save-backups` (**Open folder** under **Saves**). One is made each time the game closes, unless you turned backups off. |
 | Settings | `pkp.ini` and `controls.ini` (F1 in game writes `controls.ini`) |
 | Log | `pkp.log`, written on every start from the launcher. A crash also writes `pkp_crash.txt`, `pkp_freeze.txt` or `pkp_fatal.txt`. |
 | Translated shaders | `shader_cache` (about 26 GB) |
@@ -287,10 +322,10 @@ Never attach game files, the `build` or `shader_cache` folders, or saves to an i
 
 ## Community
 
-Questions, bug help, testing and chat: join the [Recompia Discord](https://discord.gg/VyRcUUQNKH). The launcher also has a **Join Discord** button under Settings > About > Community. Bugs that need a fix are still reported on [GitHub](https://github.com/Dittobyte/Recompia/issues/new/choose).
+Questions, bug help, testing and chat: join the [Recompia Discord](https://discord.gg/VyRcUUQNKH). The launcher also has a **Join Discord** button (the gear, **About**). Bugs that need a fix are still reported on [GitHub](https://github.com/Dittobyte/Recompia/issues/new/choose).
 
 ## Reporting problems
 
-[Open an issue](https://github.com/Dittobyte/Recompia/issues/new/choose) with `pkp.log` from the session where it happened, your GPU and your Windows version (on Linux: your distribution, the Proton version and the device; on Android: the chipset, the Android version and the GPU driver, with the log shared from **Logs** in the app).
+[Open an issue](https://github.com/Dittobyte/Recompia/issues/new/choose) with `pkp.log` from the session where it happened (**Save logs** under **Settings > Files** puts all logs in one zip), your GPU and your Windows version (on Linux: your distribution, the Proton version and the device; on Android: the chipset, the Android version and the GPU driver, with the log shared from **Logs** in the app).
 
 **Linux, SteamOS and Linux handhelds:** I (Jerban) look after the Linux side, so Linux bugs get fixed and sent out quickly through the one-click updater. Sorry for the frequent updates, and thanks for your patience. Please keep reporting Linux bugs, always with your logs: `pkp.log`, and `setup.log` for problems with Set up (see [Where your saves, logs and settings are](#where-your-saves-logs-and-settings-are)). Anything outside Linux is reviewed by Josh first.

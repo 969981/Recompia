@@ -87,6 +87,7 @@ struct State {
         uint64_t body = 0;
         uint32_t cast = 0, selection = 0;
     } contact;
+    Contact spray;   // the same for water without a Water Gun cast
     uint32_t contacts = 0;
     bool paused = false, closed = false;
     // A close the next valid stream reopens (a travel mismatch). The end of the session (leave_stream, stop) is never recoverable.
@@ -267,6 +268,16 @@ int observe_ability(::Ctx* c, uint64_t pc, void*) {
     return 0;
 }
 
+// Any thread. Another player's body never has a cast here, so its lines have their own count.
+void log_water_refused(uint64_t owner, uint32_t cast) {
+    static std::atomic<uint32_t> own_count{0}, other_count{0};
+    const bool own = owner && owner == players::in_slot(st().base, 0);
+    const uint32_t n = ++(own ? own_count : other_count);
+    if (n > 40 && n % 25) return;
+    NXLOG_I(kTag, "water gun: the world step of %s is not run here: %s (cast %u), number %u", own ? "the own player's cast" : "another body's cast",
+            !st().terrain_enabled ? "terrain edits are not enabled" : "no confirmed cast", cast, n);
+}
+
 // Refuse delayed commands while their visitor route is unavailable.
 int timeline_execution(::Ctx* c, uint64_t pc, void*) {
     trace::timeline_target(trace::client, c->x[1], -1, pc - st().base);
@@ -275,10 +286,12 @@ int timeline_execution(::Ctx* c, uint64_t pc, void*) {
         trace::activity(trace::client, "Leafage timeline cast=%u admitted=%d", cast, int(cast != 0));
         if (cast) return 0;
     }
-    if (st().terrain_enabled && pc == st().base + L::kWaterExecution) {
-        const auto cast = water_cast(guest::deref(c->x[1] + L::kActionOwner));
+    if (pc == st().base + L::kWaterExecution) {
+        const auto owner = guest::deref(c->x[1] + L::kActionOwner);
+        const auto cast = st().terrain_enabled ? water_cast(owner) : 0u;
         trace::activity(trace::client, "Water Gun timeline cast=%u admitted=%d", cast, cast != 0);
         if (cast) return 0;
+        log_water_refused(owner, cast);
     }
     c->x[0] = 0;
     return 1;
@@ -446,10 +459,7 @@ extern "C" void pkp_send_break(const ::Ctx* c) {
     if (shown(built, &n))
         NXLOG_I(kTag, "block edit: the game sends one (time %llu): cell=%08x old=%u desired=%u message %s", static_cast<unsigned long long>(n), cell,
                 readable ? unsigned(guest::rd<uint16_t>(message + L::kChangeBlockOld)) : 0u, unsigned(desired), readable ? "in place" : "NOT WHERE EXPECTED");
-    const char* why = !readable                                                     ? "message not where expected"
-                      : guest::deref(fp + 8) != s.base + L::kBreakCoreWriterReturn ? "not from the break owner"
-                      : !hits::breaks_block(message)                                ? "not a break"
-                                                                                    : nullptr;
+    const char* why = readable ? nullptr : "message not where expected";
     if (!why) {
         const uint32_t cast = wall::visitor_break_cast(c);
         if (route_terrain(c, message, cast, L::kBrickBreakAbility)) {
@@ -478,9 +488,10 @@ bool route_terrain(const ::Ctx* c, uint64_t message, uint32_t cast, uint8_t move
     {
         std::lock_guard<std::mutex> lk(s.mu);
         const auto actor = s.selection.body;
-        const bool contact = brick && cast && cast == s.contact.cast;
-        if (contact && tunnel::active() && L::kSendToHost && !contact_refusal_locked(s, s.contact.body)) {
-            selection = s.contact.selection;
+        const State::Contact own = brick ? s.contact : move == L::kWaterGunAbility ? s.spray : State::Contact{};
+        const bool contact = cast && cast == own.cast;
+        if (contact && tunnel::active() && L::kSendToHost && !contact_refusal_locked(s, own.body)) {
+            selection = own.selection;
         } else if (!contact && tunnel::active() && L::kSendToHost && cast && cast == s.cast_serial && s.ready() &&
             (brick || s.terrain_ready()) &&
             s.cast_ability == move && s.selection.seq == s.cast_selection && actor &&
@@ -656,13 +667,14 @@ bool camera_ray(float origin[3], float dir[3]) {
 uint32_t queue_intent(const proto::Intent& in) {
     State& s = st();
     proto::Intent copy = in;
-    copy.seq = ++s.seq;
+    {   // the number and the place in the queue together: some of the game's steps that ask for something run on other threads
+        std::lock_guard<std::mutex> lk(s.mu);
+        copy.seq = ++s.seq;
+        s.intents_out.push_back(copy);
+    }
     activity::intent(s.base, copy.seq);
-    std::lock_guard<std::mutex> lk(s.mu);
     trace::command(trace::client, "input", copy);
-    const uint32_t seq = copy.seq;
-    s.intents_out.push_back(std::move(copy));
-    return seq;
+    return copy.seq;
 }
 
 // Reliable delivery can precede the boot mount or travel Done. Only the served snapshot unlocks capture.
@@ -805,7 +817,29 @@ uint32_t leaf_cast(uint64_t actor) {
 uint32_t water_cast(uint64_t actor) {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
+    if (s.spray.cast) return s.spray.body == actor && !contact_refusal_locked(s, actor) ? s.spray.cast : 0;
     return material_cast_locked(s, actor, L::kWaterGunAbility);
+}
+
+uint32_t begin_spray(uint64_t actor) {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    const char* why = s.terrain_enabled ? contact_refusal_locked(s, actor) : "terrain edits are not enabled";
+    if (!why) {
+        s.contacts = (s.contacts + 1) & 0x7fffffffu;
+        s.spray = {actor, 0x80000000u | s.contacts, s.selection.seq};
+    }
+    static uint32_t count = 0;
+    if (const uint32_t n = ++count; n <= 40 || n % 25 == 0)
+        NXLOG_I(kTag, "water gun: the own body sprays without a cast, number %u, action %u, cast %u%s%s", n, unsigned(anim::action(actor)),
+                why ? 0u : s.spray.cast, why ? ", refused: " : "", why ? why : "");
+    return why ? 0 : s.spray.cast;
+}
+
+void end_spray() {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    s.spray = {};
 }
 
 uint32_t rototiller_cast(uint64_t actor) {
@@ -901,7 +935,8 @@ uint32_t begin_break_impact(uint64_t record) {
     if (cuts && (!cut || !s.terrain_ready())) return 0;
     if (const char* why = break_refusal_locked(s, owner, cut)) {
         note_refused_locked(s, true, why);
-        return 0;
+        // The game has decided this hit. Without its swing's number it asks for its block by itself, like every other hit of the own player.
+        return s.terrain_enabled && !cut ? begin_contact_locked(s, record, owner, kind) : 0;
     }
     ++s.stats.impacts;
     s.stats.last_event_ns = qpc::now_ns();

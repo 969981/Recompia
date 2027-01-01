@@ -131,17 +131,6 @@ int hook_frame_multiplier(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
-// On 2.0.1a, 0x249780 accumulates frame time at +0x92d2c. The movement and collision tick (0x249960) consumes the entire sum
-// only when it exceeds 1/120 s. Around 120 fps a slightly early frame repeats the player transform, then the next
-// applies two steps together. Lower only the comparison threshold before fmov s0, w8. The tick still receives
-// the measured interval in s8, clears its own accumulator and skips paused frames (dt == 0).
-int hook_movement_threshold(::Ctx* c, uint64_t, void*) {
-    const State& s = st();
-    if (!s.fps_fix.load(std::memory_order_relaxed) || !s.above60.load(std::memory_order_relaxed) || s.holding) return 0;
-    c->x[8] = 0;
-    return 0;
-}
-
 // General value tween f_7100e51624 (the area-transition iris and others): the counter steps by (u32)(multiplier + 0.5) per frame, which is 0
 // for the fractional multiplier above 120 fps. Counts whole 60 Hz frames instead, carrying the fraction per tween (keyed by the tween object),
 // so the tween keeps its 60 fps timing. n <= 3: acc < 1 and the multiplier <= 3. The counter can count down, so a restart is detected by

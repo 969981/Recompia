@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "core/pkp_layout.h"
 #include "world/shared/pkp_world_item_out.h"
 
 namespace nxrt::games::pkp::world::bot::intents {
@@ -108,6 +109,16 @@ Built talk(uint16_t chara) {
     b.in.chara = chara;
     b.in.bar = item_out::kNoPlaceSent;
     b.what = "talk with resident " + std::to_string(chara);
+    return b;
+}
+
+Built doll(uint16_t item) {
+    Built b = talk(layout::kDrifloonChara);
+    b.in.swap = proto::Intent::kTalkCraftInspect;
+    b.in.swap_items[0] = item;
+    char s[64];
+    std::snprintf(s, sizeof s, "doll inspect (item 0x%x)", item);
+    b.what = s;
     return b;
 }
 

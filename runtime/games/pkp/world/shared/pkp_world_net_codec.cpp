@@ -86,7 +86,7 @@ bool archive_readable(uint32_t type_hash) {
 }  // namespace
 
 bool StrengthPickup::bind(uint64_t request, uint8_t seat) {
-    if (pending || !seat || seat > 3 || !guest::ok(request, L::kStrengthRequestSize) ||
+    if (pending || seat >= L::kMemberCount || !guest::ok(request, L::kStrengthRequestSize) ||
         guest::rd<uint8_t>(request + L::kStrengthMember) != seat) return false;
     mode = guest::rd<uint8_t>(request + L::kStrengthMode);
     if (mode < 1 || mode > 6) return false;
@@ -198,6 +198,13 @@ void Message::give_back(const ObjectRef& object, uint8_t member) {
     guest::wr<uint8_t>(ptr_ + L::kGimmickOwnerIndex, object.index);
     guest::wr<uint8_t>(ptr_ + L::kGimmickOwnerMember, member);
     guest::wr<uint8_t>(ptr_ + L::kGimmickOwnerTake, 0);
+}
+
+void Message::enter_room(uint32_t room, uint8_t member) {
+    guest::wr<uint8_t>(ptr_ + L::kRoomReqMember, member);
+    guest::wr<uint32_t>(ptr_ + L::kRoomReqRoom, room);
+    guest::wr<uint32_t>(ptr_ + L::kRoomReqLeft, 0);
+    guest::wr<uint8_t>(ptr_ + L::kRoomReqKind, L::kRoomKindEnter);
 }
 
 uint32_t Message::receive() {
@@ -333,7 +340,7 @@ bool check_type(::Ctx* c, uint64_t base, uint32_t type_hash, std::string* why) {
 bool make_negative_res_use(::Ctx* c, uint64_t base, uint32_t req_type, uint8_t slot, const std::vector<uint8_t>& req_payload,
                            uint16_t* out_req_seq, std::vector<uint8_t>* out_resp_payload, std::string* why,
                            const std::vector<proto::BagSlot>* authoritative_bag, uint32_t* out_box_cell) {
-    if (!c || !base || slot < 1 || slot > 3 || !out_resp_payload || !is_item_request(req_type)) return fail(why, "negative response codec unavailable");
+    if (!c || !base || slot >= L::kMemberCount || !out_resp_payload || !is_item_request(req_type)) return fail(why, "negative response codec unavailable");
     const uint32_t resp_type = req_type == L::kMsgHashReqResUseLarge ? L::kMsgHashRespResUseLarge : L::kMsgHashRespResUse;
     const Message req(c, base, req_type), resp(c, base, resp_type);
     if (!req || !resp) return fail(why, "resource messages not in the game's registry");

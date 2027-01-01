@@ -44,13 +44,16 @@ bool decode(const uint8_t* body, size_t n, FieldDelta* d, std::string* why) {
 
 std::vector<uint8_t> encode(const PlayerData& p) {
     Writer w;
-    w.u16(p.pp);
+    w.u16(p.pp).u16(static_cast<uint16_t>(p.meal.size())).bytes(p.meal.data(), p.meal.size());
     return std::move(w.b);
 }
 
 bool decode(const uint8_t* body, size_t n, PlayerData* p, std::string* why) {
     Reader r(body, n);
     p->pp = r.u16();
+    const size_t meal = r.u16();
+    p->meal.assign(meal == kMealBytes ? meal : 0, 0);
+    r.bytes(p->meal.data(), p->meal.size());
     return finish(r, "player data", why);
 }
 

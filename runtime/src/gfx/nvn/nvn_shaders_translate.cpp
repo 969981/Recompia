@@ -2,18 +2,94 @@
 // A shader block the cache has no translation for, translated the moment the game first uses it ([nvn] translator).
 #include "nvn_shaders_internal.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <thread>
 
 #include <nxrt/config.h>
 #include <nxrt/log.h>
 #include <nxrt/run_tool.h>
 
 namespace nxrt::nvn::be::shader_files {
+
+bool quick_live() {
+    static const bool enabled = nxrt::config_get_bool("nvn", "quick_live", false);
+    return enabled;
+}
+
+// Only the render thread updates the window. A slow frame withdraws permission for background batches.
+// A stalled or suspended game stops renewing it. Requests from the game always go through.
+void quick_present() {
+    using Clock = std::chrono::steady_clock;
+    const auto now = Clock::now();
+    static auto last = now, since = now;
+    static bool allowed = false;
+    static double baseline = 0;
+    const double ms = std::chrono::duration<double, std::milli>(now - last).count();
+    last = now;
+    if (ms < 1) return;
+    if (!baseline) baseline = std::min(ms, 34.0);
+    const bool slow = ms > std::min(42.0, baseline * 1.35 + 2.0);
+    baseline += (std::min(ms, 34.0) - baseline) * 0.04;
+    constexpr auto pulse = "shader_cache/quick-live/stable";
+    if (slow) {
+        if (allowed) {
+            std::error_code ec;
+            std::filesystem::remove(pulse, ec);
+            allowed = false;
+        }
+        since = now;
+    } else if (now - since >= std::chrono::seconds(1)) {
+        allowed = static_cast<bool>(std::ofstream(pulse).put('1'));
+        since = now;
+    }
+}
+
+bool quick_load(const std::string& hash, const uint8_t* code, uint32_t code_size, const uint8_t* control, uint32_t control_size,
+                const std::string& cache_dir, std::string& spirv, std::string& resources) {
+    // One outstanding request. After a timeout never reuse its files, even if the launcher eventually replies.
+    static std::mutex mutex;
+    static bool disabled = false;
+    std::lock_guard lock(mutex);
+    if (disabled) return false;
+    const auto io = std::filesystem::path(cache_dir).parent_path() / "quick-live";
+    const auto reply = io / (hash + ".ready");
+    const auto start = now_ms();
+    std::error_code ec;
+    auto write = [&](const char* name, const void* data, size_t size) {
+        std::ofstream file(io / name, std::ios::binary);
+        file.write(static_cast<const char*>(data), size);
+        file.close();
+        return file.good();
+    };
+    if (write("code.bin", code, code_size) && write("ctrl.bin", control, control_size) && write("request.tmp", hash.data(), hash.size())) {
+        std::filesystem::rename(io / "request.tmp", io / "request", ec);
+        while (!ec && now_ms() - start < 5000) {
+            if (std::filesystem::exists(reply, ec)) {
+                std::ifstream f(reply, std::ios::binary);
+                if (!f) break;
+                std::string record(std::istreambuf_iterator<char>(f), {});
+                f.close();
+                std::filesystem::remove(reply, ec);
+                std::string bytes;
+                if (!read_file(cache_dir + "/" + hash + ".spv", bytes) || bytes.empty() || bytes.size() % 4) return false;
+                spirv.swap(bytes);
+                resources.swap(record);
+                NXLOG_I("nvn", "Quick Start shader %s waited %llu ms", hash.c_str(), static_cast<unsigned long long>(now_ms() - start));
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+    disabled = true;
+    NXLOG_W("nvn", "Quick Start worker unavailable for %s, using first-use translation", hash.c_str());
+    return false;
+}
 
 // [nvn] translator (NXRT_NVN_TRANSLATOR): the shader translator's executable, set by the launcher and by the phone app to the one they
 // ship. A block the cache has no translation for (a cache made before the setup read every container, or a block the game builds itself)

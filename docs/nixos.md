@@ -27,7 +27,7 @@ Because the launcher downloads a standalone Python + Zig toolchain on first **Se
 - The optional Save Editor (`pokohex`) web UI and its game data extractor tool (`pokohex-extract`) are bundled in the Nix package.
 - `WEBKIT_DISABLE_DMABUF_RENDERER` defaults to `0` in the Nix wrapper so the pinned WebKitGTK keeps hardware DMA-BUF scrolling (override with `WEBKIT_DISABLE_DMABUF_RENDERER=1` if a driver hits rendering issues).
 - Downloaded build tools (`tools/linux/`) and compiled game output stay in writable user directories.
-- Updates are managed through Nix (`nix flake update`) rather than the launcher's in-place updater.
+- Updates are managed through Nix (`nix flake update`) rather than the launcher's in-place updater, for the launcher too: its commit is in `flake.lock`, and `nix flake update launcher` takes the newest one.
 
 ## Developing on NixOS
 
@@ -46,10 +46,11 @@ cmake -S runtime -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DNXRT_BUILD
 cmake --build build/linux -j
 ```
 
-Build and check the launcher:
+Build and check the launcher, which has its own repository:
 
 ```sh
-cd launcher
+git clone https://github.com/Dittobyte/launcher
+cd launcher/launcher
 npm ci
 npm run build
 cd src-tauri

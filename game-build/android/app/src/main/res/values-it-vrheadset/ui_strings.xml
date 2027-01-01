@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher on a headset (MainActivity): the texts that say "phone" elsewhere. Machine translation -->
+    <string name="ui_tagline">La tua copia del gioco, ricompilata per funzionare in modo nativo su questo visore.</string>
+    <string name="ui_welcome_body">Recompia trasforma la tua copia del gioco in un programma che funziona in modo nativo su questo visore. Il gioco viene compilato qui, su questo visore, a partire dai tuoi file.</string>
+    <string name="ui_welcome_no_download">Recompia non scarica mai dati del gioco e non include file di gioco. Tutto resta su questo visore.</string>
+    <string name="ui_welcome_time">La compilazione richiede molto tempo su un visore. Tienilo in carica e in un posto fresco.</string>
+    <string name="ui_dump_found">Trovati su questo visore</string>
+    <string name="ui_dump_in_place">Usati sul posto: i file restano dove sono, con un risparmio di %1$s su questo visore.</string>
+    <string name="ui_build_body">Il gioco viene compilato su questo visore a partire dai tuoi file. Il lavoro completato viene conservato: se la compilazione si ferma, riprende da dove si era interrotta.</string>
+    <string name="ui_build_tune_sub">Circa il 3-5 per cento di fps in più. Il gioco funziona poi solo su questo visore. Nessun tempo di compilazione in più.</string>
+    <string name="ui_pgo_session_body">La versione di prova è compilata. Ora il gioco si avvia e gioca da solo per circa 10-20 minuti, su una copia del tuo salvataggio, per capire come funziona. Lascia il visore in carica e non toccarlo: il gioco si chiude da solo. Poi torna qui e continua la compilazione.</string>
+    <string name="ui_build_long">Questo è il passaggio più lungo su un visore.</string>
+    <string name="ui_shaders_needed">Al gioco serve anche la sua cache degli shader: traducila su questo visore, o importala da un\'installazione di Recompia su un PC.</string>
+    <string name="ui_heat_warm">Visore caldo: la compilazione può rallentare</string>
+    <string name="ui_heat_hot">Visore rallentato dal calore: lascialo raffreddare</string>
+    <string name="ui_plug_in">Metti in carica il visore: una compilazione consuma molta energia.</string>
+    <string name="ui_shaders_no_setup">Alla cache degli shader su questo visore manca il file setup.json. Importala di nuovo dall\'installazione su PC, oppure verificala qui: ogni shader viene confrontato con il suo elenco, e la cache viene segnata come pronta quando non manca nulla.</string>
+    <string name="ui_shaders_check_short">L\'elenco degli shader contiene %1$d dei %2$d blocchi di shader del gioco: la cache è incompleta. Importala di nuovo dall\'installazione su PC, o traduci su questo visore.</string>
+    <string name="ui_help_6">Una libreria di gioco per Android compilata su un PC (libpkpgame.so) va in Recompia/build sul visore (/sdcard/Recompia/build/libpkpgame.so): il passaggio Compilazione la trova lì, la verifica e propone di usarla.</string>
+    <string name="ui_heap_file_short">Questo visore usa circa %1$d GB di spazio libero come memoria aggiuntiva per il gioco, e ora lo spazio libero è minore. Il gioco si avvia senza e può essere meno stabile: libera un po\' di spazio per i risultati migliori.</string>
+    <string name="ui_defaults_cautious">I valori predefiniti sono prudenti per questo visore; alza Risoluzione nelle Impostazioni se il gioco va bene.</string>
+    <string name="ui_gpu_what">Un driver Vulkan personalizzato come Mesa Turnip fa sì che il gioco venga visualizzato correttamente, e spesso più velocemente, sulle GPU Adreno, dove il driver del visore può mostrare un\'immagine nera.</string>
+    <string name="ui_gpu_not_adreno">I driver personalizzati sono per le GPU Qualcomm Adreno. Questo visore ha una GPU diversa, quindi il gioco usa il driver del visore.</string>
+    <string name="ui_gpu_recommend">Necessario su questo visore: con il driver del visore il gioco mostra un\'immagine nera. Mesa Turnip è il driver supportato.</string>
+    <string name="ui_gpu_err_arch">%1$s non è compilato per questo visore (serve Arm a 64 bit).</string>
+    <string name="ui_gpu_skip_text">Su questo visore, con il driver del visore il gioco mostra un\'immagine nera. Puoi installare un driver più tardi in Impostazioni &gt; Driver GPU.</string>
+    <string name="ui_gpu_home_missing">Nessun driver GPU personalizzato: con il driver di questo visore il gioco mostra un\'immagine nera.</string>
+    <string name="ui_shaders_translate">Traduci su questo visore</string>
+    <string name="ui_gpu_fell_back">Impossibile caricare il driver GPU, quindi il gioco ha usato il driver del visore: %1$s</string>
+    <string name="ui_help_title">Come portare i file di gioco sul visore</string>
+    <string name="ui_help_detail">Copia il tuo dump su questo visore</string>
+    <string name="ui_help_2">Circa 7,3 GB per i file di gioco, 2,6 GB mentre il gioco viene compilato (ne restano 0,6 GB) e 6,6 GB per gli shader. Compilare gli shader sul visore richiede 12 GB liberi all\'inizio.</string>
+    <string name="ui_help_3_title">Copia la cartella sul visore</string>
+    <string name="ui_help_3">Collega il visore al PC con un cavo USB, scegli Trasferimento di file sul visore e copia l\'intera cartella nella cartella Download del visore. Vanno bene anche una scheda microSD o un\'unità USB. Copia in modalità binaria: una copia FTP in modalità testo danneggia i file.</string>
+    <string name="ui_help_4">In File di gioco, una cartella che si trova in Download o al primo livello della memoria del visore compare in Trovati su questo visore. Altrimenti premi Scegli una cartella e selezionala. I file vengono letti dove si trovano; non viene copiato nulla.</string>
+    <string name="ui_help_5">Un\'installazione di Recompia su un PC ha una cartella shader_cache. Copiala in Recompia/shader_cache sul visore (/sdcard/Recompia/shader_cache, senza la sua cartella corpus): Recompia la trova lì e la verifica, così eviti la lunga traduzione degli shader sul visore.</string>
+    <string name="ui_storage_where">Questo visore</string>
+    <string name="ui_storage_shaders_detail">Necessaria per giocare. Dopo averla eliminata, traducila di nuovo su questo visore o importala da un PC.</string>
+    <string name="ui_confirm_shaders">La cache degli shader viene eliminata. Va tradotta su questo visore o importata di nuovo perché il gioco si veda correttamente. Salvataggi e file di gioco restano.</string>
+</resources>

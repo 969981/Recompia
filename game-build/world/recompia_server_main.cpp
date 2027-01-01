@@ -26,11 +26,12 @@
 #include "nxrt/services.h"
 
 #include "pkp/core/pkp_game.h"
+#include "pkp/world/shared/pkp_world_mods.h"
 #include "nx_modules.gen.h"
 
 #ifdef PKP_RT_DLL
 #include "pkp_rt_api.h"
-// The edited game code (server_strength_201.py) defines these so that a static link without the edit fails. A DLL cannot import from the
+// The edited game code (server_strength.py) defines these so that a static link without the edit fails. A DLL cannot import from the
 // program that loads it. Here pkp_coop.py makes sure of the edit instead: it applies every edit or stops the build.
 extern "C" bool pkp_strength_session_lift() { return true; }
 extern "C" bool pkp_strength_place_lift() { return true; }
@@ -278,6 +279,8 @@ int main(int argc, char** argv) {
     } else {
         nxrt::module_protect_all();
     }
+
+    nxrt::games::pkp::start_coop_mods(PKP_VERSION, nxrt::mods::Role::Dedicated);
 
     if (const int64_t s = nxrt::config_get_int("boot", "max_seconds", 0); s > 0)
         CreateThread(nullptr, 0, deadline_thread, reinterpret_cast<void*>(static_cast<uintptr_t>(s * 1000)), 0, nullptr);

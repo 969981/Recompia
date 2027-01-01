@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Game layer for recompia-server: headless dedicated world server. Registers only save_uuid, job_spin, and kServerFeature.
+// Game layer for recompia-server: headless dedicated world server. Ticks enabled server mods after the server's game frame.
 #include "core/pkp_game.h"
 #include "core/pkp_feature.h"
 #include "core/pkp_hook_census.h"
 #include "core/pkp_job_spin.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_mods.h"
 #include "core/pkp_save_uuid.h"
 #include "world/server/program/pkp_server_feature.h"
 #if NXRT_TESTTOOLS
 #include "test/pkp_test_bridge.h"
+#include "world/server/pkp_world_why.h"
 #include "test/pkp_test_bridge_probes.h"
+#include "world/server/pkp_world_player_data.h"
 #include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_container.h"
 #include "world/server/pkp_world_actions.h"
@@ -30,6 +33,7 @@ constexpr const Feature* kFeatures[] = {
     &kSaveUuidFeature,
     &kJobSpinFeature,
     &kServerFeature,
+    &kModsFeature,
 #if NXRT_TESTTOOLS
     &kTestBridgeFeature,
 #endif
@@ -81,7 +85,9 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
     br.server_player = [](unsigned slot, std::string* out) {
         world::bag::Contents bag;
         if (!world::server::actions::bag_of(slot, &bag)) return false;
-        *out = "{\"money\":" + std::to_string(bag.money) + ",\"slots\":" + test_bridge::slots_json(bag.slots) + "}";
+        namespace pd = world::server::player_data;
+        const auto pp = pd::pp_for(pd::uuid(slot));
+        *out = "{\"pp\":" + (pp ? std::to_string(*pp) : std::string("null")) + ",\"money\":" + std::to_string(bag.money) + ",\"slots\":" + test_bridge::slots_json(bag.slots) + "}";
         return true;
     };
     br.server_tp = [](unsigned slot, const float pos[3], float yaw, std::string* out_msg) {
@@ -97,6 +103,9 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
         *out_msg = "queued";
         return true;
     };
+    br.quests = &world::server::why::json;
+    br.server_stage = &test_bridge::server_stage;
+    br.server_npc_walk = &test_bridge::server_npc_walk;
     test_bridge::set_role(br);
 #endif
     r.tick.add_mid(base + layout::kFrameStep, &hook_game_frame);

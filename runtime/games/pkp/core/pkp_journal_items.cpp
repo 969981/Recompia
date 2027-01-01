@@ -309,8 +309,8 @@ constexpr double kCloseGap = 0.3;   // as box tabs' reopen gap
 constexpr uint64_t kStoreKinds = M(0x294ff00), kStoreKindStride = 12;
 constexpr uint32_t kNoStore = 0xffffffffu;
 constexpr uint64_t kCommonStore = layout::kSaveCommon + 0x1050;   // R+0x13d5970
-constexpr uint32_t kCommonSlots = 1509, kStageSlots = V300(31465u, 30633u);
-constexpr uint8_t kMaxType = V300(35, 30), kBagKind4 = 4, kPodTown = 27, kPodCloud = 28;
+constexpr uint32_t kCommonSlots = 1509, kStageSlots = 31465u;
+constexpr uint8_t kMaxType = 35, kBagKind4 = 4, kPodTown = 27, kPodCloud = 28;
 
 constexpr double kPollEvery = 2.0;
 constexpr int kSettlePolls = 2;   // polls copied silently after a trip sign (stage or root change, play mode not in game)
@@ -664,7 +664,7 @@ void reset_boxes() { gb = {}; }
 constexpr WatchSite kSites[] = {
     {{M(0x11081f8), kPacibsp, true}, &on_screen_frame, "bag/container screen frame"},
     {{M(0x801220), kPacibsp, true}, &on_cabinet_alloc, "cabinet allocator"},
-    {{M(0xaac460), V300(0xb4004621u, 0xb40045e1u), true}, &on_pickup, "world item pickup"},   // cbz x1 (before its pacibsp)
+    {{M(0xaac460), 0xb4004621u, true}, &on_pickup, "world item pickup"},   // cbz x1 (before its pacibsp)
     {{M(0xaa9f40), kPacibsp, true}, &on_removal, "world item removal"},
     {{M(0x3f9ba0), 0xaa0203e8u, true}, &on_reward_give, "reward list give"},   // mov x8, x2
     {{M(0x13ea14), 0x79400808u, true}, &on_script_give, "script give 0xbea"},   // ldrh w8, [x0, #4]

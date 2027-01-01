@@ -11,8 +11,7 @@
 /.github/                                         @featureJosh
 
 # Scripts and build switches the checks rely on (6.2)
-/launcher/scripts/check-api.mjs                   @featureJosh
-/launcher/scripts/test-settings-schema.mjs        @featureJosh
+/game-build/scripts/fetch-launcher.sh             @featureJosh
 /runtime/scripts/gen_settings_doc.ps1             @featureJosh
 /runtime/games/pkp/CMakeLists.txt                 @featureJosh
 /game-build/CMakeLists.txt                        @featureJosh

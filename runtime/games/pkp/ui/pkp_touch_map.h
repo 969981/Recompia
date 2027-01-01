@@ -33,6 +33,7 @@ struct Where {
     uint64_t layout = 0;   // a key guide prompt's part layout (a client's own prompt takes the tap: key_guide::click), else 0
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     bool dialog = false;   // a text waiting for A (the talk window's advance arrow drawn, no choice box) or the title; the hit is Nothing
+    bool text = false;     // a headset's controller, on a talk window with neither the arrow nor a choice box seen: A if it still is one kTextWaitNs later
     bool grown = false;    // a Prompt / PageButton hit outside its own rectangle (x0..y1): its grown thumb margin or the finger margin
     // A Settings row's value strip: the touched value's distance from the current one (d-pad right steps, left when negative); 0 on the
     // row's label or the current value.

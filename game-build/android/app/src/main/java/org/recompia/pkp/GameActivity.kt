@@ -12,12 +12,11 @@ import org.libsdl.app.SDLActivity
 import org.recompia.pkp.overlay.TouchOverlay
 
 /**
- * Hosts the game: SDL loads libSDL3.so and the runtime the game library names (libpkp_rt.so, or libpkp_rt201.so for game
- * 2.0.1a) from the APK, then dlopens
+ * Hosts the game: SDL loads libSDL3.so and the runtime the game library names (libpkp_rt.so) from the APK, then dlopens
  * `<filesDir>/game/libpkpgame.so` and calls its `SDL_main`. Runs in its own process (":game")
  * so SDL's static state and the runtime's address-space reservation start fresh on every launch.
  */
-class GameActivity : SDLActivity() {
+open class GameActivity : SDLActivity() {
     /** Why the game cannot start, shown by SDL's error dialog instead of a crash. */
     private var problem: String? = null
     /** This start is the optimized build's play-test session (GameLauncher.EXTRA_SESSION). */
@@ -35,6 +34,8 @@ class GameActivity : SDLActivity() {
         // Environment for this start, set in ONE place below (NXRT_<SECTION>_<KEY> overrides pkp.ini; the runtime reads it at SDL_main;
         // the ":game" process is new for every start, so nothing carries over between starts).
         val env = linkedMapOf<String, String>()
+        if (this is VrActivity) { env["NXRT_VR_ACTIVE"] = "1"; env["NXRT_HDR_MODE"] = "off" }
+        else if (GameLauncher.isHeadset(this)) env["NXRT_HEADSET_WINDOW"] = "1"   // platform.cpp gamepad_opened
         // Vulkan's swapchain dataspace tells Android how to composite the surface.
         // Pass the activity display's capabilities before SDL starts the renderer.
         hdrDisplayCapabilities(display)?.let { hdr ->
@@ -117,6 +118,42 @@ class GameActivity : SDLActivity() {
     @Suppress("unused")
     fun takeAppMessage(): Long = org.recompia.pkp.overlay.TouchOverlay.takeMessage()
 
+    /** Android's memory warnings since the runtime's last poll: the worst onTrimMemory level, [LOW_MEMORY] for onLowMemory, 0 none. */
+    private val memoryWarning = java.util.concurrent.atomic.AtomicInteger(0)
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Log.i(Paths.TAG, "memory warning: onTrimMemory $level")
+        memoryWarning.accumulateAndGet(level) { a, b -> maxOf(a, b) }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        Log.i(Paths.TAG, "memory warning: onLowMemory")
+        memoryWarning.accumulateAndGet(LOW_MEMORY) { a, b -> maxOf(a, b) }
+    }
+
+    /** The runtime's poll for them (runtime/src/os/os_android_memory.cpp, by name over JNI): frame generation frees its images. */
+    @Suppress("unused")
+    fun takeMemoryWarning(): Int = memoryWarning.getAndSet(0)
+
+    /** The runtime's photo for the gallery (runtime/src/os/os_android_photo.cpp, by name over JNI, on a worker thread): RGBA rows in the
+     *  runtime's own memory, valid until this returns; [details]: PhotoDetails' JSON. False: not kept, and the player was told. */
+    @Suppress("unused")
+    fun savePhoto(rgba: java.nio.ByteBuffer, width: Int, height: Int, takenMs: Long, details: ByteArray): Boolean = try {
+        val picture = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            picture.copyPixelsFromBuffer(rgba)
+            PhotoStore.publish(this, picture, takenMs, String(details, Charsets.UTF_8))
+        } finally { picture.recycle() }
+        true
+    } catch (e: Throwable) {   // also OutOfMemoryError: the game goes on without the photo
+        Log.w(Paths.TAG, "photo not saved", e)
+        runOnUiThread { android.widget.Toast.makeText(this, R.string.ui_photo_failed, android.widget.Toast.LENGTH_LONG).show() }
+        false
+    }
+
     /** The runtime's start-up phases (runtime/src/os/os_app_phase.h), on the UI thread. */
     override fun onUnhandledMessage(command: Int, param: Any?): Boolean {
         if (org.recompia.pkp.overlay.TouchOverlay.onRuntimeMessage(command, param as? Int ?: 0)) return true
@@ -158,15 +195,13 @@ class GameActivity : SDLActivity() {
     // libc++_shared.so resolves as NEEDED from the APK lib dir
     override fun getLibraries(): Array<String> = arrayOf("SDL3", runtimeLibrary())
 
-    /** The runtime the library SDL loads was linked against (its DT_NEEDED: pkp_build.py runtime_lib()), so the process loads that
-     *  one alone: a 2.0.1a library loading 3.0.0's libpkp_rt.so too would get two runtimes. None named (no or unreadable library):
-     *  libpkp_rt.so, and SDL then reports the library itself. */
+    /** The runtime the library SDL loads was linked against (its DT_NEEDED). None named (no or unreadable library): libpkp_rt.so, and SDL then reports the library itself. */
     private fun runtimeLibrary(): String {
         val lib = java.io.File(getMainSharedObject())
         val named = org.recompia.pkp.build.LibraryCheck.runtime(lib)
         val file = named ?: "libpkp_rt.so"
         val present = java.io.File(applicationInfo.nativeLibraryDir, file).isFile
-        Log.i(Paths.TAG, "game start: runtime $file " + (if (named != null) "(named by ${lib.name})" else "(${lib.name} names none, the 3.0.0 default)") +
+        Log.i(Paths.TAG, "game start: runtime $file " + (if (named != null) "(named by ${lib.name})" else "(${lib.name} names none, the default)") +
             (if (present) "" else "; it is not in this app: install the app again"))
         return file.removePrefix("lib").removeSuffix(".so")
     }
@@ -205,6 +240,8 @@ class GameActivity : SDLActivity() {
     // Smooth display may have changed while the game was in the background. Set before SDL resumes: the runtime reads the variable again
     // only for the new surface that follows (platform.cpp android_rates), so it is never read while being written
     override fun onResume() {
+        // on screen: the moment a foreground service may start (once per game; a running one ignores the repeat)
+        if (problem == null && !serviceStarted) { serviceStarted = true; GameService.start(this) }
         val rates = displayRates()
         if (rates != System.getenv(RATES_ENV)) runCatching {
             if (rates != null) android.system.Os.setenv(RATES_ENV, rates, true) else android.system.Os.unsetenv(RATES_ENV)
@@ -230,11 +267,15 @@ class GameActivity : SDLActivity() {
         }
     }
 
+    private var serviceStarted = false
     private var homeStarted = false
     /** Only a game that really started records its end (a missing library must not stretch the last session). */
     private var sessionStarted = false
 
     override fun onDestroy() {
+        // First: SDL's onDestroy ends the game, and the runtime then ends the process before that call returns. A service still started at
+        // that moment comes back without a game when the player swiped the game away (GameService.onTaskRemoved).
+        GameService.stop(this)
         super.onDestroy()
         if (isFinishing) {
             if (!homeStarted && sessionStarted) org.recompia.pkp.ui.GameSession.ended(this)
@@ -248,5 +289,7 @@ class GameActivity : SDLActivity() {
     private companion object {
         const val RATES_ENV = "NXRT_ANDROID_DISPLAY_RATES"
         const val HAPTICS_ENV = "NXRT_ANDROID_HAPTICS"
+        /** onLowMemory in takeMemoryWarning, above every onTrimMemory level (os_android_memory.h kLowMemory). */
+        const val LOW_MEMORY = 100
     }
 }

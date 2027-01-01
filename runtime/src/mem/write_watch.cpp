@@ -78,6 +78,7 @@ std::atomic<uint64_t> g_faults{0};
 std::atomic<uint64_t> g_waits{0};      // rounds a fault waited for another releaser (statistics, tests)
 std::atomic<uint64_t> g_guard_faults{0};   // accesses that hit a guarded page
 std::atomic<GuardHandler> g_guard_fn{nullptr};
+std::atomic<uint64_t> g_host_pages{0};   // tests: guest pages in a host page, 0 = ask the system (set_host_pages)
 std::mutex g_mu;                       // create / destroy
 PVOID g_veh = nullptr;
 
@@ -99,12 +100,18 @@ bool os_write_overlaps(uint64_t lo, uint64_t hi) {
 
 uint64_t bit(uint64_t page) { return uint64_t{1} << (page & 63); }
 
-// A host page (4 KiB on Windows, 16 KiB on Apple silicon) is the smallest range the OS can protect, and the POSIX shim applies a
-// host page the union of its guest pages' protections (os_posix_mem.cpp, host_page_protect): arming one 4 KiB guest page of a
-// 16 KiB host page would leave the page writable, so the fault this tracker lives on would never come and the owner's copy would
-// go stale. Every range arm(), guard() and release_page() touch is rounded out to the host page and the bits go with it, so the
-// bitmap and the protection always agree. On a 4 KiB host page these helpers change nothing.
+// A host page (4 KiB on Windows and most Linux machines, 16 KiB on Apple silicon) is the smallest range the OS can protect, and the POSIX
+// shim gives a host page the union of its guest pages' protections (os_posix_mem.cpp, host_page_protect). Three rules follow, and every
+// function below keeps them; with 4 KiB host pages they change nothing:
+//  1. Protection goes by whole host pages. `prot` (armed) is therefore the same for all guest pages of a host page, and a host page that
+//     is only partly in the region is never armed: the pages outside it stay writable, so the union would leave it writable too.
+//  2. `valid` and `guard` go by guest page: they say something about the owner's copy of that page. Arming or releasing a page never makes
+//     another page valid (a page the CPU has written and nobody has copied again would count as current, and draws would read stale
+//     vertices and textures).
+//  3. While a host page is writable no guest page on it is valid.
 uint64_t host_pages() {
+    const uint64_t t = g_host_pages.load(std::memory_order_relaxed);
+    if (t) return t;
     static const uint64_t n = [] {
         SYSTEM_INFO si{};
         GetSystemInfo(&si);
@@ -113,11 +120,14 @@ uint64_t host_pages() {
     return n;
 }
 
-// The guest pages of the host page `page` shares, clamped to the region.
+uint64_t host_lo(uint64_t addr) { return addr & ~(host_pages() * kPage - 1); }
+uint64_t host_hi(uint64_t addr) { return host_lo(addr + host_pages() * kPage - 1); }
+
+// The guest pages of the host page that page `page` lies on, clamped to the region (whose base need not start a host page).
 void host_group(const Region* r, uint64_t page, uint64_t& first, uint64_t& count) {
-    const uint64_t n = host_pages();
-    first = page & ~(n - 1);
-    count = std::min(n, r->npages - first);
+    const uint64_t lo = host_lo(r->base + page * kPage), hi = lo + host_pages() * kPage, end = r->base + r->npages * kPage;
+    first = (std::max(lo, r->base) - r->base) / kPage;
+    count = (std::min(hi, end) - r->base) / kPage - first;
 }
 
 // [first, first + count) rounded out to whole host pages (clamped to the region): first and count in, first and count out.
@@ -129,6 +139,12 @@ void to_host_pages(const Region* r, uint64_t& first, uint64_t& count) {
     host_group(r, last - 1, f1, c1);
     first = f0;
     count = f1 + c1 - f0;
+}
+
+// Whether [first, first + count), rounded out already, starts and ends with a host page that lies wholly in the region (rule 1).
+bool whole_host_pages(const Region* r, uint64_t first, uint64_t count) {
+    const uint64_t lo = r->base + first * kPage, hi = lo + count * kPage;
+    return host_lo(lo) == lo && host_lo(hi) == hi;
 }
 
 std::atomic<bool> g_sum_scan{true};                    // take_written reads wsum (set_summary_scan); off: every word, as before
@@ -278,17 +294,24 @@ void fault_stat(const Region* r, uint64_t addr) {
     g_fs_since = now;
 }
 
-// The guarded pages among [first, first + count) become read-only (armed) again. The caller holds the region's lock exclusive.
+// The guarded pages among [first, first + count) are no longer guarded. A host page becomes read-only (armed) again with its last guarded
+// page; until then it stays inaccessible, and an access to it brings the others home first (on_fault). The caller holds the region's lock
+// exclusive.
 void unguard_locked(Region* r, uint64_t first, uint64_t count) {
-    for (uint64_t p = first; p < first + count;) {
-        if (!test(r->guard.get(), p)) { ++p; continue; }
-        uint64_t q = p;
-        while (q < first + count && test(r->guard.get(), q)) ++q;
-        // protection first, then the bit: a fault that finds the bit clear must find the page accessible (the read path takes no lock)
-        DWORD was = 0;
-        VirtualProtect(reinterpret_cast<void*>(r->base + p * kPage), static_cast<SIZE_T>((q - p) * kPage), PAGE_READONLY, &was);
-        set_bits(r->guard.get(), p, q - p, false);
-        p = q;
+    const uint64_t end = first + count;
+    for (uint64_t p = first; p < end;) {
+        uint64_t g0 = 0, gn = 0;
+        host_group(r, p, g0, gn);
+        const uint64_t a = std::max(p, g0), b = std::min(end, g0 + gn);
+        p = g0 + gn;
+        if (!any_set(r->guard.get(), a, b - a)) continue;
+        const bool others = any_set(r->guard.get(), g0, a - g0) || any_set(r->guard.get(), b, g0 + gn - b);
+        if (!others) {
+            // protection first, then the bits: a fault that finds no bit must find the page accessible (the read path takes no lock)
+            DWORD was = 0;
+            VirtualProtect(reinterpret_cast<void*>(r->base + g0 * kPage), static_cast<SIZE_T>(gn * kPage), PAGE_READONLY, &was);
+        }
+        set_bits(r->guard.get(), a, b - a, false);
     }
 }
 
@@ -307,6 +330,20 @@ bool guarded_at(uint64_t addr) {
 
 void drop_guard(uint64_t addr, uint64_t size);   // below
 
+// Every guarded page of the host pages in [lo, hi) is made current by its owner and unguarded, except those in [skip_lo, skip_hi). A guarded
+// page keeps its whole host page inaccessible, so whoever needs one page of it needs them all home. Outside every lock: the handler may wait
+// for the GPU. True when there was one.
+bool fetch_guarded(uint64_t lo, uint64_t hi, uint64_t skip_lo = 0, uint64_t skip_hi = 0) {
+    bool any = false;
+    for (uint64_t a = host_lo(lo), end = host_hi(hi); a < end; a += kPage) {
+        if ((a >= skip_lo && a < skip_hi) || !guarded_at(a)) continue;
+        any = true;
+        if (GuardHandler fn = g_guard_fn.load(std::memory_order_acquire)) fn(a);
+        drop_guard(a, kPage);   // still guarded (no handler, or it found nothing): not any more, as it is
+    }
+    return any;
+}
+
 LONG CALLBACK on_fault(EXCEPTION_POINTERS* ep) {
     if (!ep || !ep->ExceptionRecord) return EXCEPTION_CONTINUE_SEARCH;
     const EXCEPTION_RECORD* rec = ep->ExceptionRecord;
@@ -321,10 +358,8 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* ep) {
     nxrt::HitchTimer ht(nxrt::kHpFaults);      // the hitch line: time in this handler (a wait for arm's exclusive lock included)
     // A guarded page (read or write): the owner makes it current first (outside every lock: it may wait for the GPU). A write then faults
     // again on the read-only page and is tracked as usual.
-    if (guarded_at(addr)) {
+    if (fetch_guarded(addr, addr + 1)) {   // its own newer bytes, or those of a page it shares the host page with
         g_guard_faults.fetch_add(1, std::memory_order_relaxed);
-        if (GuardHandler fn = g_guard_fn.load(std::memory_order_acquire)) fn(addr & ~(kPage - 1));
-        drop_guard(addr & ~(kPage - 1), kPage);   // still guarded (no handler, or it found nothing): read-only again, as it is
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     if (kind != 1) {
@@ -350,6 +385,8 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* ep) {
         host_rip = static_cast<uint64_t>(ep->ContextRecord->Pc);
 #endif
 #elif defined(__aarch64__)
+        host_rip = static_cast<uint64_t>(ep->ContextRecord->pc);
+#elif defined(__x86_64__)
         host_rip = static_cast<uint64_t>(ep->ContextRecord->pc);
 #endif
     }
@@ -408,11 +445,9 @@ void drop_guard(uint64_t addr, uint64_t size) {
         const uint64_t lo = std::max(addr, r->base), end = std::min(addr + size, r->base + r->npages * kPage);
         if (lo >= end) continue;
         const uint64_t first = (lo - r->base) / kPage, last = (end - 1 - r->base) / kPage;
-        uint64_t f = first, c = last - first + 1;
-        to_host_pages(r, f, c);
-        if (!any_set(r->guard.get(), f, c)) continue;
+        if (!any_set(r->guard.get(), first, last - first + 1)) continue;
         ExclusiveLock lk(r);
-        unguard_locked(r, f, c);
+        unguard_locked(r, first, last - first + 1);
     }
     g_busy.fetch_sub(1, std::memory_order_seq_cst);
 }
@@ -508,7 +543,9 @@ bool arm(Region* r, uint64_t first, uint64_t count) {
     if (!r || !count || first >= r->npages || count > r->npages - first) return false;
     nxrt::HitchTimer ht(nxrt::kHpWwArm);
     ExclusiveLock lk(r);
+    const uint64_t want = first, nwant = count;   // the pages the owner copies: only these become valid (rule 2)
     to_host_pages(r, first, count);
+    if (!whole_host_pages(r, first, count)) return false;   // rule 1: a write to the page would not fault
     if (any_set(r->ban.get(), first, count)) return false;
     const uint64_t a = r->base + first * kPage, n = count * kPage;
     // A file read (or a mapping change in memory.cpp) into these pages is in progress: leave them alone. Its scope is published before it
@@ -527,14 +564,10 @@ bool arm(Region* r, uint64_t first, uint64_t count) {
     }
     // Under the exclusive lock no fault is handled until both bits and protection are in place; a write that faults meanwhile waits and
     // then releases the page. A write that lands before the protection does not fault, and the owner's copy (made later) still sees it.
-    set_bits(r->prot.get(), first, count, true);
-    set_bits(r->valid.get(), first, count, true);
     DWORD was = 0;
-    if (!VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_READONLY, &was)) {
-        set_bits(r->valid.get(), first, count, false);
-        set_bits(r->prot.get(), first, count, false);
-        return false;
-    }
+    if (!VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_READONLY, &was)) return false;
+    set_bits(r->prot.get(), first, count, true);
+    set_bits(r->valid.get(), want, nwant, true);
     return true;
 }
 
@@ -561,10 +594,23 @@ uint64_t owner_write_begin(Region* r, uint64_t first, uint64_t count) {
     uint64_t n = 0;
     while (n < count && test(r->valid.get(), first + n) && test(r->prot.get(), first + n) && !test(r->guard.get(), first + n)) ++n;
     if (!n) return 0;
+    uint64_t f = first, c = n;
+    to_host_pages(r, f, c);
+    if (any_set(r->guard.get(), f, c)) return 0;   // a neighbour's newer bytes are not home yet: the ordinary way (before_os_write) fetches them
     DWORD was = 0;
-    if (!VirtualProtect(reinterpret_cast<void*>(r->base + first * kPage), static_cast<SIZE_T>(n * kPage), PAGE_READWRITE, &was)) return 0;
-    set_bits(r->valid.get(), first, n, false);
-    set_bits(r->prot.get(), first, n, false);
+    if (!VirtualProtect(reinterpret_cast<void*>(r->base + f * kPage), static_cast<SIZE_T>(c * kPage), PAGE_READWRITE, &was)) return 0;
+    // Rule 3: the CPU can now write the other guest pages of these host pages unseen, so they count as written.
+    const uint64_t past = first + n, end = f + c;
+    if (first > f) {
+        set_bits(r->written.get(), f, first - f, true);
+        sum_mark(r, f, first - f);
+    }
+    if (end > past) {
+        set_bits(r->written.get(), past, end - past, true);
+        sum_mark(r, past, end - past);
+    }
+    set_bits(r->valid.get(), f, c, false);
+    set_bits(r->prot.get(), f, c, false);
     return n;
 }
 
@@ -581,25 +627,26 @@ void set_guard_handler(GuardHandler fn) { g_guard_fn.store(fn, std::memory_order
 bool guard(Region* r, uint64_t first, uint64_t count) {
     if (!r || !count || first >= r->npages || count > r->npages - first) return false;
     ExclusiveLock lk(r);
+    const uint64_t want = first, nwant = count;   // only these hold newer bytes; the rest of their host pages waits with them (on_fault)
     to_host_pages(r, first, count);
     if (!all_set(r->prot.get(), first, count) || any_set(r->ban.get(), first, count)) return false;
     const uint64_t a = r->base + first * kPage, n = count * kPage;
     if (os_write_overlaps(a, a + n)) return false;
-    set_bits(r->guard.get(), first, count, true);
+    if (all_set(r->guard.get(), want, nwant)) return true;
+    std::vector<uint64_t> added;
+    for (uint64_t p = want; p < want + nwant; ++p)
+        if (!test(r->guard.get(), p)) added.push_back(p);
+    set_bits(r->guard.get(), want, nwant, true);
     DWORD was = 0;
-    if (!VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_NOACCESS, &was)) {
-        VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_READONLY, &was);
-        set_bits(r->guard.get(), first, count, false);
-        return false;
-    }
-    return true;
+    if (VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_NOACCESS, &was)) return true;
+    for (const uint64_t p : added) unguard_locked(r, p, 1);
+    return false;
 }
 
 void unguard(Region* r, uint64_t first, uint64_t count) {
     if (!r || first >= r->npages) return;
     count = std::min(count, r->npages - first);
     if (!count) return;
-    to_host_pages(r, first, count);
     if (!any_set(r->guard.get(), first, count)) return;
     ExclusiveLock lk(r);
     unguard_locked(r, first, count);
@@ -713,25 +760,13 @@ void before_os_read(const void* p, uint64_t n) {
     // stay armed: a read does not change them.
     lazy::materialize(p, n);   // a page the heap has not charged yet fails the OS call (lazy_commit.h)
     if (!n || g_live.load(std::memory_order_acquire) == 0) return;
-    const uint64_t lo = reinterpret_cast<uint64_t>(p) & ~(kPage - 1), hi = reinterpret_cast<uint64_t>(p) + n;
-    for (uint64_t a = lo; a < hi; a += kPage)
-        if (guarded_at(a)) {
-            if (GuardHandler fn = g_guard_fn.load(std::memory_order_acquire)) fn(a);
-            drop_guard(a, kPage);
-        }
+    fetch_guarded(reinterpret_cast<uint64_t>(p), reinterpret_cast<uint64_t>(p) + n);
 }
 
 void before_os_write(const void* p, uint64_t n) {
     lazy::materialize(p, n);   // a page the heap has not charged yet fails the OS call (lazy_commit.h)
     // guarded pages first: their owner makes them current (the write may cover only part of a page), outside the region locks
-    if (n && g_live.load(std::memory_order_acquire) != 0) {
-        const uint64_t lo = reinterpret_cast<uint64_t>(p) & ~(kPage - 1), hi = reinterpret_cast<uint64_t>(p) + n;
-        for (uint64_t a = lo; a < hi; a += kPage)
-            if (guarded_at(a)) {
-                if (GuardHandler fn = g_guard_fn.load(std::memory_order_acquire)) fn(a);
-                drop_guard(a, kPage);
-            }
-    }
+    if (n && g_live.load(std::memory_order_acquire) != 0) fetch_guarded(reinterpret_cast<uint64_t>(p), reinterpret_cast<uint64_t>(p) + n);
     for_regions(reinterpret_cast<uint64_t>(p), n, [](Region* r, uint64_t first, uint64_t count) {
         for (uint64_t q = first; q < first + count; ++q)
             if (test(r->prot.get(), q)) release_page(r, q);
@@ -739,21 +774,39 @@ void before_os_write(const void* p, uint64_t n) {
 }
 
 void forget(uint64_t addr, uint64_t size, bool ban) {
-    for_regions(addr, size, [ban](Region* r, uint64_t first, uint64_t count) {
-        if (ban) set_bits(r->ban.get(), first, count, true);
-        if (!any_set(r->prot.get(), first, count) && !any_set(r->valid.get(), first, count)) return;
-        for (uint64_t q = first; q < first + count; ++q)           // guarded pages: read-only first (the owner's newer copy is dropped)
-            if (test(r->guard.get(), q)) {              // protection first, then the bit (see unguard_locked)
-                DWORD was = 0;
-                VirtualProtect(reinterpret_cast<void*>(r->base + q * kPage), kPage, PAGE_READONLY, &was);
-                r->guard[q >> 6].fetch_and(~bit(q), std::memory_order_acq_rel);
+    const uint64_t lo = addr & ~(kPage - 1), hi = (addr + size + kPage - 1) & ~(kPage - 1);
+    for (bool again = true; again;) {
+        again = false;
+        // The guards in the range are dropped (their newer copy goes with the mapping), but not those of pages that only share a host page
+        // with it: they come home first, and a guard set since then sends us round once more.
+        if (size && g_live.load(std::memory_order_acquire) != 0) fetch_guarded(lo, hi, lo, hi);
+        for_regions(addr, size, [&again, ban](Region* r, uint64_t first, uint64_t count) {
+            if (ban) set_bits(r->ban.get(), first, count, true);
+            if (!any_set(r->prot.get(), first, count) && !any_set(r->valid.get(), first, count)) return;
+            uint64_t f = first, c = count;
+            to_host_pages(r, f, c);
+            const uint64_t past = first + count, end = f + c;
+            if (any_set(r->guard.get(), f, first - f) || any_set(r->guard.get(), past, end - past)) {
+                again = true;
+                return;
             }
-        for (uint64_t q = first; q < first + count; ++q)           // armed pages go back to read-write (the caller may then set its own)
-            if (test(r->prot.get(), q)) release_page(r, q);
-        set_bits(r->valid.get(), first, count, false);
-        set_bits(r->written.get(), first, count, true);
-        sum_mark(r, first, count);
-    });
+            for (uint64_t q = first; q < past;) {     // guarded pages: read-only first (protection first, then the bits: see unguard_locked)
+                uint64_t g0 = 0, gn = 0;
+                host_group(r, q, g0, gn);
+                if (any_set(r->guard.get(), g0, gn)) {
+                    DWORD was = 0;
+                    VirtualProtect(reinterpret_cast<void*>(r->base + g0 * kPage), static_cast<SIZE_T>(gn * kPage), PAGE_READONLY, &was);
+                    set_bits(r->guard.get(), g0, gn, false);
+                }
+                q = g0 + gn;
+            }
+            for (uint64_t q = first; q < past; ++q)   // armed pages go back to read-write (the caller may then set its own)
+                if (test(r->prot.get(), q)) release_page(r, q);
+            set_bits(r->valid.get(), first, count, false);
+            set_bits(r->written.get(), first, count, true);
+            sum_mark(r, first, count);
+        });
+    }
 }
 
 void ban_section(uint64_t offset, uint64_t size) { forget(kHeapBase + offset, size, true); }
@@ -763,6 +816,9 @@ void set_write_fault_handler(Region* r, WriteFaultHandler fn, void* ctx) {
     r->fault_ctx.store(ctx, std::memory_order_release);
     r->fault_fn.store(fn, std::memory_order_release);
 }
+
+void set_host_pages(uint64_t n) { g_host_pages.store(n, std::memory_order_relaxed); }
+uint64_t host_pages_now() { return host_pages(); }
 
 uint64_t faults() { return g_faults.load(std::memory_order_relaxed); }
 

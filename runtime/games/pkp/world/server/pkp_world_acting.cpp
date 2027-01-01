@@ -13,6 +13,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_player_data.h"
 #include "world/shared/pkp_world_players.h"
 
@@ -133,6 +134,46 @@ int on_member_of_user(::Ctx* c, uint64_t, void*) {
 
 }  // namespace
 
+VisitorIdentity::VisitorIdentity(uint64_t base, unsigned slot, const std::string& uuid) {
+    if (slot != 0) {
+        valid_ = true;
+        return;
+    }
+    uint8_t uid[L::kUserIdSize]{};
+    const uint64_t root = guest::deref(base + L::kSaveRoot);
+    if (!parse_uuid(uuid, uid) || !guest::ok(root, L::kSaveRootSize) || !bodies::applied_body(slot, uuid)) {
+        NXLOG_W(kTag, "acting: member zero could not bind the visitor's character");
+        return;
+    }
+    const auto look = bodies::visitor_look(slot);
+    const auto pp = player_data::pp_for(uuid);
+    root_ = root;
+    auto bind = [root](uint64_t offset, auto& saved, const uint8_t* replacement) {
+        auto* row = reinterpret_cast<uint8_t*>(root + offset);
+        std::memcpy(saved.data(), row, saved.size());
+        if (replacement) std::memcpy(row, replacement, saved.size());
+    };
+    bind(L::kMemberTable + L::kMemberUserId, member_, uid);
+    bind(L::kMemberTable + L::kMemberAbilityFlags, flags_, reinterpret_cast<const uint8_t*>(root + L::kSaveAbilities));
+    bind(L::kSlotUuids, honey_, uid);
+    bind(L::kLookRecords + L::kLookPayload, look_, look.size() == look_.size() ? look.data() : nullptr);
+    pp_ = guest::rd<uint16_t>(root + L::kSaveSkills + L::kSkillPP);
+    if (pp) guest::wr<uint16_t>(root + L::kSaveSkills + L::kSkillPP, *pp);
+    valid_ = true;
+}
+
+VisitorIdentity::~VisitorIdentity() {
+    if (!root_) return;
+    auto restore = [this](uint64_t offset, const auto& saved) {
+        std::memcpy(reinterpret_cast<void*>(root_ + offset), saved.data(), saved.size());
+    };
+    restore(L::kMemberTable + L::kMemberUserId, member_);
+    restore(L::kMemberTable + L::kMemberAbilityFlags, flags_);
+    restore(L::kSlotUuids, honey_);
+    restore(L::kLookRecords + L::kLookPayload, look_);
+    guest::wr<uint16_t>(root_ + L::kSaveSkills + L::kSkillPP, pp_);
+}
+
 void install(HookSet& hooks, uint64_t base) {
     g_hook_base = base;
     g_is_local_callers.clear();
@@ -163,7 +204,16 @@ bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope*
         *why = !pm ? "no player manager" : !s->own_body ? "no body in PM slot " + std::to_string(into) : "no server body in the player's slot";
         return false;
     }
+    const std::string u = player_data::uuid(slot);
+    if (slot == 0) {
+        s->visitor = std::make_unique<VisitorIdentity>(base, slot, u);
+        if (!s->visitor->valid()) {
+            *why = "the server body is not bound to this visitor";
+            return false;
+        }
+    }
     if (!bag::read(base, &s->own_bag) || !bag::write(base, player_bag)) {
+        s->visitor.reset();
         *why = "the bag could not be swapped in";
         return false;
     }
@@ -205,7 +255,6 @@ bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope*
     // H18 (PLAN 3.5): swap the 49 B identity block (R + 0x13d3a68: 33 B m_PlayerName + 16 B m_UserID at 0x13d3a89)
     // so 0x2cfc88 (offline arm) and every inline reader of R+0x13d3a89 see the acting player's UUID and name.
     const uint64_t r = guest::deref(base + L::kSaveRoot);
-    const std::string u = player_data::uuid(slot);
     uint8_t uid[L::kUserIdSize]{};
     if (r && guest::ok(r + L::kOwnPlayerName, L::kOwnIdentityBytes) && parse_uuid(u, uid)) {
         std::memcpy(s->own_identity.data(), reinterpret_cast<const void*>(r + L::kOwnPlayerName), L::kOwnIdentityBytes);
@@ -294,6 +343,16 @@ bool enter(uint64_t base, unsigned slot, const bag::Contents& player_bag, Scope*
             }
         }
     }
+    if constexpr (L::kPlayerRoomState != 0) {
+        if (r && guest::ok(r + L::kHouseInside, 4) && guest::ok(s->body + L::kPlayerRoomState, L::kPlayerRoomId + 1)) {
+            s->saved_house_inside = guest::rd<uint32_t>(r + L::kHouseInside);
+            const uint32_t room = guest::rd<uint8_t>(s->body + L::kPlayerRoomState + L::kPlayerRoomId);
+            if (room != s->saved_house_inside) {
+                guest::wr<uint32_t>(r + L::kHouseInside, room);
+                s->house_inside_swapped = true;
+            }
+        }
+    }
     s->prev_slot = g_current_slot;
     s->prev_into = g_current_into;
     s->prev_own = g_server_own_body;
@@ -323,9 +382,11 @@ void leave(uint64_t base, Scope& s, bag::Contents* after) {
     g_current_into = s.prev_into;
     g_server_own_body = s.prev_own;
     g_acting_body = s.prev_body;
-    if (s.identity_swapped || s.name_slot_swapped || s.saved_known_count) {
+    if (s.identity_swapped || s.name_slot_swapped || s.saved_known_count || s.house_inside_swapped) {
         const uint64_t r = guest::deref(base + L::kSaveRoot);
         if (r) {
+            if (s.house_inside_swapped && guest::ok(r + L::kHouseInside, 4))
+                guest::wr<uint32_t>(r + L::kHouseInside, s.saved_house_inside);
             if (s.saved_known_count && guest::ok(r + L::kKnownPlayers, uint64_t{L::kKnownPlayerCount} * L::kKnownPlayerStride)) {
                 for (uint32_t k = s.saved_known_count; k > 0; --k) {
                     const auto& sv = s.saved_known[k - 1];
@@ -342,6 +403,7 @@ void leave(uint64_t base, Scope& s, bag::Contents* after) {
                 std::memcpy(reinterpret_cast<void*>(r + L::kOwnPlayerName), s.own_identity.data(), L::kOwnIdentityBytes);
         }
     }
+    s.visitor.reset();
     bag::read(base, after);
     bag::write(base, s.own_bag);
     if (s.swapped) {

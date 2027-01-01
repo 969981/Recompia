@@ -99,6 +99,11 @@ bool tip_unlock(uint64_t rows_root, uint32_t id, bool unlock) {
     return shared;
 }
 
+bool tip_seen(uint32_t id) {
+    std::lock_guard lock(g_history_mu);
+    return id && id <= layout::kTipMax && (g_history[id * 2 + 1] & 4) != 0;
+}
+
 void install(uint64_t base) {
     clear_tutorial_history();
     g_base = base;
@@ -122,7 +127,7 @@ extern "C" void pkp_terminal_ui_store(uint64_t fn, uint64_t addr, uint64_t value
     // materials drop, moves a stack into the open box.
     // Commit ONLY those exact two payload offsets inside kBagOnline via write_save; kBagOffline, all other callers, and all calls outside those narrow scopes remain cut.
     const bool allow_online_bag = world::terminal::tunnel::active() &&
-                                  (world::terminal::tunnel::dispatching() || screens::plain_bag_open(base) || screens::box_open(base) || screens::drop_panel(base));
+                                  (world::terminal::tunnel::dispatching() || screens::plain_bag_open(base) || screens::box_panel_open(base));
     if (allow_online_bag && root && addr >= root &&
         ((L::kBagRemoveMainFn && fn_rel == L::kBagRemoveMainFn) ||
          (L::kBagRemoveHandyFn && fn_rel == L::kBagRemoveHandyFn))) {

@@ -31,11 +31,12 @@
 #include "nxrt/services.h"
 
 #include "pkp/core/pkp_game.h"
+#include "pkp/world/shared/pkp_world_mods.h"
 #include "nx_modules.gen.h"
 
 #ifdef PKP_RT_DLL
 #include "pkp_rt_api.h"
-// The edited game code (client_strength_201.py, client_arrival_201.py, client_daily_find_201.py) defines these so that a static link without the edits fails. A DLL
+// The edited game code (client_strength.py, client_arrival.py, client_daily_find.py) defines these so that a static link without the edits fails. A DLL
 // cannot import from the program that loads it. Here pkp_coop.py makes sure of the edits instead: it applies every one or stops the build.
 extern "C" bool pkp_strength_sender_lift() { return true; }
 extern "C" bool pkp_newcomer_scene_lift() { return true; }
@@ -419,10 +420,7 @@ int main(int argc, char** argv) {
         nxrt::module_protect_all();
     }
 
-    // The player's Modtopia mods, at the same moment as in pkp_main.cpp. Those that change the game for others are held back.
-    nxrt::mods::start({.host_version = PKP_VERSION, .visitor = true,
-                       .held = {{"community_achievements", "it would count what everyone does in the shared world as this player's own"}},
-                       .hooks_built = "build/coop-mod-hooks-built.tsv"});   // pkp_coop.py writes it with this program
+    nxrt::games::pkp::start_coop_mods(PKP_VERSION, nxrt::mods::Role::Visitor);
 
     if (const int64_t s = nxrt::config_get_int("boot", "max_seconds", 0); s > 0)
         CreateThread(nullptr, 0, deadline_thread, reinterpret_cast<void*>(static_cast<uintptr_t>(s * 1000)), 0, nullptr);

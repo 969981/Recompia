@@ -17,7 +17,7 @@ bool active();
 bool activate(::Ctx* c);                                   // false while the game's globals are not there yet
 bool deactivate(::Ctx* c, bool stage_up, const char* why);  // true when it was active
 
-void set_seated(unsigned slot, bool seated);               // visitor slots 1..3
+void set_seated(unsigned slot, bool seated);               // visitor slots 0..3
 void clear_seated();
 // The game's member entry of a seat: its user id and the world's ability flags.
 void sync_member(unsigned slot, const std::string& uuid);

@@ -3,7 +3,7 @@
 // client; the enter stores the requested mode into a per-character byte of the save root (the mode mirror), a write the wall stops.
 //
 // This module is NOT diagnostics-only. note_request only logs, but the lift hook pkp_diag_mode_store (called by the client lift transform
-// recomp/games/pkp/visitor_mode_store_diag_201.py before that store; the name is the transform's symbol, so it is kept) answers whether the
+// recomp/games/pkp/visitor_mode_store_diag.py before that store; the name is the transform's symbol, so it is kept) answers whether the
 // native store runs: it returns false, skipping the store, for a player's body (any slot) outside replicated apply. A creature's store runs,
 // and may_write lets it past the wall: this client's own game puts the creature in a chair or bed, and reads the byte back when it makes the
 // body again. Nothing is saved here, the server never gets the byte, and the players' entry stays guarded.

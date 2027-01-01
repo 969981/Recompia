@@ -28,7 +28,7 @@ struct Tuning {
     // A game's live scale on some floats of one fragment shader's uniform block (the game: the fog strength on its height-fog pass). When the
     // scale is not 1, that block is bound from a copy in the upload ring with the chosen floats multiplied; the game's memory is left alone.
     std::atomic<uint64_t> ufs_hash{0};     // the fragment shader's hash (its 16 hex digits as a number); 0 = off
-    std::atomic<int> ufs_block{-1};        // the uniform block (NVN index, the N of fp_cN)
+    std::atomic<int> ufs_block{-1};        // the uniform block (NVN index: the N of fp_cN minus 3, the first bank the game binds)
     std::atomic<uint32_t> ufs_mask{0};     // bit i: the float at byte offset 4 * i of the block
     std::atomic<float> ufs_scale{1.0f};
     // A game's screen-space reduction compute shader that the game dispatches over the full NVN size of a
@@ -39,6 +39,10 @@ struct Tuning {
     std::atomic<uint64_t> csr_hash{0};     // the compute shader's hash (its 16 hex digits as a number); 0 = off
     std::atomic<int> csr_block{-1};        // the uniform block (NVN index: the N of cp_cN minus 3, the first bank the game binds)
     std::atomic<uint32_t> csr_mask{0};     // bit i: the float at byte offset 4 * i of the block
+    // A headset's Table view: the piece of the world it shows, a box in world units (x, y, z from, x, y, z to). The scene is drawn only where the
+    // box is in the picture; the rest of it keeps whatever was there and is not shown.
+    std::atomic<bool> piece_on{false};
+    std::atomic<float> piece[6]{};
     // A phone: the GPU time of the last frame whose submissions all finished (the union of their timestamp pairs), in microseconds, and
     // how many such frames there were; the game's dynamic resolution reads it. 0 = no timestamps (or not a phone).
     std::atomic<uint32_t> gpu_frame_us{0};

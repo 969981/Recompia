@@ -63,7 +63,7 @@ void note_request(const ::Ctx* c) {
                     current, pending, static_cast<unsigned long long>(c->x[30] - base), unsigned(anim::action(actor)));
 }
 
-// Called from the client lift (recomp/games/pkp/visitor_mode_store_diag_201.py) just before the native mode enter's store of the
+// Called from the client lift (recomp/games/pkp/visitor_mode_store_diag.py) just before the native mode enter's store of the
 // requested mode into the save root. Values by value; reads guest memory only. Returns whether the native store runs: false only for a
 // player's body outside replicated apply. One line per distinct (actor, mode, entry, caller, own, applying), then every 64th repeat.
 extern "C" bool pkp_diag_mode_store(uint64_t actor, uint64_t component, uint32_t mode, uint64_t entry, uint64_t caller) {

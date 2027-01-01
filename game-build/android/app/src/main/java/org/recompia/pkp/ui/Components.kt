@@ -61,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -158,20 +159,23 @@ fun GlassCard(modifier: Modifier = Modifier, strong: Boolean = true, padding: Dp
     )
 }
 
-/** The theme's art behind every screen (Rc.palette): sharp with the hero scrim on Home and the wizard, soft (blurred) elsewhere. */
+/** The theme's art, or the player's own photo (LauncherPhoto), behind every screen (Rc.palette): sharp with the hero scrim on Home and the wizard, soft (blurred) elsewhere. */
 @Composable
 fun ArtBackground(sharp: Boolean, content: @Composable BoxScope.() -> Unit) {
     Box(Modifier.fillMaxSize().background(Rc.bg)) {
         val p = Rc.palette
-        Image(
+        val own = if (sharp) LauncherPhoto.sharp else LauncherPhoto.soft
+        if (own != null) Image(own, null, Modifier.fillMaxSize().let { if (sharp) it else it.blur(28.dp) }, contentScale = ContentScale.Crop)
+        else Image(
             painterResource(if (sharp) p.art else p.artSoft),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = p.artAlign,
             modifier = Modifier.fillMaxSize(),
         )
+        val mid = if (own != null) 0.6f else p.scrimMid   // any picture can be bright: Meadow's scrim, the strongest
         Box(Modifier.fillMaxSize().background(
-            if (sharp) Brush.verticalGradient(0f to p.scrim.copy(alpha = 0.16f), 0.5f to p.scrim.copy(alpha = p.scrimMid), 1f to p.scrim.copy(alpha = 0.9f))
+            if (sharp) Brush.verticalGradient(0f to p.scrim.copy(alpha = if (own != null) 0.4f else 0.16f), 0.5f to p.scrim.copy(alpha = mid), 1f to p.scrim.copy(alpha = 0.9f))
             else Brush.verticalGradient(0f to p.scrim.copy(alpha = 0.6f), 1f to p.scrim.copy(alpha = 0.85f))
         ))
         content()

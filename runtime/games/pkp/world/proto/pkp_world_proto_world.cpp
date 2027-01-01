@@ -59,6 +59,8 @@ const char* intent_name(IntentType t) {
         case IntentType::StoryNotice: return "story-notice";
         case IntentType::DailyFind: return "daily-find";
         case IntentType::TakeOut: return "take-out";
+        case IntentType::RotomCd: return "rotom-cd";
+        case IntentType::StageClear: return "stage-clear";
         case IntentType::HabitatFound: return "habitat-found";
     }
     return "?";
@@ -107,7 +109,7 @@ std::vector<uint8_t> encode(const Intent& i) {
             w.u16(i.block);
             break;
         case IntentType::Talk:
-            w.u16(i.chara).u16(i.actor).u8(i.bar).u8(i.count).u32(i.item).u8(i.swap);
+            w.u16(i.chara).u16(i.actor).u8(i.bar).u8(i.count).u32(i.item).u16(i.search).u8(i.swap);
             if (i.swap)
                 for (const uint32_t v : i.swap_items) w.u32(v);
             break;
@@ -120,6 +122,8 @@ std::vector<uint8_t> encode(const Intent& i) {
         case IntentType::StoryNotice:
         case IntentType::DailyFind:
         case IntentType::TakeOut:
+        case IntentType::RotomCd:
+        case IntentType::StageClear:
             for (uint32_t v : i.menu) w.u32(v);
             break;
         case IntentType::Container: {
@@ -217,6 +221,7 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
             i->bar = r.u8();
             i->count = r.u8();
             i->item = r.u32();
+            i->search = r.u16();
             i->swap = r.u8();
             if (i->swap)
                 for (uint32_t& v : i->swap_items) v = r.u32();
@@ -230,6 +235,8 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
         case IntentType::StoryNotice:
         case IntentType::DailyFind:
         case IntentType::TakeOut:
+        case IntentType::RotomCd:
+        case IntentType::StageClear:
             for (uint32_t& v : i->menu) v = r.u32();
             break;
         case IntentType::Container: {

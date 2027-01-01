@@ -24,6 +24,7 @@ using namespace detail;
         if (!save_settings(st.files, st.settings, &err)) NXLOG_W(kTag, "cannot save %s: %s", st.files.shared.c_str(), err.c_str());
         st.dirty = false;
     }
+    gfx::wait_photos();   // one taken just before leaving
     if (flush_gpu_cache) nvn::backend_flush_caches();   // unsafe after VK_ERROR_DEVICE_LOST; normal early-exit paths still save it
     perf::session_end();     // TerminateProcess below: runtime::shutdown (hitch_stop) never runs on this path
     nxrt::log_flush();
@@ -279,6 +280,7 @@ bool start(const StartOptions& opt) {
     tt::set_key_sink(&key_sink);
     key_state::set_name_lookup(&key_scancode_by_name);
     if (st.renderer) screenshot::set_provider(&screenshot_provider, nullptr);
+    if (st.renderer) screenshot::set_photo_provider(&photo_provider);
     if (st.renderer) tt::set_screenshot_flush(&gfx::wait_screenshot_writes);
     set_hdr_luminance_sink(&extras::hdr_note_layer_luminance);
     perf_settings_register();

@@ -1,8 +1,8 @@
 # World Servers guide
 
-Run a shared world server so up to 3 players can build, explore and play through the story together on one persistent world, even when the player who set it up is not playing.
+Run a shared world server so players can build, explore and play through the story together on one persistent world, even when the player who set it up is not playing.
 
-Co-op is a beta. It runs on Windows, with game version 3.0.0. Nobody hosts from inside the game: a separate server program holds the one world and its one save, and every player joins as an equal visitor, also on the PC the server runs on.
+Co-op is a beta. It runs on Windows and Linux (the Steam Deck too), with game version 3.0.0. Nobody hosts from inside the game: a separate server program holds the one world and its one save, and every player joins as an equal visitor, also on the PC the server runs on.
 
 **On this page**
 
@@ -21,31 +21,37 @@ Co-op is a beta. It runs on Windows, with game version 3.0.0. Nobody hosts from 
 ## What you need
 
 - **The same release on the server and every player's PC.** The server checks the build version when a player joins and refuses mismatched builds with a clear message.
-- **Co-op set up.** Press **Set up co-op** on the Co-op page once. It builds the two co-op programs from your own game files, after the single-player game, and later updates keep them up to date.
-- **Game files of version 3.0.0.** Solo still plays 2.0.1a; co-op does not.
-- **Up to 3 players per world for now.** The game has room for four, and the server takes one place itself. Each player has their own bag, money, look, ability points and position, all kept on the server. All progress is shared: quests, requests, challenges, friendship with creatures, recipes, the stamp card and unlocks have one record for the whole world, and someone who joins later gets it too.
-- **Language and settings per player.** Each player can pick their own **Game language** in the launcher (**Settings > Game**, or the **Game language** button on the **Co-op** page); menus and overhead speech bubbles appear in that player's own language, while conversations and choices use the server's language. Recompia's **Settings** tabs are also available in-game during co-op (tabs and options that only apply to single player or the server stay hidden).
-- **Known limits:** Dream Islands stay closed in co-op for now.
+- **Co-op set up.** Switch to **Co-op** on Recompia's page and press **Set up co-op** once. It builds the two co-op programs from your own game files, after the single-player game, and later updates keep them up to date.
+- **Game files of version 3.0.0.**
+- **Up to 3 players by default.** Hosts can enable a fourth player experimentally. Use a disposable world because items or progress may be lost. The fourth player uses the server’s character slot without gaining host privileges. Each player has their own bag, money, look, ability points and position, all kept on the server. All progress is shared: quests, requests, challenges, friendship with creatures, recipes, the stamp card and unlocks have one record for the whole world, and someone who joins later gets it too.
+- **Language and settings per player.** Each player can pick their own **Game language** in the launcher (**Settings > Files > Game language**, or the **Game language** button on the **Co-op** page); menus, conversations, choices and overhead speech bubbles appear in that player's own language. A few lines may still appear in the server's language. Recompia's **Settings** tabs are also available in-game during co-op (tabs and options that only apply to single player or the server stay hidden).
+- **Dream Islands (experimental):** Inspect a Drifloon doll. It works in every area. If you moved Drifloon to another area, use the doll there. Accepting the trip takes everyone along without a separate vote. Finish joining before departure. Anyone who disconnects must wait until the group returns before rejoining. If a player cannot land, the server asks the group to return home. Cloud Islands remain unavailable.
 
 ## Host a server from the launcher
 
-1. Open the launcher and select **Co-op** (`Recompia: Co-op`) on the left rail.
-2. On the **Host a world** tab, choose an existing world folder or click **New / Copy** to start a new blank world, copy your single-player save, or pick another save folder.
-3. Choose how friends will connect:
-   - **Relay (recommended):** No port forwarding required. Share the **Server ID** (and optional **Password**) with your friends.
-   - **Direct connect:** Listen directly on a UDP port (default `47620`). Share your IP address, port and optional password.
-4. Set **Max players** (`1` to `3`) and an optional **Password**, then press **Start server** (or **Start and join**).
-5. Wait until the status changes to **Server ready**. You can press **Join local server** on the same PC to play on your own server, or leave it running for friends.
-6. Use the **Server console** on the **Host a world** tab to run server commands or read live log output, and press **Stop server** when finished so the world saves cleanly.
+1. Open Recompia in the launcher and switch from **Solo** to **Co-op**, next to **Play**. Your worlds are listed on the **Overview**.
+2. Press **New world**, give it a name and pick how it starts: **Fresh new world**, **Copy my single-player save**, **Choose another save folder…** or **Saves from the first online co-op**. Your single-player save is never changed.
+3. Press **Play** next to the world. The launcher starts the server, waits until it is ready and takes you in.
+4. To let friends in, press **Open** next to the world, then **Copy invite**, and send them the text. They paste it under **Join a world**.
+
+On the world's page you can also:
+
+- choose how friends connect under **Connection mode**:
+  - **Relay (Recommended):** no port forwarding. Friends join with the invite, or with the **Server ID** (and the **Password**, if you set one).
+  - **Direct connect:** the server listens on a UDP port (default `47620`). Give friends your IP address, the port and the password.
+- set a **Password** and **Max players** (`1` to `3`). Changes apply the next time the server starts.
+- press **Start server** to run the world without playing yourself, and **Stop server** when you are finished, so the world saves cleanly.
+- use the **Server console** while the server runs: commands, players, saving and the live log.
+- make and restore **World backups**. Stop the server before you restore one.
 
 ## Join a server from the launcher
 
-1. Select **Co-op** on the left rail and switch to **Join a world**.
-2. Under **Add a world**, enter:
-   - **World name:** any label you want to see in your list.
-   - **Connection:** either the host's **Server ID** (for relay) or **Server address** and **Port** (for direct connect, default `47620`).
-   - **Password:** if the host set one.
-3. Press **Add world**, then **Join** next to it in **Saved worlds**. The launcher starts the game directly into the server's world without overwriting your local single-player save.
+1. Open Recompia in the launcher, switch to **Co-op** and press **Join a world**.
+2. Press **Paste invite** if the host sent you one: it fills in everything. Otherwise pick the **Connection type** and type:
+   - **Relay (Server ID):** the host's **Server ID**.
+   - **Direct connect (IP & Port):** the host's address and port (default `47620`).
+   - **Password (optional):** if the host set one.
+3. Press **Join**. **Add world** only puts it in your list, and you press **Join** there later. Your single-player save is never overwritten.
 
 ## Older co-op saves and worlds
 
@@ -60,14 +66,21 @@ Co-op is a beta. It runs on Windows, with game version 3.0.0. Nobody hosts from 
 
 ## Mods in co-op
 
-Mods you switched on in the launcher also run in co-op when they only change your own game: pictures, sound, texts, the interface and similar. These stay off for now, and a message at the start names them:
+Use the **same Recompia build** on the server and every player's computer. Update the launcher on each computer and select your Solo profile. Co-op uses the mods enabled in that profile. Personal changes to pictures, sound, text and menus can differ between players.
 
-- Mods that change the game for others, such as stack sizes, weather or the length of a day. The server would have to run them too.
-- Community Achievements. It would count what everyone does in the shared world as your own.
+For shared mods, the host and every player need the same mods enabled with matching versions and settings. If you cannot join or rejoin, compare these settings first.
 
-Mods that need hook points in the game, such as most camera mods, work in co-op after the launcher has built the game again. It asks for that with **Set up again** as soon as the mods you have on need other hook points, for Solo and co-op together. If the message at the start still names such a mod, `setup.log` says why.
+| Mod | Settings to match |
+| --- | --- |
+| Bigger Stacks (`bigger_stacks`) | Stack size (`size`) |
+| Run Speed (`run_speed`) | Walking and running speeds (`walk`, `run`) |
+| Gathering Boost (`gathering_boost`) | Multiplier (`factor`) |
 
-Your switches stay as they are, so the same mods still run in Solo. Players may have different mods on. The log `client.log` has one line for each mod.
+For **Play as Pokémon** (`play_as_pokemon`), the host and every player must enable and trust version **1.9.11**. It runs only on player clients. Each player chooses their own Pokémon. Whether guests can shake fruit from trees with Headbutt is still unverified.
+
+To change mods, close the game and stop the server first. After changing your profile, follow any **Set up again** or **Update co-op** prompt on each computer before restarting the server and joining. Mods such as camera mods may need new hook points. If a mod still stays off, check `setup.log` for hook details and `client.log` for each mod's status.
+
+Other shared changes such as weather and day length stay off in co-op. Community Achievements stays off because it would count everyone's actions as yours. Recompia Events gifts remain exclusive to Solo saves. The startup message lists mods held back in co-op. Your Solo switches stay unchanged.
 
 ## Relay vs direct connect (port forwarding)
 
@@ -84,7 +97,8 @@ Each world folder has a `server.toml` file created automatically on first start.
 |---|---|---|
 | `world_name` | `"My World"` | Display name of the world. |
 | `port` | `47620` | UDP port for direct connections. |
-| `max_players` | `3` | Maximum simultaneous players (`1` to `3` for now). A higher value counts as `3`. |
+| `max_players` | `3` | Maximum simultaneous players (`1` to `3`, or `4` with the experiment enabled). |
+| `experimental_four_players` | `false` | Set to `true` and set `max_players` to `4` to allow a fourth player. Restart the server after editing. All players need the same game build. |
 | `password` | `""` | Optional password required to join (empty = open). |
 | `autosave_minutes` | `3` | How often the server saves the world automatically while someone plays (`0` disables timed autosave). |
 | `backup_every` | `20` | Create a timestamped backup folder every N autosaves (`0` disables automatic backups). |
@@ -97,7 +111,7 @@ Each world folder has a `server.toml` file created automatically on first start.
 
 ## Console commands
 
-Type commands in the launcher's **Console** box or into standard input when running a headless server from a terminal:
+Type commands in the **Server console** on the world's page in the launcher or into standard input when running a headless server from a terminal:
 
 | Command | What it does |
 |---|---|
@@ -160,6 +174,6 @@ This developer harness compares solo play (`pkp`) against `recompia-server` + `r
 ## Troubleshooting
 
 - **Build mismatch when joining:** make sure the host and all players are on the exact same release and have completed **Set up** in the launcher, and **Set up co-op** or **Update co-op** on the Co-op page if it shows.
-- **Cannot connect via direct connect:** check that the server status is **Ready**, the UDP port matches on both sides, and your firewall/router allows UDP traffic on that port.
-- **Cannot connect via relay:** confirm both host and players use the exact same **Relay** address and **Server ID**.
-- **World folder has no save yet:** create a world through **New / Copy** in the launcher's **Co-op** section so the folder is initialized properly.
+- **Cannot connect via direct connect:** check that the world's page says **Server ready**, the UDP port matches on both sides, and your firewall/router allows UDP traffic on that port.
+- **Cannot connect via relay:** confirm both host and players use the same **Server ID**, and the same **Custom relay address** under **Advanced network settings** if you set one.
+- **World folder has no save yet:** create a world with **New world** on the launcher's **Co-op** page so the folder is initialized properly.

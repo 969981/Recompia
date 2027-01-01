@@ -243,6 +243,7 @@ include(cmake/media_deps.cmake)   # libvpx for the Switch 2 video decoders (opti
 
 if(NXRT_BUILD_GFX)
     include(cmake/gfx.cmake)
+    include(cmake/android_openxr.cmake)      # Android: the OpenXR headers for the headset session (src/os/os_android_xr.cpp)
     include(cmake/android_vkdriver.cmake)   # Android: libadrenotools for [gfx] vulkan_driver_dir (src/os/os_android_vkdriver.cpp)
 endif()
 if(NXRT_LINUX AND TARGET "${NXRT_SDL3}")

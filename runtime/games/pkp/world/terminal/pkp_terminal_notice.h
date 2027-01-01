@@ -17,7 +17,8 @@ void stop();
 // Any thread. `why` is for the log only.
 void refused(const char* why);                          // "you can't do that right now"
 void too_busy(const char* why);                         // a creature: "they seem too busy to talk right now"
-void travelling(uint8_t stage, const char* why);        // where everyone is going
+void others_busy(const char* why);                      // "you can't do that right now because one or more players are busy"
+void travelling(uint8_t stage, uint8_t requester);        // where everyone is going
 void line(uint16_t id, const char* why);                // one of the game's system lines, sent by the server
 void clear();
 void game_frame(::Ctx* c, bool up);                     // game thread

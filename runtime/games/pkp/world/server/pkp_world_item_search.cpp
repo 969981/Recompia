@@ -72,11 +72,11 @@ Question::Question(::Ctx* c, uint64_t msg, unsigned slot, const std::array<bool,
     if (!g_base) return;
     const uint32_t item = guest::rd<uint16_t>(msg + L::kItemSearchItem) & items::kIdMask;
     unsigned refreshed = 0;
-    for (unsigned i = 1; i < players::kSlots; ++i) {
+    for (unsigned i = 0; i < players::kSlots; ++i) {
         bag::Contents b;
         if (!current[i] && actions::bag_of(i, &b) && bag::write_mirror(g_base, i, b.slots)) ++refreshed;
     }
-    // The server's own body is no player: what its bag still holds from the imported save belongs to nobody.
+    // Even when a visitor uses body zero, their items are in mirror zero. Exclude the imported owner's bag.
     own_ = bag::read(g_base, &own_bag_);
     if (own_) {
         bag::Contents none = own_bag_;

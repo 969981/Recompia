@@ -486,6 +486,7 @@ void run_job(const Job& j) {
     for (int i = 0; i < 3; ++i) k.stage[i] = j.st[i];
     if (!j.fragment) predict_int_attributes(k);
     k.unscaled = unscaled_fragment(k.stage[1] != nullptr, false, false) ? 1 : 0;
+    k.no_shadow_blur = no_shadow_blur_fragment(k.stage[1] != nullptr) ? 1 : 0;
     StageModules sm;
     if (!resolve_stage_modules(k, &sm)) {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -1180,6 +1181,7 @@ bool gpl_prepare(const PrepareOptions& o, PrepareResult* res) {
                     k.stage[0] = vs; k.stage[1] = fs; k.stage[2] = gs;
                     predict_int_attributes(k);
                     k.unscaled = unscaled_fragment(true, false, false) ? 1 : 0;
+                    k.no_shadow_blur = no_shadow_blur_fragment(true) ? 1 : 0;
                     StageModules sm;
                     bool ok = pl && resolve_stage_modules(k, &sm) && sm.m[0] && sm.m[1];
                     if (ok) {

@@ -28,6 +28,7 @@ uint64_t g_open = 0;       // the PC whose menu that press opened, while it is o
 bool g_seen = false;       // the press was logged
 bool g_long_said = false;
 std::atomic<bool> g_menu{false};
+bool g_link_play_logged = false;
 uint8_t g_lesson = 0;     // what the server says
 uint64_t g_locked_ns = 0;  // since when the buttons are locked without a talk
 
@@ -136,6 +137,17 @@ int on_popups(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// Link Play is not available inside a dedicated-server co-op session: the entry is grey and a press gets the game's own refusal popup.
+int on_entry_enabled(::Ctx* c, uint64_t, void*) {
+    if (static_cast<uint32_t>(c->x[1]) != L::kPcEntryLinkPlay) return 0;
+    if (!g_link_play_logged) {
+        g_link_play_logged = true;
+        NXLOG_I(kTag, "pc: Link Play entry disabled in co-op");
+    }
+    c->x[0] = 0;
+    return 1;
+}
+
 bool ui_input_locked() {
     const uint64_t ui = guest::deref(g_base + L::kUiOwner);
     return ui && guest::ok(ui + L::kUiInputOff, 1) && (guest::rd<uint8_t>(ui + L::kUiInputOff) & 1) != 0;
@@ -153,6 +165,7 @@ void install(HookSet& hooks, uint64_t base) {
     forget();
     hooks.add_mid(base + L::kObjectPressCall, &on_press);
     hooks.add_entry(base + L::kPcPopups, &on_popups);
+    if (L::kPcEntryEnabled) hooks.add_entry(base + L::kPcEntryEnabled, &on_entry_enabled);
 }
 
 void game_frame(::Ctx* c, bool stage_up) {
@@ -248,6 +261,7 @@ void lesson(uint8_t entries) { g_lesson = entries; }
 void stop() {
     forget();
     g_menu = false;
+    g_link_play_logged = false;
     g_lesson = 0;
     g_open = 0;
     g_locked_ns = 0;

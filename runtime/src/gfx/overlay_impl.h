@@ -38,6 +38,7 @@
 #include "nxrt/services_api.h"
 #include "extras/overlay_composite.h"
 #include "fps_stats.h"
+#include "overlay_fonts.h"
 
 namespace nxrt::gfx {
 namespace overlay_detail {
@@ -72,6 +73,7 @@ struct Overlay::Impl {
     bool restore_relative = false;
     std::chrono::steady_clock::time_point last_frame = std::chrono::steady_clock::now();
     uint64_t drawn = 0;
+    bool again_ok = false;            // this frame's draw left draw data that draw_again can record once more (a generated frame)
 
     struct Panel { std::string title; std::function<void()> fn; };
     std::vector<Panel> panels;
@@ -91,6 +93,7 @@ struct Overlay::Impl {
     VkFormat color_format = VK_FORMAT_UNDEFINED;   // what ImGui's pipeline draws into: the swapchain's format, or RGBA8 while hdr is set
     bool hdr = false;                 // HDR swapchain: the overlay is drawn into an RGBA8 target and composited (draw)
     extras::OverlayComposite composite;
+    extras::OverlayComposite composite_again;   // draw_again on an HDR swapchain: its own target (a generated frame runs on another queue)
 
     // Corner frame-rate counter. set_counter() stores the settings from any thread; the rest is used by the presenting thread only.
     std::atomic<bool> ptr_show{false}, ptr_in_shots{true};
@@ -127,6 +130,9 @@ struct Overlay::Impl {
     double thermal_s = -1e9;              // time of the last thermal reading (detail Full), at most one a second
     std::string thermal_lines[2];         // its lines ("" = none) and the first one's colour
     ImU32 thermal_color = 0;
+    double gen_s = -1e9;                  // frame generation: the last reading of generated_shown_total (frame_pacer.h), once a second
+    uint64_t gen_n = 0;
+    double gen_fps = 0;                   // generated frames shown per second over the last reading (0: none, no "shown" rate)
     double avail_s = -1e9;                // time of the last system reading (detail Full: available memory, swap, refresh rate), at most one a second
     uint64_t avail_bytes = 0;             // that reading (0: none)
     uint64_t swap_bytes = 0;              // this process's memory in swap (0: none or unknown)
@@ -139,6 +145,7 @@ struct Overlay::Impl {
     void refresh_counter_text(double now_s);
     void refresh_thermal_text(double now_s);
     void draw_counter(const FrameInfo& f, double now_s);
+    void draw_counter_headset(const FrameInfo& f, double now_s);
     // The "Preparing shaders" note: shown once the backlog has stood for a second and a half, gone a second after it is empty.
     double note_since_s = -1.0, note_empty_s = -1.0;
     int note_peak = 0;
@@ -175,6 +182,7 @@ struct Overlay::Impl {
     services::swkbdui::Request kb_req;
     std::u32string kb_text;               // code points
     size_t kb_caret = 0;
+    bool kb_check = false;                // the question's box is ticked (Request::check)
     int kb_shift = 0;                     // 0 off, 1 the next character only, 2 locked
     int kb_row = 1, kb_unit = 0;          // the pad's key: row, column unit
     double kb_rep[5] = {};                // the next repeat of up, down, left, right, B (seconds; DBL_MAX: not held since a press)
@@ -194,6 +202,8 @@ struct Overlay::Impl {
     void kb_backspace();                  // kb_mu held
     bool kb_press(const KbKey& k);        // kb_mu held: an on-screen key; true when it answered the question
     bool kb_key_event(const input::Event& e);   // a physical key or text; kb_mu and mu not held
+    SystemFonts system_fonts;             // the letters of the question and its answer the built-in font lacks
+    void cover_keyboard_text();           // mu held, no ImGui frame open: before the frame that draws them
     void draw_keyboard(double now_s);     // mu held, inside an ImGui frame
 
     // The quit prompt (Overlay::open_quit_prompt). Flags only: opened from any thread, answered by key events (main thread), the pad

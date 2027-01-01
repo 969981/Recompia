@@ -2,6 +2,10 @@
 // Play mode: test automation sinks (scripted pointer and keys, virtual pad, screenshot) and the self-test's window onto play mode.
 #include "play_state.h"
 #include "nxrt/qpc.h"
+#include "nxrt/vr.h"
+#if defined(__ANDROID__)
+#include "../../os/os_android_xr.h"
+#endif
 
 namespace nxrt::play {
 using namespace detail;
@@ -53,6 +57,56 @@ bool key_sink(const char* name, bool down) {
     return true;
 }
 
+namespace {
+// One step of a finger (d down, m moved, u up, c canceled) as the events a touch screen makes; `mouse`: also the mouse events SDL makes
+// from its first finger.
+void push_finger(char kind, uint64_t id, float x, float y, uint64_t ticks_ns, bool mouse) {
+    input::Event e;
+    e.type = kind == 'd'   ? input::EventType::FingerDown
+             : kind == 'u' ? input::EventType::FingerUp
+             : kind == 'c' ? input::EventType::FingerCancel
+                           : input::EventType::FingerMotion;
+    e.u.finger = {id, x, y};
+    e.timestamp_ns = ticks_ns;
+    input::queue_push(e);
+    if (!mouse) return;
+    if (kind == 'c') {   // no point of its own: the button is let go where the finger was
+        input::Event b;
+        b.type = input::EventType::MouseButtonUp;
+        b.flags = input::kFlagTouch;
+        b.u.button = {1, 1, 0.f, 0.f};
+        input::queue_push(b);
+        return;
+    }
+    input::Event m;
+    m.type = input::EventType::MouseMotion;
+    m.flags = input::kFlagTouch;
+    m.u.motion.x = x;
+    m.u.motion.y = y;
+    input::queue_push(m);
+    if (kind == 'm') return;
+    input::Event b;
+    b.type = kind == 'd' ? input::EventType::MouseButtonDown : input::EventType::MouseButtonUp;
+    b.flags = input::kFlagTouch;
+    b.u.button = {1, 1, x, y};
+    input::queue_push(b);
+}
+}  // namespace
+
+void headset_fingers() {
+#if defined(__ANDROID__)
+    if (!os::xr_ready()) return;
+    const bool overlay = g().overlay && g().overlay->blocks_game();   // its menu and its prompts are drawn over the whole window
+    vr::overlay_up.store(overlay, std::memory_order_relaxed);
+    os::xr_touches(overlay || vr::menu_takes_touches.load(std::memory_order_relaxed));
+    const mm::Rect r = mm::picture_rect(frame_geometry());
+    os::XrTouch t[16];
+    for (size_t n; (n = os::xr_touch(t, std::size(t))) > 0;)
+        for (size_t i = 0; i < n; ++i)
+            push_finger(t[i].kind, 1ull << 40, static_cast<float>(r.x + t[i].u * r.w), static_cast<float>(r.y + t[i].v * r.h), t[i].ns, true);   // an id no touch screen gives
+#endif
+}
+
 // Scripted fingers: each command becomes the events a touch screen makes, at the picture point it names (window pixels through the
 // picture rectangle, so a point means the same on any window shape). Finger 0 also moves and clicks the pointer, as SDL does for the first
 // finger of a touch screen, and those mouse events carry kFlagTouch as the platform layer marks SDL's (touch_route.h). A cancel ('c')
@@ -79,40 +133,34 @@ void test_fingers() {
                 }
                 continue;
             }
-            input::Event e;
-            e.type = c.kind == 'd'   ? input::EventType::FingerDown
-                     : c.kind == 'u' ? input::EventType::FingerUp
-                     : c.kind == 'c' ? input::EventType::FingerCancel
-                                     : input::EventType::FingerMotion;
-            e.u.finger = {c.id, x, y};
+            uint64_t at = 0;
             if (c.t_ns) {   // the line's arrival on the events' clock (SDL_GetTicksNS), as a touch screen's event carries its own time
                 const uint64_t ticks = SDL_GetTicksNS(), age = qpc::now_ns() - std::min(qpc::now_ns(), c.t_ns);
-                e.timestamp_ns = ticks > age ? ticks - age : 0;
+                at = ticks > age ? ticks - age : 0;
             }
-            input::queue_push(e);
-            if (c.id != 0) continue;
-            if (c.kind == 'c') {   // no point of its own: the button is let go where the finger was
-                input::Event b;
-                b.type = input::EventType::MouseButtonUp;
-                b.flags = input::kFlagTouch;
-                b.u.button = {1, 1, 0.f, 0.f};
-                input::queue_push(b);
-                continue;
-            }
-            input::Event m;
-            m.type = input::EventType::MouseMotion;
-            m.flags = input::kFlagTouch;
-            m.u.motion.x = x;
-            m.u.motion.y = y;
-            input::queue_push(m);
-            if (c.kind == 'm') continue;
-            input::Event b;
-            b.type = c.kind == 'd' ? input::EventType::MouseButtonDown : input::EventType::MouseButtonUp;
-            b.flags = input::kFlagTouch;
-            b.u.button = {1, 1, x, y};
-            input::queue_push(b);
+            push_finger(c.kind, c.id, x, y, at, c.id == 0);
         }
     }
+}
+
+// A photo is the game's picture alone: the letterbox bars around it (an upright phone, [display] keep_aspect) are cut off.
+bool photo_provider(screenshot::Photo&& photo) {
+    G& st = g();
+    if (!st.renderer || !photo.picture) return false;
+    const mm::Geometry geo = frame_geometry();
+    const mm::Rect r = mm::picture_rect(geo);
+    const double ww = std::max(1, geo.win_w), wh = std::max(1, geo.win_h);
+    const double left = r.x / ww, top = r.y / wh, wide = r.w / ww, tall = r.h / wh;
+    photo.picture = [picture = std::move(photo.picture), left, top, wide, tall](std::vector<uint8_t>&& px, uint32_t w, uint32_t h) {
+        const uint32_t cw = std::min(w, static_cast<uint32_t>(std::lround(wide * w))), ch = std::min(h, static_cast<uint32_t>(std::lround(tall * h)));
+        if (px.empty() || cw == 0 || ch == 0 || (cw + 2 >= w && ch + 2 >= h)) return picture(std::move(px), w, h);
+        const uint32_t x = std::min(w - cw, static_cast<uint32_t>(std::lround(left * w))), y = std::min(h - ch, static_cast<uint32_t>(std::lround(top * h)));
+        for (uint32_t row = 0; row < ch; ++row)   // forwards in place: a row never moves behind one that is still to be read
+            std::memmove(px.data() + size_t{row} * cw * 4, px.data() + (size_t{y + row} * w + x) * 4, size_t{cw} * 4);
+        px.resize(size_t{cw} * ch * 4);
+        picture(std::move(px), cw, ch);
+    };
+    return st.renderer->capture_photo(std::move(photo));
 }
 
 // The screenshot provider (nxrt/screenshot.h; @shot in a script, a mod's screenshot): the renderer writes the next presented frame as a PNG.

@@ -4,7 +4,7 @@
 
 namespace nxrt::games::pkp::audio_dsp_detail {
 
-#if PKP_GAME_BUILD == 300 && defined(__aarch64__)
+#if defined(__aarch64__)
 
 // =================================================================================================
 // 1. 0x1354ec0: Mono Biquad IIR filter

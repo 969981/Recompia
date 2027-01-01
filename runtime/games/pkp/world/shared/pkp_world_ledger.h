@@ -18,6 +18,7 @@
 
 namespace nxrt::games::pkp::world::ledger {
 
+inline constexpr unsigned kUnseated = 0xff;
 inline constexpr double kKeepSeconds = 300.0;
 inline constexpr double kSummarySeconds = 60.0;
 inline constexpr double kAnswerSeconds = 10.0;   // no answer for this long: the request is recorded as never answered
@@ -43,7 +44,7 @@ enum class Outcome : uint8_t {
 const char* outcome_name(Outcome o);
 
 struct Event {
-    unsigned slot = 0;        // the player (server: the seat; client: its own)
+    unsigned slot = kUnseated;        // the player (server: the seat; client: its own)
     bool c2s = true;          // direction: client to server
     uint32_t type = 0;        // native type hash; 0 when the message was not read
     uint64_t epoch = 0;

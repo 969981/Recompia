@@ -36,6 +36,7 @@ std::vector<Block> g_blocks;
 std::vector<uint8_t> g_shadow;
 std::vector<uint8_t> g_now;        // the scan's own copy: trades places with the shadow, so a scan allocates nothing this large
 bool g_scanned = false;            // the last scan frame read the regions (false: skipped)
+bool g_soon = false;               // the next frame scans, whatever its turn
 std::vector<uint16_t> g_hot;       // per block: changed or not in each of the last 16 scans (bit 0 the last)
 std::vector<bool> g_off;           // per block: hot, sent whole every kHotSendScans while it goes on changing
 std::vector<bool> g_owed;          // per block: hot and changed since it was last sent
@@ -261,6 +262,7 @@ void stop() {
     g_shadow.clear();
     g_now.clear();
     g_scanned = false;
+    g_soon = false;
     g_baselines.clear();
     std::lock_guard<std::mutex> lk(g_mu);
     g_out.clear();
@@ -321,7 +323,10 @@ void game_frame(bool stage_up) {
         return;
     }
     if (g_left) return;   // the players were told to go: nothing more of this area is sent
-    if (++g_frames % kScanFrames) return;
+    if (g_soon) g_frames = 0;   // this scan is brought forward; the next one comes kScanFrames later
+    else ++g_frames;
+    if (g_frames % kScanFrames) return;
+    g_soon = false;
     g_scanned = read_live(&g_now);
     if (!g_scanned) return;   // the next scan finds the same changes
     ++g_scans;
@@ -362,6 +367,8 @@ std::vector<Out> take() {
     v.swap(g_out);
     return v;
 }
+
+void scan_soon() { g_soon = true; }
 
 uint64_t scans() { return g_scans; }
 

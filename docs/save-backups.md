@@ -1,13 +1,13 @@
 # Save backups
 
-What the launcher's **Settings > Saves > Backups** does, how it is stored, and how another part of the project (the in-game F1 menu, another launcher page) can build on it without changing it. Nothing in the runtime was touched: it works on the save folder from outside.
+What the launcher's **Saves > Backups** does, how it is stored, and how another part of the project (the in-game F1 menu, another launcher page) can build on it without changing it. Nothing in the runtime was touched: it works on the save folder from outside.
 
 ## What it does
 - While the game runs and the player switched it on, the launcher copies the active profile's save every 5, 10 or 15 minutes.
 - When the game closes (the launcher's Play), one more copy is made if backups are on.
 - **Back up now** makes a copy on request, any time.
 - **Restore** puts a chosen copy back. The game must be closed. The current save is copied first (kind `before-restore`), so a restore can be undone by restoring that copy.
-- **Save Editor** (launcher): before it writes an edited save, the current save is copied first (kind `before-edit`), so an edit can be undone by restoring that copy.
+- **Save Editor** (launcher): before it opens the save, the current save is copied first (kind `before-edit`), so an edit can be undone by restoring that copy. The copy is deleted again when the save was not changed.
 - Nothing runs unless the player chose a time. Updates never touch the copies (`save-backups` is in the update's keep list).
 
 ## Where

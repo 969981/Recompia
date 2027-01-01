@@ -6,10 +6,11 @@ from the code in this repository.
 In short:
 
 - There are no accounts and no sign-in. Your saves, settings and profiles stay on your PC. Nothing uploads them.
-- There is no telemetry, no analytics and no crash-report upload. A crash report is a text file on your PC (`pkp_crash.txt`) that you
-  choose to share or not.
-- Some features talk to a server because they cannot work without one. Most are off until you turn them on or start them. The two that
-  can be on without you doing anything are the update check (every launcher start) and Community Achievements sharing (see below).
+- There is no telemetry, no analytics and no automatic crash-report upload. A crash report is a text file on your PC (`pkp_crash.txt`).
+  It leaves your PC only when you share it or press **Send** in **Report a bug** (see below).
+- Some features talk to a server because they cannot work without one. Most are off until you turn them on or start them. The ones that
+  can be on without you doing anything are the update check, the launcher's notices, the game pictures from SteamGridDB and Community
+  Achievements sharing (see below).
 - Every connection reveals your IP address to the server at the other end. That is how the internet works, and it is listed below
   where it matters.
 
@@ -21,16 +22,20 @@ Questions about privacy: legal.recompia@gmail.com
 
 | What | Goes to | Runs | Turn it off |
 |---|---|---|---|
-| Update check | GitHub | Every launcher start, and the Check for updates button | Cannot be disabled in the launcher; block the launcher in your firewall |
+| Update check (Recompia, Zonith and Crest) | GitHub | Every launcher start, about every half hour while the launcher is open, and the **Check now** button | Cannot be disabled in the launcher; block the launcher in your firewall |
 | Update download | GitHub | Only when you press Update | Do not press it |
+| Notices in the launcher | GitHub | Every launcher start and every 10 minutes while the launcher is open | Cannot be disabled in the launcher; block the launcher in your firewall |
+| Game pictures | SteamGridDB (a third party) | When the launcher shows a game whose picture is not on your PC yet, and when you browse pictures | Block the launcher in your firewall; it then shows its own pictures |
 | Android app update check | GitHub | When the app opens, at most every 6 hours, and the Check now button | Settings > Updates, Check for updates automatically |
 | Link Play, same network | Other PCs on your network | Only when you host or visit in the game | Link Play page, Same network off; or Off |
 | Link Play, internet | The public relay (the Recompia maintainers) | Only after you pick Internet on the Link Play page and host or visit | Pick Same network or Off on the Link Play page |
 | Public IP lookup | ipify, icanhazip | Only for an internet host with an own relay or address | Do not use that option |
-| Online presence | Nobody at present: paused, nothing is sent | Off by default; asked once | Home chip, Settings > Game, or the game's Online tab |
-| Mod list and mod downloads | GitHub (the community mod hub's repository); the project's own mods from the old mod hub's server (a third party) | When you open the Mods or Achievements page, or the launcher installs Community Achievements | Do not open those pages (see below for the one automatic install) |
+| Online presence | Nobody at present: paused, nothing is sent | Off by default; asked once | Share that I am online on Recompia's Overview or in Launcher settings > Account, or the game's Online tab |
+| Mod list and mod downloads | GitHub (the community mod hub's repository); the project's own mods from the old mod hub's server (a third party) | When you open the Mods or Achievements page, or the launcher installs a mod it keeps on (Community Achievements, Recompia Events) | Do not open those pages (see below for the one automatic install) |
+| Report a bug | GitHub (a private repository of the Recompia maintainers) | Only when you press **Send** in Report a bug, in the launcher or in the game (F1) | Do not press Send |
 | Mod ratings | GitHub (the community mod hub's repository) | Only when you press a thumb; the counts with the mod list | Do not press a thumb |
 | Community Achievements | The Community Achievements service (a third party) | On by default once the mod is installed | Unlock sharing on the Mods page, then switch it off |
+| Recompia Events | GitHub (the Modtopia repository) | On by default (game 3.0.0): when the game starts and every half hour while it runs | Unlock Recompia Events on the Mods page, then switch it off |
 | DLSS download | NVIDIA's GitHub repository | Only when you press the download button (Windows) | Do not press it |
 | Linux and macOS tools | GitHub, PyPI, ziglang.org | During Set up on Linux and macOS, if the tools are missing | Not optional on those systems |
 | Discord status | Your own Discord app (local only) | Off by default | Settings, Discord status |
@@ -39,7 +44,8 @@ Questions about privacy: legal.recompia@gmail.com
 ## Update check and update download (GitHub)
 
 - What it is for: telling you a new release exists, and showing the release notes.
-- When: once per launcher start, and when you press Check for updates. The launcher asks GitHub for the list of releases of this project
+- When: at every launcher start, about every half hour while the launcher is open, and when you press **Check now**. The launcher asks
+  GitHub for the list of releases of this project, and of Zonith and Crest, which it also installs,
   and keeps the answer in its settings folder so the notes also show offline (`releases.rs`).
 - What is sent: an ordinary HTTPS request to `api.github.com` with the launcher's name and version as the user agent. Nothing about you, your PC or your save. GitHub sees your IP address, as it does for any
   visit to its site.
@@ -53,6 +59,26 @@ Questions about privacy: legal.recompia@gmail.com
   version as the user agent, and keeps the release it offers in its own storage (`update/Releases.kt`). Pressing Update downloads the
   APK and SHA256SUMS.txt from the release page and checks the APK before Android installs it (`update/Updater.kt`). Turn the check
   off in **Settings > Updates** (Check for updates automatically); Check now still asks when you press it.
+
+## Notices in the launcher
+
+- What it is for: news that cannot wait for an update, for example that the co-op servers are down.
+- When: at every launcher start and every 10 minutes while the launcher is open (`remote_notices.rs`).
+- What is sent: an ordinary HTTPS request for one public text file, `NOTICES.md` of `Dittobyte/launcher`, to `raw.githubusercontent.com`.
+  GitHub sees your IP address. Nothing about you, your PC or your game is sent: every launcher reads the same file and decides on your
+  PC which notices to show. The last copy and the notices you closed are kept on your PC.
+- Who runs it: GitHub.
+- Turn it off: there is no switch. Block the launcher in your firewall.
+
+## Game pictures (SteamGridDB)
+
+- What it is for: the background, card, logo and icon of a game. The launcher carries no pictures from the games themselves.
+- When: once for each picture that is not on your PC yet, then it is kept there (`griddb.rs`). Also when you browse pictures for a game.
+- What is sent: an ordinary HTTPS request for one picture to `cdn2.steamgriddb.com`. SteamGridDB sees your IP address and which picture
+  was asked for. Browsing needs your own SteamGridDB API key: the launcher sends that key and the game you look for to
+  `www.steamgriddb.com`, and keeps the key on your PC (`griddb_api.rs`).
+- Who runs it: SteamGridDB, a third party with its own privacy policy.
+- Turn it off: there is no switch. Block the launcher in your firewall, or add your own pictures from files.
 
 ## Link Play (playing together)
 
@@ -118,7 +144,7 @@ describes presence as it was and as it will be when it returns.
 
 - What it is for: a "players online" list on the project's website.
 - When: off by default. The first time you press Play with a new launcher it asks once, and No is the default answer. You can switch it
-  on or off on Home, in Settings > Game, or on the Online tab of the game's own Settings. Nothing is sent while it is off.
+  on or off on Recompia's Overview, in Launcher settings > Account, or on the Online tab of the game's own Settings. Nothing is sent while it is off.
 - What is sent, once when the game starts and then every 30 seconds while it runs, and a leave message when it ends:
   - an online ID: a SHA-256 hash of your profile's user ID and a random per-install value, so the server sees a stable ID that cannot
     be turned back into your user ID;
@@ -128,7 +154,7 @@ describes presence as it was and as it will be when it returns.
 - Who runs it: the Recompia maintainers. The server sees your IP address like any server does.
 - Kept: the server shows you as offline 90 seconds after the last message. What the server stores beyond that is not part of this
   repository; ask at the contact address above, giving your online ID if you want something removed.
-- Turn it off: Home chip, Settings > Game, or the game's Online tab. Reset my online ID makes a new ID that is not tied to the old one.
+- Turn it off: **Share that I am online** on Recompia's Overview or in Launcher settings > Account, or the game's Online tab. Reset my online ID makes a new ID that is not tied to the old one.
 
 ## Mod list and mod downloads (the community mod hub)
 
@@ -140,7 +166,7 @@ describes presence as it was and as it will be when it returns.
   from the old mod hub's server, `downloads.pokopia-native.workers.dev` (a third party on Cloudflare, not run by the Recompia
   maintainers); the list marks which ones.
 - When: the launcher reads the mod list when you open the Mods or Achievements page, when the launcher has to install Community
-  Achievements, and, only if you switched on automatic mod updates (off by default), once per launcher start. A mod is downloaded only
+  Achievements or Recompia Events, and, only if you switched on automatic mod updates (off by default), once per launcher start. A mod is downloaded only
   when you install or update it.
 - What is sent: an ordinary HTTPS request with the launcher name and version. No identifier from you. GitHub, or the old server for
   the mods it serves, sees your IP address.
@@ -161,6 +187,21 @@ describes presence as it was and as it will be when it returns.
 - Kept: the launcher keeps your own votes in its settings file (for the buttons) and the last counts on your PC.
 - Turn it off: do not press a thumb. Deleting the `machine-id` file makes a new random ID the next time you rate; the old one is no
   longer used. A launcher built without the token (built by yourself, for one) has no ratings.
+
+## Report a bug
+
+- What it is for: telling the developers about a problem, with the logs they need, without a GitHub account.
+- When: only when you press **Send**. A report that cannot be sent is kept on your PC and tried again for up to 14 days.
+- What is sent, through `api.github.com` with the launcher's own token: the line you typed, the logs of the game, the launcher and co-op,
+  crash and freeze reports, the game settings, and facts about the PC (system, processor, memory, graphics card, versions). A picture of
+  the game only if you tick it. Names, room codes and IP addresses are taken out on your PC first (`logbundle.rs`,
+  `logbundle_people.rs`). GitHub sees your IP address.
+- Who can read it: the reports go to a private repository of the Recompia maintainers. If a report shows a bug, they may write a public
+  issue about it: the problem in their own words, with facts from the logs such as the graphics card and the error lines. Your line and
+  your logs are not made public.
+- Kept: the logs for 90 days. The report itself (your line, the facts about the PC and the last error lines) has no set end.
+- Turn it off: do not press Send. To have a report removed, write to the address above with its number. A launcher built without the
+  token (built by yourself, for one) sends nothing.
 
 ## Community Achievements
 
@@ -186,6 +227,21 @@ the project, so it is described here in full.
   page) press Unlock sharing, confirm, then switch Share my achievements off in the mod's settings. Your achievements are then
   still recorded on your PC, and no longer counted. Unlock the mod itself to switch it off or remove it. The in-game Mods tab shows the
   same locks. Locking again switches sharing back on.
+
+## Recompia Events
+
+Recompia Events is a mod the launcher keeps installed and switched on (game version 3.0.0). This is a choice of the project, so it is
+described here in full.
+
+- What it is for: seasonal and community events made for Recompia, for example a gift in the game's own Mystery Gifts.
+- What it asks for: the list of events and one small text file for each event, from the `events` folder of the Modtopia repository
+  (`Dittobyte/modtopia`) on `raw.githubusercontent.com`.
+- When: when the game starts and every half hour while it runs; after a failed request, again after 5 minutes.
+- What is sent: ordinary HTTPS requests for those public files. Nothing about you, your save or what you received. GitHub sees your IP
+  address. Which gifts you received is kept only in your save.
+- Kept: the mod keeps the last events and their titles in its folder on your PC, so they also work offline.
+- Turn it off: on the Mods page press Unlock, confirm, then switch the mod off or remove it. The in-game Mods tab shows the same lock.
+  Locking again switches it back on.
 
 ## DLSS download (NVIDIA)
 
@@ -214,7 +270,7 @@ a fixed checksum (`host.rs`). Windows packages bundle them and download nothing.
 A mod is code that runs inside the game. A mod can ask the game for HTTPS requests, but only to the hosts it names in its own
 `mod.toml`; the mod list shows them ("Goes online") and the log records them at start. The request has no cookies, no sign-in, no
 redirects. This is a promise of the mod loader, not a sandbox: a mod is native code you choose to install, so only install mods you
-trust. Community Achievements is the only mod in the project's own set that names a host. A mod you install may talk to a server
+trust. In the project's own set, only Community Achievements and Recompia Events name a host. A mod you install may talk to a server
 that is not described here; read its page. Switching the mod off stops it.
 
 ## The game itself
@@ -226,8 +282,8 @@ that is not described here; read its page. Switching the mod off stops it.
 
 ## Your choices and contact
 
-Every setting named above is in the launcher (Home, Settings, Link Play and Mods pages) or in the game's own Settings. To ask what
+Every setting named above is in the launcher (on Recompia's page or in Launcher settings) or in the game's own Settings. To ask what
 is held about you on a server run by the Recompia maintainers, to ask for removal, or to report a privacy problem, write to
-legal.recompia@gmail.com. For third-party servers (GitHub, the mod hub, Cloudflare, NVIDIA, Discord, ipify, icanhazip), contact them.
+legal.recompia@gmail.com. For third-party servers (GitHub, SteamGridDB, the mod hub, Cloudflare, NVIDIA, Discord, ipify, icanhazip), contact them.
 
 This page changes when the software does. Its history is in the repository.

@@ -28,6 +28,8 @@
 #include <cstring>
 
 #include "nxrt/input_source.h"
+#include "nxrt/qpc.h"
+#include "nxrt/vr.h"
 #include "prompts.h"
 
 namespace nxrt::games::pkp {
@@ -178,6 +180,7 @@ void hook_set_store(::Ctx* c, uint64_t, void*) {
     const uint32_t set = static_cast<uint32_t>(c->x[8]);
     if (set < kSetRight || set > kSetTop) return;
     s.game_set.store(set, std::memory_order_relaxed);
+    if (kSetFace[set] == kY) vr::offers_y.store(qpc::now_ns(), std::memory_order_relaxed);
     const uint32_t packed = places_now(s);
     if (packed == kSwitchPlaces && !s.have_uv) return;     // a Switch pad's places and nothing of ours in the layout
     Place place[kFaces];

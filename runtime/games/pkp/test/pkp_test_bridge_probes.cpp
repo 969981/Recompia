@@ -13,7 +13,9 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
+#include "nxrt/frame_limiter.h"
 #include "nxrt/log.h"
+#include "nxrt/play.h"
 #include "ui/pkp_screens.h"
 #include "world/proto/pkp_world_proto.h"
 
@@ -150,8 +152,48 @@ std::string build_bag(uint64_t base) {
            ",\"used\":" + std::to_string(used) + ",\"slots\":" + slots + "}";
 }
 
+struct BagCursor {
+    int index = -1;
+    int page = 0;
+    int grid_first = -1;
+    int grid_last = -1;
+    int handy_first = -1;
+    int handy_last = -1;
+    bool browsing = false;
+    bool input_off = false;
+};
+
+// Read-only live Bag screen cursor and slot-range probe following ui/pkp_touch_map.cpp and ui/pkp_screens.h.
+bool read_bag_cursor(const screens::Top& top, BagCursor* out) {
+    if (top.kind != screens::Kind::Bag || !top.screen || !out) return false;
+    int32_t bag_state = -1;
+    int32_t grid_first = -1, grid_last = -1, handy_first = -1, handy_last = -1;
+    if (!guest::read(top.screen + L::kBagState, bag_state) ||
+        !guest::read(top.screen + L::kBagGridFirst, grid_first) ||
+        !guest::read(top.screen + L::kBagGridLast, grid_last) ||
+        !guest::read(top.screen + L::kBagHandyFirst, handy_first) ||
+        !guest::read(top.screen + L::kBagHandyLast, handy_last)) {
+        return false;
+    }
+    const uint64_t sel0 = screens::selector(top.screen, 0);
+    constexpr uint64_t kSelNeed = (L::kSelNoInput + 1 > L::kSelIndex + 4) ? (L::kSelNoInput + 1) : (L::kSelIndex + 4);
+    if (!sel0 || !guest::ok(sel0, kSelNeed)) return false;
+    const int raw_page = screens::selected(screens::selector(top.screen, 1));
+    out->index = screens::selected(sel0);
+    out->page = raw_page > 0 ? raw_page : 0;
+    out->grid_first = grid_first;
+    out->grid_last = grid_last;
+    out->handy_first = handy_first;
+    out->handy_last = handy_last;
+    out->browsing = (bag_state == L::kBagBrowsing);
+    out->input_off = screens::input_off(sel0);
+    return true;
+}
+
 std::string build_ui_screen(::Ctx* c, uint64_t base, const Role& role) {
     const screens::Top top = screens::top(base, 0, 0);
+    BagCursor bc;
+    const bool have_bag_cursor = (top.kind == screens::Kind::Bag) && read_bag_cursor(top, &bc);
     std::string stack = "[";
     for (int d = 0; d < 8; ++d) {
         const screens::Top t = screens::top(base, 0, d);
@@ -176,11 +218,22 @@ std::string build_ui_screen(::Ctx* c, uint64_t base, const Role& role) {
     const bool loading = gs && guest::ok(gs + L::kPadGateFlags, 1) && (guest::rd<uint8_t>(gs + L::kPadGateFlags) & L::kPadGateBit) != 0;
     std::string extra = "null";
     if (role.extra_ui_screen) role.extra_ui_screen(&extra);
+    std::string bag_cursor;
+    if (have_bag_cursor) {
+        bag_cursor = ",\"bag_cursor\":{\"index\":" + std::to_string(bc.index) +
+                     ",\"page\":" + std::to_string(bc.page) +
+                     ",\"grid_first\":" + std::to_string(bc.grid_first) +
+                     ",\"grid_last\":" + std::to_string(bc.grid_last) +
+                     ",\"handy_first\":" + std::to_string(bc.handy_first) +
+                     ",\"handy_last\":" + std::to_string(bc.handy_last) +
+                     ",\"browsing\":" + b2s(bc.browsing) +
+                     ",\"input_off\":" + b2s(bc.input_off) + "}";
+    }
     return "{\"kind\":" + jstr(screens::kind_name(top.kind)) + ",\"cls\":" + std::to_string(top.cls) +
            ",\"menu_up\":" + b2s(top.kind != screens::Kind::None) + ",\"fade_out\":" + b2s(fade_out) +
            ",\"fade_busy\":" + b2s(fade_busy) + ",\"save_ready\":" + b2s(save_ready) + ",\"loading\":" + b2s(loading) +
            ",\"title_name_missing\":" + b2s(name_missing) + ",\"input_locked\":" + b2s(input_locked) +
-           ",\"stack\":" + stack + ",\"terminal_ui\":" + extra + "}";
+           ",\"stack\":" + stack + ",\"terminal_ui\":" + extra + bag_cursor + "}";
 }
 
 std::string build_talk_text(::Ctx* c, uint64_t base, const Role& role) {
@@ -203,7 +256,7 @@ std::string build_talk_text(::Ctx* c, uint64_t base, const Role& role) {
            ",\"terminal_talk\":" + extra + "}";
 }
 
-std::string build_npcs(uint64_t base) {
+std::string build_npcs(::Ctx* c, uint64_t base, const Role& role, bool want_walk) {
     const uint64_t pm = guest::deref(base + L::kPlayerManager);
     if (!pm || !guest::ok(pm + L::kManagerKind2, 8 * L::kManagerKind2Count)) {
         return "{\"count\":0,\"drawn_count\":0,\"npcs\":[]}";
@@ -240,7 +293,12 @@ std::string build_npcs(uint64_t base) {
                ",\"yaw\":" + jnum(yaw) + ",\"init_mode\":" + std::to_string(init) + ",\"alpha\":" + jnum(alpha) +
                ",\"render_handle\":" + std::to_string(rhandle) + ",\"model_flag\":" + std::to_string(mflag) +
                ",\"draw_flag\":" + std::to_string(dflag) + ",\"xform_flag\":" + std::to_string(xflag) +
-               ",\"drawn\":" + b2s(drawn) + "}";
+               ",\"drawn\":" + b2s(drawn);
+        if (want_walk && role.server_npc_walk) {
+            std::string walk_json;
+            if (role.server_npc_walk(c, base, a, &walk_json)) arr += ",\"walk\":" + walk_json;
+        }
+        arr += "}";
     }
     arr += "]";
     return "{\"count\":" + std::to_string(count) + ",\"drawn_count\":" + std::to_string(drawn_count) + ",\"npcs\":" + arr + "}";
@@ -498,6 +556,8 @@ void probes_game_frame(::Ctx* c, uint64_t base) {
 
 bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string& method, const std::string& line, bool* ok_out,
                     std::string* reply_out) {
+    if (dispatch_quests(c, base, role, method, line, ok_out, reply_out)) return true;
+    if (dispatch_staging(c, base, role, method, line, ok_out, reply_out)) return true;
     if (method == "pos") {
         int64_t slot = 0;
         field_int(line, "slot", &slot);
@@ -524,6 +584,13 @@ bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string
                              : "no loaded cell at x, y, z";
         return true;
     }
+    if (method == "quests.open" || method == "quest.why") {
+        int64_t id = 0;
+        const bool valid = method == "quests.open" || (field_int(line, "quest", &id) && id > 0 && id <= layout::kQuestWordCount);
+        *ok_out = valid && role.quests && role.quests(static_cast<unsigned>(id), reply_out);
+        if (!*ok_out) *reply_out = "server only: invalid quest or no current story snapshot";
+        return true;
+    }
     if (method == "player") {
         int64_t slot = -1;
         *ok_out = role.server_player && field_int(line, "slot", &slot) && slot > 0 && role.server_player(static_cast<unsigned>(slot), reply_out);
@@ -541,7 +608,14 @@ bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string
         return true;
     }
     if (method == "npcs") {
-        *reply_out = build_npcs(base);
+        bool walk = false;
+        field_bool(line, "walk", &walk);
+        if (walk && !role.server_npc_walk) {
+            *reply_out = "npcs walk=true is server only";
+            *ok_out = false;
+            return true;
+        }
+        *reply_out = build_npcs(c, base, role, walk && stage_is_up(base));
         *ok_out = true;
         return true;
     }
@@ -681,6 +755,20 @@ bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string
                              {0.f, -1.f}, nullptr, guest::scratch(c));
         NXLOG_I(kTag, "Test bridge weather: id=%lld lock=%d", static_cast<long long>(id), lock ? 1 : 0);
         *reply_out = "{\"id\":" + std::to_string(id) + ",\"lock\":" + b2s(lock) + "}";
+        *ok_out = true;
+        return true;
+    }
+    if (method == "fps") {   // a client without a picture loads faster uncapped and needs few frames after that
+        int64_t limit = 0;
+        field_int(line, "limit", &limit);
+        FrameLimiter* lim = play::limiter();
+        if (!lim || limit < 0) {
+            *reply_out = "fps requires limit >= 0 (0 = uncapped) and play mode";
+            *ok_out = false;
+            return true;
+        }
+        lim->set_target_fps(static_cast<double>(limit));
+        *reply_out = "{\"limit\":" + std::to_string(limit) + "}";
         *ok_out = true;
         return true;
     }

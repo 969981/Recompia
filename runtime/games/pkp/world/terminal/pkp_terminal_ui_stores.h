@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Presentation state the game's own UI code stores straight into the save root (2.0.1a): the PC's Challenges and Shop screens set a
 // tip-flag bit in their open state machines, and the PC top menu remembers its cursor per local slot. Those stores are inline in large
-// UI functions (no function of their own to cut), so the client lift transform (recomp/games/pkp/client_pc_ui_stores_201.py) replaces
+// UI functions (no function of their own to cut), so the client lift transform (recomp/games/pkp/client_pc_ui_stores.py) replaces
 // each store statement with a call to pkp_terminal_ui_store, which writes nothing and logs it. The save root is a read-only
 // render buffer on the client; the native screens still open, draw and close. Networking/ownership only.
 #pragma once
@@ -17,6 +17,7 @@ void clear_tutorial_history();
 // record for the world: the server is asked to unlock it. True: the call is over, the server's copy brings the tip. False: it may run,
 // on popup A's private rows or because the tip is unlocked already.
 bool tip_unlock(uint64_t rows_root, uint32_t id, bool unlock);
+bool tip_seen(uint32_t id);   // popup A showed it to this player in this session
 
 }  // namespace nxrt::games::pkp::world::terminal::ui_stores
 

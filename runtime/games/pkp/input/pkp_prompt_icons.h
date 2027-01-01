@@ -30,6 +30,28 @@ inline constexpr const char* kUp = "@up";
 inline constexpr const char* kDown = "@down";
 inline constexpr const char* kCross = "@cross";
 
+// The headset controllers' buttons, drawn in code too: a white controller with that button in the colour the headset's own cards give it
+// (VrGuide.kt), the menu button, the same with B, and the pressed stick pushed one way (what those controllers have for a d-pad).
+inline constexpr const char* kTouchGripL = "@grip_l";
+inline constexpr const char* kTouchGripR = "@grip_r";
+inline constexpr const char* kTouchTriggerL = "@trigger_l";
+inline constexpr const char* kTouchTriggerR = "@trigger_r";
+inline constexpr const char* kTouchA = "@a";
+inline constexpr const char* kTouchB = "@b";
+inline constexpr const char* kTouchX = "@x";
+inline constexpr const char* kTouchY = "@y";
+inline constexpr const char* kTouchNone = "@none";   // no button does it: an empty place
+inline constexpr char kTouchHeld = '+';              // after any of these: with a bar below, for a press that has to be held
+inline constexpr char kTouchNew = '*';               // last, after that: in the style of the new cards
+inline constexpr const char* kTouchMenu = "@menu";
+inline constexpr const char* kTouchStickL = "@stick_l";   // a stick pressed, where the game has a picture of the other one only
+inline constexpr const char* kTouchStickR = "@stick_r";
+inline constexpr const char* kTouchMenuB = "@menu_b";
+inline constexpr const char* kTouchLeft = "@push_left";
+inline constexpr const char* kTouchRight = "@push_right";
+inline constexpr const char* kTouchUp = "@push_up";
+inline constexpr const char* kTouchDown = "@push_down";
+
 class Cache {
 public:
     void set_dir(std::string dir) { dir_ = std::move(dir); }

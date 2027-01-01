@@ -532,6 +532,7 @@ midhook 0x7100139158
 midhook 0x710013915c
 entryhook 0x7100139620
 entryhook 0x7100139700
+entryhook 0x710013a264
 entryhook 0x710013a334
 entryhook 0x710013ad6c
 midhook 0x710013c018
@@ -541,6 +542,7 @@ midhook 0x71004f0d84
 midhook 0x710053dccc
 midhook 0x710068b0a8
 midhook 0x710068b778
+midhook 0x71006924bc
 midhook 0x710083deb8
 midhook 0x710083def8
 midhook 0x710083e1ec
@@ -631,6 +633,11 @@ midhook 0x71004f3fc0
 #   the result of the vote about the trip home, right before its check (w8, 0 = cancelled)
 midhook 0x71004f36f4
 entryhook 0x7100a6fc4c
+#   Co-op, the loader's own start of an island on stage 12 (pkp_world_trip.cpp): with a theme and without one (w1 = who asked)
+entryhook 0x7100a67740
+entryhook 0x7100a67e80
+#   Co-op client, the island's own frame step (pkp_terminal_frame.cpp)
+entryhook 0x7100a65448
 #   Link Play, the host's story dig spots (pkp_link_digspots.cpp): the dig-spot manager's frame 0x710097d184, at `bl 0x710097d660`
 #   (the glows' refresh; x0 = the manager)
 midhook 0x7100a47404
@@ -1357,7 +1364,7 @@ entryhook 0x71006c00dc
 entryhook 0x71006cada0
 entryhook 0x71006cb5d4
 entryhook 0x71006cb78c
-#   World server root-cause fixes (3.0.0 [2.0.1a]):
+#   World server root-cause fixes (3.0.0):
 #   - 0x7100764f00 [0x71006e25c0] (kMoveIsLocalControlled): returns 0 on terminal client for non-own movement indices so puppets keep streamed motion.
 #   - 0x7100474520 [0x7100428ea0] (kAbilityActorHit): intercepts ability hits on residents on client, forwards IntentType::ActorHit to server.
 #   - 0x7100a0f920 [0x7100948dc0] (kRoomInteriorWrite): visitor cut on terminal client (eliminates R+0xa4fabc write-wall violation on room enter).
@@ -1581,10 +1588,14 @@ midhook 0x71001281b4
 # The two ticks, counted for the log:
 entryhook 0x71000bea00
 entryhook 0x71000c4660
-# resident update, third part (2.0.1a: one function)
+# resident update, third part
 entryhook 0x71002be324
 # resident update, second part
 entryhook 0x71002c5d60
+# what a creature likes nearby, when a part was removed, moved or placed: the server's part (world/terminal/pkp_terminal_frame.cpp)
+entryhook 0x7100300e40
+entryhook 0x71003007c0
+entryhook 0x7100300160
 # "where is this item?" (world/server/pkp_world_item_search.cpp, world/terminal/pkp_terminal_item_search.cpp): the host's answer is
 # complete; the visitor's two questions whether this is a cloud island (w0), for the name of a player who is away:
 midhook 0x71005c25cc

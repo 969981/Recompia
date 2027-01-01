@@ -19,16 +19,14 @@ VibrationSink g_vib_fn = nullptr;
 void* g_vib_user = nullptr;
 std::atomic<uint64_t> g_vib_gen{0};
 std::atomic<uint64_t> g_sampled{0};
-// The input filter, called with g_filter_mu held (as the vibration sink).
+// The input filters by InputFilterOf, called with g_filter_mu held (as the vibration sink).
 std::mutex g_filter_mu;
-InputFilter g_filter_fn = nullptr;
-void* g_filter_user = nullptr;
+struct { InputFilter fn = nullptr; void* user = nullptr; } g_filter[2];
 }  // namespace
 
-void set_input_filter(InputFilter fn, void* user) {
+void set_input_filter(InputFilter fn, void* user, InputFilterOf of) {
     std::lock_guard<std::mutex> lk(g_filter_mu);
-    g_filter_fn = fn;
-    g_filter_user = user;
+    g_filter[static_cast<int>(of)] = {fn, user};
 }
 
 uint64_t sampled_buttons() { return g_sampled.load(std::memory_order_relaxed); }
@@ -58,7 +56,7 @@ namespace nxrt::services {
 // Called by the hid service on each snapshot before it samples it. Does nothing when no filter is registered.
 void input_filter_apply(nxrt::hid::InputSnapshot& snap) {
     std::lock_guard<std::mutex> lk(nxrt::hid::g_filter_mu);
-    if (nxrt::hid::g_filter_fn) nxrt::hid::g_filter_fn(snap, nxrt::hid::g_filter_user);
+    for (const auto& f : nxrt::hid::g_filter) if (f.fn) f.fn(snap, f.user);
 }
 
 // Called by the hid service after it has stored a vibration value for one handle. Does nothing when no sink is registered.

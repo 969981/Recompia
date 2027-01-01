@@ -161,6 +161,24 @@ bool texture_patch_bc7(const void* guest, uint32_t x, uint32_t y, uint32_t w, ui
     return patch(bc7_texture(guest), x, y, w, h, rgba, saved);
 }
 
+bool texture_get_bc7_blocks(const void* guest, uint32_t x, uint32_t y, uint32_t w, uint32_t h, std::vector<uint8_t>* blocks) {
+    Texture* t = bc7_texture(guest);
+    const uint32_t n = t && blocks ? rect_levels(t, x, y, w, h) : 0;
+    if (!n) return false;
+    blocks->clear();
+    bool ok = true;
+    for (uint32_t l = 0; l < n && ok; ++l) {
+        const size_t row = static_cast<size_t>((w >> l) / 4) * 16;
+        ok = with_level(t, l, x >> l, y >> l, w >> l, h >> l, false, [&](uint8_t* lin, size_t stride) {
+            for (uint32_t by = 0; by < (h >> l) / 4; ++by) {
+                const uint8_t* from = lin + ((y >> l) / 4 + by) * stride + static_cast<size_t>((x >> l) / 4) * 16;
+                blocks->insert(blocks->end(), from, from + row);
+            }
+        });
+    }
+    return ok;
+}
+
 bool texture_put_bc7_blocks(const void* guest, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t* blocks, size_t size) {
     return put_blocks(bc7_texture(guest), x, y, w, h, blocks, size);
 }

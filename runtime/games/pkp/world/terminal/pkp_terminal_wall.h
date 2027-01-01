@@ -5,7 +5,7 @@
 //   HardFail   (F4-F8)  trap/abort immediately on any unauthorized write (zero instruction skipping).
 //   DetectLog  (F9)     log once per (page, guest_fn) and re-arm at frame end.
 // Also installs hot-page elimination hooks (SetBlock 0x980ca0 side-effect cut).
-// The places of players and resident creatures stay out of R through the client lift (client_actor_place_201.py), not through a hook.
+// The places of players and resident creatures stay out of R through the client lift (client_actor_place.py), not through a hook.
 #pragma once
 #include <cstddef>
 #include <cstdint>

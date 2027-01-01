@@ -10,6 +10,7 @@
 #include "world/shared/pkp_world_covers.h"
 #include "world/shared/pkp_world_game_event.h"
 #include "world/shared/pkp_world_shelves.h"
+#include "world/shared/pkp_world_state_events.h"
 
 namespace nxrt::games::pkp::world::habitats {
 namespace {
@@ -36,6 +37,10 @@ uint64_t trams(uint64_t base) {
     const uint64_t sub = gs ? guest::deref(gs + L::kTramGameStateOff) : 0;
     return sub ? sub + L::kTramMgrOff : 0;
 }
+uint64_t plants(uint64_t base) {
+    const uint64_t env = L::kPlantRead ? guest::deref(base + L::kEnvironment) : 0;
+    return env ? env + L::kPlantMgr : 0;
+}
 uint64_t placed(uint64_t base) {
     const uint64_t island = guest::deref(guest::deref(base + L::kIslandRoot));
     return island ? island + L::kPlacedHabitats : 0;
@@ -48,7 +53,9 @@ uint32_t rows(uint8_t event) {
          : event == L::kGameEventFind      ? L::kFindRows    : event == L::kGameEventBuried    ? L::kRelicCount
          : event == L::kGameEventCover     ? L::kCoverRows   : event == L::kGameEventRoom      ? L::kBuildingSaveCount
          : event == L::kGameEventShelf     ? L::kShelfRows   : event == L::kGameEventContest   ? L::kContestParts
-         : event == L::kGameEventTram      ? L::kTramRows    : event == L::kGameEventPhotoSlot ? L::kPhotoSlotRows : 0;
+         : event == L::kGameEventTram      ? L::kTramRows    : event == L::kGameEventPhotoSlot ? L::kPhotoSlotRows
+         : event == L::kGameEventCenterLook ? L::kCenterLookRows
+         : event == L::kGameEventPlant     ? L::kPlantRows   : state_events::rows(event);
 }
 
 const char* name(uint8_t event) {
@@ -56,7 +63,9 @@ const char* name(uint8_t event) {
          : event == L::kGameEventFind      ? "daily find"    : event == L::kGameEventBuried    ? "buried item"
          : event == L::kGameEventCover     ? "rug or poster" : event == L::kGameEventRoom      ? "room of building"
          : event == L::kGameEventShelf     ? "thing in a shelf" : event == L::kGameEventContest ? "photo contest, part"
-         : event == L::kGameEventTram      ? "handcar"       : event == L::kGameEventPhotoSlot ? "photo slot" : "?";
+         : event == L::kGameEventTram      ? "handcar"       : event == L::kGameEventPhotoSlot ? "photo slot"
+         : event == L::kGameEventCenterLook ? "look of the Pokemon Center"
+         : event == L::kGameEventPlant     ? "planted seed"  : state_events::name(event);
 }
 
 bool ready(uint64_t base) { return base && arrivals(base) && manager(base) && placed(base); }
@@ -79,8 +88,19 @@ bool find_there(uint64_t base, uint32_t row) {
     return a && (guest::rd<uint16_t>(a) & 0xfff) && (guest::rd<uint16_t>(a + 2) & 0xff) && (guest::rd<uint16_t>(a + 4) & 0xfff);
 }
 
+uint32_t center_look(uint64_t base) {
+    const uint64_t campaigns = L::kCampaignManager ? guest::deref(base + L::kCampaignManager) : 0;
+    return campaigns ? guest::rd<uint8_t>(campaigns + L::kCampaignLook) : 0;
+}
+
 bool write_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, uint8_t parts, std::vector<uint8_t>* out) {
     if (row >= rows(event) || !ready(base)) return false;
+    if (state_events::rows(event)) return state_events::write_event(c, base, event, row, out);
+    if (event == L::kGameEventCenterLook) {
+        if (!guest::deref(base + L::kCampaignManager)) return false;
+        out->assign(1, static_cast<uint8_t>(center_look(base)));
+        return true;
+    }
     if (event == L::kGameEventPhotoSlot) {
         const uint64_t root = guest::deref(base + L::kSaveRoot);
         const uint64_t src = root ? root + L::kPhotoSlots + L::kPhotoSlotInfoOff + uint64_t{row} * L::kPhotoSlotInfoSize : 0;
@@ -94,6 +114,7 @@ bool write_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, uint8_t p
     if (event == L::kGameEventContest)
         return contest(base) && game_event::write(c, base, {{L::kContestWrite, contest(base), false}}, 0, static_cast<uint8_t>(1u << row), out);
     if (event == L::kGameEventTram) return trams(base) && game_event::write(c, base, {{L::kTramWrite, trams(base)}}, row, parts, out);
+    if (event == L::kGameEventPlant) return plants(base) && game_event::write(c, base, {{L::kPlantWrite, plants(base)}}, row, parts, out);
     if (event == L::kGameEventFind) return finds(base) && game_event::write(c, base, {{L::kFindWrite, finds(base)}}, row, parts, out);
     if (event == L::kGameEventBuried) return buried(base) && game_event::write(c, base, {{L::kBuriedWrite, buried(base)}}, row, parts, out);
     if (event == L::kGameEventRoom) return room_manager(base) && game_event::write(c, base, {{L::kRoomEventWrite, room_manager(base)}}, row, parts, out);
@@ -103,6 +124,14 @@ bool write_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, uint8_t p
 
 bool read_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, uint8_t parts, const std::vector<uint8_t>& bytes) {
     if (row >= rows(event) || !ready(base)) return false;
+    if (state_events::rows(event)) return state_events::read_event(c, base, event, row, bytes);
+    if (event == L::kGameEventCenterLook) {
+        const uint64_t campaigns = guest::deref(base + L::kCampaignManager), field = guest::deref(base + L::kFieldMgr);
+        if (bytes.size() != 1 || !campaigns || !field) return false;
+        guest::wr<uint8_t>(campaigns + L::kCampaignLook, bytes[0]);
+        guest::call(c, base + L::kCenterDecorate, field + L::kWorldItemList);   // a Center made later asks for the look itself
+        return true;
+    }
     if (event == L::kGameEventPhotoSlot) {
         if (bytes.size() != L::kPhotoSlotInfoSize) return false;
         const uint64_t root = guest::deref(base + L::kSaveRoot);
@@ -123,6 +152,7 @@ bool read_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, uint8_t pa
     if (event == L::kGameEventContest)
         return contest(base) && game_event::read(c, base, {{L::kContestRead, contest(base), false}}, 0, static_cast<uint8_t>(1u << row), bytes);
     if (event == L::kGameEventTram) return trams(base) && game_event::read(c, base, {{L::kTramRead, trams(base)}}, row, parts, bytes);
+    if (event == L::kGameEventPlant) return plants(base) && game_event::read(c, base, {{L::kPlantRead, plants(base)}}, row, parts, bytes);
     if (event == L::kGameEventFind) return finds(base) && game_event::read(c, base, {{L::kFindRead, finds(base)}}, row, parts, bytes);
     if (event == L::kGameEventBuried) return buried(base) && game_event::read(c, base, {{L::kBuriedRead, buried(base)}}, row, parts, bytes);
     if (event == L::kGameEventRoom) return room_manager(base) && game_event::read(c, base, {{L::kRoomEventRead, room_manager(base)}}, row, parts, bytes);
@@ -176,6 +206,13 @@ Arrival arrival(uint64_t base, uint32_t row) {
     const uint64_t at = list + L::kArrivalFirst + uint64_t{row} * L::kArrivalSize;
     a.habitat = guest::rd<uint32_t>(at);
     a.creature = guest::rd<uint16_t>(at + L::kArrivalCreature);
+    if (L::kArrivalAt)
+        for (unsigned i = 0; i < 3; ++i) a.at[i] = guest::rd<float>(at + L::kArrivalAt + 4 * i);
+    if (L::kArrivalMarkA) {
+        a.marks[0] = guest::rd<uint8_t>(at + L::kArrivalMarkA);
+        a.marks[1] = guest::rd<uint8_t>(at + L::kArrivalMarkB);
+        a.marks[2] = guest::rd<uint8_t>(at + L::kArrivalMarkC);
+    }
     if (a.habitat <= L::kHabitatRows)
         for (unsigned i = 0; i < 3; ++i)
             a.cell[i] = guest::rd<uint16_t>(root + L::kHabitatRecords + uint64_t{a.habitat} * L::kHabitatRecordSize + L::kHabitatRecordCell + 2 * i);

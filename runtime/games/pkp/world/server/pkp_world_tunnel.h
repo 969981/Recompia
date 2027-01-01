@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Dedicated world server: D0 native-visitor tunnel host.
-// Places the dedicated server in native Link Play host mode (GM+0x90 = 0x3, full host mask, slot 0 reserved),
+// Places the dedicated server in native Link Play host mode (GM+0x90 = 0x3, full host mask),
 // validates and dispatches allowlisted visitor WithResend messages into native host receivers under TunnelScope
 // (no PM[0] swap), syncs per-visitor bag mirrors and ability flags, and captures host responses back to the
 // target visitor over Kind::NativeTunnel.
@@ -18,7 +18,7 @@ struct Ctx;
 namespace nxrt::games::pkp::world::server::tunnel {
 
 struct Outgoing {
-    uint8_t target_slot = 0xff;  // 1..3 for targeted reply, 0xff for broadcast
+    uint8_t target_slot = 0xff;  // 0..3 for targeted reply, 0xff for broadcast
     uint64_t epoch = 0;          // 0 = any current epoch (broadcast), nonzero = scoped reply epoch
     uint32_t type_hash = 0;
     uint8_t mode = 0;

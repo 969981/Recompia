@@ -38,6 +38,7 @@ uint64_t tsc_to_ns(uint64_t ticks);
 // kSplSetup: per replay call setup (tex_poll_cpu_writes + mirror_begin_submit + out_end_submit), inside kSplReplay.
 enum SplitBucket { kSplReplay, kSplPresent, kSplPresentEnd, kSplSubmit, kSplGpuWait, kSplIdle, kSplSetup, kSplBuckets };
 enum SplitCount { kCntDraws, kCntCmdBind, kCntCmdDraw, kCntCmdDyn, kCntCmdBarrier, kCntPasses, kCntEpoch, kCntSetHit, kCntSetMiss, kCntSubmissions, kCntSkipped, kCntMerged,
+                  kCntEmptyDraw, kCntSetBindSkipped,
                   // [nvn] resolve_once / pool_lookup cache / epoch_exact (second render split line): texture resolutions done and served
                   // from the per-draw array, pool_lookup last-hit cache hits and misses (every thread, approximate), epoch bumps by source
                   // and the bumps epoch_exact skipped

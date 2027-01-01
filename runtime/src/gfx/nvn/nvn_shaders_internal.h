@@ -14,6 +14,10 @@ std::string pack_path(std::string dir, const char* suffix);   // <dir>.preload.p
 uint64_t fnv1a64(std::string_view s);
 std::wstring widen(const std::string& s);
 // [nvn] translator: the block translated now (nvn_shaders_translate.cpp). False when no translator is set or it gave no SPIR-V.
+bool quick_live();
+void quick_present();
+bool quick_load(const std::string& hash, const uint8_t* code, uint32_t code_size, const uint8_t* control, uint32_t control_size,
+                const std::string& cache_dir, std::string& spirv, std::string& resources);
 bool translate_now(const std::string& hash, const uint8_t* code, uint32_t code_size, const uint8_t* control, uint32_t control_size,
                    const std::string& cache_dir, std::string& spirv, std::string& resources);
 uint64_t now_ms();

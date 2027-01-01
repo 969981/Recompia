@@ -12,6 +12,8 @@
 #include "nxrt/extras.h"
 #include "nxrt/log.h"
 #include "nxrt/config.h"
+#include "nxrt/vr.h"
+#include "extras/stereo.h"
 
 namespace nxrt::extras {
 namespace {
@@ -208,7 +210,7 @@ VkImageView SgsrSpatial::upscale(VkCommandBuffer cb, VkImageView src, VkExtent2D
 std::atomic<int> g_row_up{-1};
 void set_scene_upscale_live(int kind) { g_row_up.store(kind, std::memory_order_relaxed); }
 
-const char* scene_upscale_name() {
+static const char* chosen_name() {
     if (const int w = scene_upscale_watch(); w >= 0) return w == 1 ? "sgsr" : w == 2 ? "bicubic" : "";   // developer key, live
     if (const int r = g_row_up.load(std::memory_order_relaxed); r >= 0) return r == 1 ? "sgsr" : r == 2 ? "bicubic" : "";
     static const std::string v = [] {
@@ -217,6 +219,13 @@ const char* scene_upscale_name() {
         return s;
     }();
     return v.c_str();
+}
+
+const char* scene_upscale_name() {
+    const char* name = chosen_name();
+    // Inside the world the scene part has the eyes' shape, which the game's own stretch does not know: it would show it shifted and too
+    // narrow. So "off" is the plain filter there (Stage has its own enlarging whatever is chosen).
+    return !*name && upscale_mode() == UpscaleMode::Off && stereo::active() && vr::inside() ? "bicubic" : name;
 }
 
 SgsrSpatial* scene_cheap_upscaler(void* gfx_device) {

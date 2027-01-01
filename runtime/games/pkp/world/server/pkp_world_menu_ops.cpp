@@ -37,6 +37,7 @@ void answer(unsigned slot, const proto::Intent& in, bool ok, uint32_t value, con
     NXLOG_I(kTag, "menu ops: %s %u of %s: %s (%s)", proto::intent_name(in.type), in.seq, player_data::who(slot).c_str(), ok ? "done" : "refused",
             why.c_str());
     g_waiting.push_back({{slot, {in.seq, in.type, ok, value, why}}, regions::scans()});
+    regions::scan_soon();   // the player's screen waits for this answer, and the answer waits for the scan
 }
 
 // The records an operation can change, to put them back when it fails half way.
@@ -139,7 +140,7 @@ bool buy(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in, std::s
         *why = "the server's records are not readable";
         return false;
     }
-    const auto left = [&] { return static_cast<uint32_t>(guest::call(c, base + L::kShopLeft201, entry, 0, 0, 0, 0, sp)); };
+    const auto left = [&] { return static_cast<uint32_t>(guest::call(c, base + L::kShopEntryLeft, entry, 0, 0, 0, 0, sp)); };
     const uint32_t before = left();
     // The last argument would make it a visitor's order, put aside in the world. Here it goes into the buyer's bag.
     const bool bought = guest::call_n<4>(c, base + L::kShopBuy, {0, entry, count, 0}, sp) & 1;
@@ -177,17 +178,37 @@ bool stamp(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* why, u
     switch (static_cast<proto::StampAction>(in.menu[0])) {
         case proto::StampAction::Press: {
             guest::wr<uint32_t>(sp + 0x80, 0);
-            if (!(guest::call(c, base + L::kStampCheck, rally, sp + 0x80, 0, 0, 0, sp) & 1)) {
-                *value = guest::rd<uint32_t>(sp + 0x80);
+            const bool can = (guest::call(c, base + L::kStampCheck, rally, sp + 0x80, 0, 0, 0, sp) & 1) != 0;
+            const uint32_t reason = guest::rd<uint32_t>(sp + 0x80);
+            if (!can && reason != 1) {
+                *value = reason;
                 *why = "the game says no, reason " + std::to_string(*value) + ", card " + text(card);
                 return false;
             }
-            // The next empty place on this card: another player may have stamped since this one looked.
-            if (!(guest::call(c, base + L::kStampNextPlace, 0, sp + 0x80, 0, 0, 0, sp) & 1)) {
-                *why = "no empty place, card " + text(card);
-                return false;
+            uint32_t place = 0;
+            if (can) {
+                // The next empty place on this card: another player may have stamped since this one looked.
+                if (!(guest::call(c, base + L::kStampNextPlace, 0, sp + 0x80, 0, 0, 0, sp) & 1)) {
+                    *why = "no empty place, card " + text(card);
+                    return false;
+                }
+                place = guest::rd<uint32_t>(sp + 0x80);
+            } else {
+                // Full card (reason 1): the game's own kStampPress replaces the player's chosen place (0..4).
+                // Refuse if the player had not seen a full card (another player filled the last slot since).
+                const std::array<uint8_t, L::kStampCurrentSize> seen = {
+                    static_cast<uint8_t>(in.menu[1]), static_cast<uint8_t>(in.menu[1] >> 8), static_cast<uint8_t>(in.menu[1] >> 16),
+                    static_cast<uint8_t>(in.menu[1] >> 24), static_cast<uint8_t>(in.menu[2])};
+                bool seen_full = true;
+                for (const uint8_t s : seen) seen_full = seen_full && s >= 1 && s <= L::kStampKinds;
+                place = in.menu[3];
+                if (!seen_full || place >= L::kStampCurrentSize) {
+                    *value = reason;
+                    *why = "full card replace refused (seen " + text(seen) + ", place " + std::to_string(place) + "), card " + text(card);
+                    return false;
+                }
             }
-            guest::call(c, base + L::kStampPress, rally, guest::rd<uint32_t>(sp + 0x80), 0, 0, 0, sp);
+            guest::call(c, base + L::kStampPress, rally, place, 0, 0, 0, sp);
             break;
         }
         case proto::StampAction::Exchange: {
@@ -224,7 +245,13 @@ bool stamp(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* why, u
     }
     guest::read(root + L::kStampCurrent, now.data(), now.size());
     *why += "card " + text(card) + " -> " + text(now);
-    if (static_cast<proto::StampAction>(in.menu[0]) == proto::StampAction::NewCard || now != card) return true;
+    const auto action = static_cast<proto::StampAction>(in.menu[0]);
+    if (action == proto::StampAction::NewCard || now != card) return true;
+    if (action == proto::StampAction::Press) {
+        // Replacing a full-card slot with today's same stamp kind leaves the 5 bytes equal while still marking the player stamped today (reason 3).
+        guest::wr<uint32_t>(sp + 0x80, 0);
+        if (!(guest::call(c, base + L::kStampCheck, rally, sp + 0x80, 0, 0, 0, sp) & 1) && guest::rd<uint32_t>(sp + 0x80) == 3) return true;
+    }
     *why += "; the game left the card as it was; " + undo.put_back();
     return false;
 }
@@ -336,9 +363,60 @@ void mark(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in) {
 
 }  // namespace
 
+// A button of Rotom's CD menu: the game's own call, on this server's Rotom.
+static bool rotom_cd(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* why) {
+    const uint32_t op = in.menu[0] & 0xffu, slot = (in.menu[0] >> 8) & 0xffu;
+    const uint16_t actor_id = static_cast<uint16_t>(in.menu[0] >> 16);
+    if (op < 1 || op > 2 || slot >= 4 || !actor_id || !L::kRotomCdPartOf) {
+        *why = "invalid Rotom CD arguments";
+        return false;
+    }
+    const uint64_t sp = guest::scratch(c, 0x200);
+    guest::wr<uint16_t>(sp + 0x10, actor_id);
+    const uint64_t part = guest::call_n<1>(c, base + L::kRotomCdPartOf, {sp + 0x10}, sp);
+    if (!part || !guest::ok(part, 16) || guest::rd<uint16_t>(part + 8) != actor_id) {
+        *why = "Rotom actor not found";
+        return false;
+    }
+    if (op == 1) {
+        guest::wr<uint32_t>(sp + 0x20, in.menu[1]);
+        guest::call_n<3>(c, base + L::kRotomCdSetSlot, {part, slot, sp + 0x20}, sp);
+    } else {
+        guest::call_n<4>(c, base + L::kRotomCdPlayCd, {part, slot, in.menu[1] & 0xffffu, (in.menu[1] >> 16) & 1u}, sp);
+    }
+    char t[96];
+    std::snprintf(t, sizeof t, "op=%u actor=0x%x slot=%u payload=0x%x", op, actor_id, slot, in.menu[1]);
+    *why = t;
+    return true;
+}
+
+// Snapshot Stage "Remove all items from the stage": runs the game's own clear worker on the server's stage object.
+static bool stage_clear(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* why) {
+    if constexpr (!L::kStageClear) {
+        *why = "unsupported";
+        return false;
+    }
+    const uint64_t objects = guest::deref(base + L::kPlacedObjects);
+    const uint64_t sp = guest::scratch(c, 0x200);
+    const uint64_t obj = objects ? guest::call(c, base + L::kPlacedObjectAt, objects, in.menu[0], in.menu[1], in.menu[2], 0, sp) : 0;
+    if (!obj || !guest::ok(obj + L::kStageClearFlags, 2)) {
+        *why = "snapshot stage not found";
+        return false;
+    }
+    const uint16_t was = guest::rd<uint16_t>(obj + L::kStageClearFlags);
+    guest::wr<uint16_t>(obj + L::kStageClearFlags, static_cast<uint16_t>((was & ~0x40u) | 0x20u));
+    guest::call(c, base + L::kStageClear, obj, 0, 0, 0, 0, sp);
+    guest::wr<uint16_t>(obj + L::kStageClearFlags, static_cast<uint16_t>(was & ~0x60u));
+    char t[64];
+    std::snprintf(t, sizeof t, "cell=(%d,%d,%d)", static_cast<int>(in.menu[0]), static_cast<int>(in.menu[1]), static_cast<int>(in.menu[2]));
+    *why = t;
+    return true;
+}
+
 bool handles(proto::IntentType t) {
     return t == proto::IntentType::Buy || t == proto::IntentType::Claim || t == proto::IntentType::Stamp ||
-           t == proto::IntentType::Mark || t == proto::IntentType::TakeOut;
+           t == proto::IntentType::Mark || t == proto::IntentType::TakeOut || t == proto::IntentType::RotomCd ||
+           t == proto::IntentType::StageClear;
 }
 
 void run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in) {
@@ -347,10 +425,12 @@ void run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in) {
     bool ok = false;
     uint32_t value = 0;
     const auto body = [&] {
-        ok = in.type == proto::IntentType::Claim   ? claim(c, base, in, &why)
-             : in.type == proto::IntentType::Stamp ? stamp(c, base, in, &why, &value)
-             : in.type == proto::IntentType::TakeOut ? take_out(c, base, in, &why, &value)
-                                                   : buy(c, base, slot, in, &why);
+        ok = in.type == proto::IntentType::Claim      ? claim(c, base, in, &why)
+             : in.type == proto::IntentType::Stamp    ? stamp(c, base, in, &why, &value)
+             : in.type == proto::IntentType::TakeOut  ? take_out(c, base, in, &why, &value)
+             : in.type == proto::IntentType::RotomCd  ? rotom_cd(c, base, in, &why)
+             : in.type == proto::IntentType::StageClear ? stage_clear(c, base, in, &why)
+                                                      : buy(c, base, slot, in, &why);
     };
     if (!actions::act(c, slot, 0, proto::intent_name(in.type), body, &scope)) why = scope;
     answer(slot, in, ok, in.type == proto::IntentType::Claim ? standing(base, in) : value, why);

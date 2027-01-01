@@ -12,7 +12,9 @@
 //    readers call before_os_write() on the destination first (services/fs_*.cpp).
 //  * Reads by the operating system from guest memory (WriteFile from a buffer, ReadProcessMemory) fail the same way on a guarded page
 //    (PAGE_NOACCESS, the read guards below). Callers hold an OsReadScope over the source first.
-//  * Granularity is the 4 KiB page.
+//  * Granularity is the 4 KiB guest page for what is valid or guarded, and the host page for the protection (16 KiB on Apple silicon): a write to
+//    one guest page of an armed host page makes all of them count as written, and a page on a host page that is only partly in the region
+//    cannot be armed.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -114,5 +116,10 @@ using WriteFaultHandler = FaultAction (*)(uint64_t addr, uint64_t host_rip, void
 void set_write_fault_handler(Region* r, WriteFaultHandler fn, void* ctx);
 
 uint64_t faults();     // write faults handled so far (statistics)
+
+// Tests only: how many guest pages a host page has (a power of two, not below what the machine has), so that the rules for 16 KiB host pages are
+// tested on a 4 KiB machine too. 0: as the system says. Before the first region is made.
+void set_host_pages(uint64_t n);
+uint64_t host_pages_now();   // the value in force
 
 }  // namespace nxrt::mem::ww

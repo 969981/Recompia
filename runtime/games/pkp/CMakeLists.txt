@@ -5,23 +5,11 @@
 #   nxrt_game_pkp        + play-mode hooks (links nxrt_gfx; only with NXRT_BUILD_GFX). pkp.exe links this one.
 set(_pkp "${CMAKE_CURRENT_SOURCE_DIR}")
 set(_rt "${PROJECT_SOURCE_DIR}")
-# Which build of the game's main this game layer is for (core/pkp_game_version.h): 300 = 3.0.0 (the source's own values), 201 = 2.0.1a
-# (every M()/A() goes through the generated core/pkp_layout_v201.inc; a value with no 2.0.1a counterpart does not compile).
-set(PKP_GAME_BUILD "300" CACHE STRING "game main build: 300 (3.0.0) or 201 (2.0.1a)")
-set_property(CACHE PKP_GAME_BUILD PROPERTY STRINGS 300 201)
-if(NOT PKP_GAME_BUILD MATCHES "^(300|201)$")
-    message(FATAL_ERROR "PKP_GAME_BUILD must be 300 or 201, not '${PKP_GAME_BUILD}'")
-endif()
-add_compile_definitions(PKP_GAME_BUILD=${PKP_GAME_BUILD})
 # The hook sites the lift was made from, as a short hash (line endings folded) in the co-op rules (pkp_coop.h kCoopRules): a build lifted
 # from other sites is refused at the co-op join. Read at configure time only: main.sites is not made a configure dependency, because
 # NxRecomp.cmake already declares it in builds that move the guest layout (Android), and ninja refuses one file declared twice under
 # two spellings (a stale lift is caught by pkp_lift_check).
-if(PKP_GAME_BUILD STREQUAL "201")   # the site list of the build this game layer is for (recomp/games/pkp/config.py for_build)
-    set(_pkp_sites "${_rt}/../recomp/games/pkp/main201.sites")
-else()
-    set(_pkp_sites "${_rt}/../recomp/games/pkp/main.sites")
-endif()
+set(_pkp_sites "${_rt}/../recomp/games/pkp/main.sites")
 if(EXISTS "${_pkp_sites}")
     file(READ "${_pkp_sites}" _pkp_sites_text)
     string(REPLACE "\r\n" "\n" _pkp_sites_text "${_pkp_sites_text}")
@@ -132,6 +120,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_settings.cpp"
         "${_pkp}/core/pkp_view_offset.cpp"
         # render
+        "${_pkp}/render/pkp_photo_details.cpp"
+        "${_pkp}/render/pkp_photo_shot.cpp"
         "${_pkp}/render/pkp_render_size.cpp"
         "${_pkp}/render/pkp_dynres.cpp"
         "${_pkp}/render/pkp_render_targets.cpp"
@@ -146,11 +136,14 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_audio_dsp_filters.cpp"
         "${_pkp}/core/pkp_audio_dsp_reverb.cpp"
         "${_pkp}/core/pkp_job_spin.cpp"
-        "${_pkp}/core/pkp_worker_inputs.cpp"
         "${_pkp}/core/pkp_load_failures.cpp"
         "${_pkp}/render/pkp_quality.cpp"
         "${_pkp}/render/pkp_taa.cpp"
         "${_pkp}/render/pkp_shoulder_camera.cpp"
+        "${_pkp}/render/pkp_far_view.cpp"
+        "${_pkp}/render/pkp_vr_stage.cpp"
+        "${_pkp}/render/pkp_vr_follow.cpp"
+        "${_pkp}/render/pkp_vr_table.cpp"
         "${_pkp}/render/pkp_view_projection.cpp"
         # input
         "${_pkp}/input/pkp_play.cpp"
@@ -168,6 +161,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/input/pkp_touch_photo.cpp"
         "${_pkp}/input/pkp_touch_pinch.cpp"
         "${_pkp}/input/pkp_touch_visibility.cpp"
+        "${_pkp}/input/pkp_vr_build.cpp"
         "${_pkp}/input/pkp_touch_world.cpp"
         "${_pkp}/input/pkp_jump.cpp"
         "${_pkp}/input/pkp_kbm.cpp"
@@ -194,6 +188,8 @@ if(TARGET nxrt_gfx)
         "${_pkp}/ui/pkp_key_guide.cpp"
         "${_pkp}/ui/pkp_cross_guide.cpp"
         "${_pkp}/ui/pkp_prompt_scale.cpp"
+        "${_pkp}/ui/pkp_vr_prompts.cpp"
+        "${_pkp}/ui/pkp_hand_art.cpp"
         "${_pkp}/ui/pkp_title.cpp"
         "${_pkp}/ui/pkp_sort.cpp"
         "${_pkp}/ui/pkp_box_tabs.cpp"
@@ -224,6 +220,8 @@ if(TARGET nxrt_gfx)
             "${_pkp}/test/pkp_taa_probe.cpp"
             "${_pkp}/test/pkp_test_bridge.cpp"
             "${_pkp}/test/pkp_test_bridge_probes.cpp"
+            "${_pkp}/test/pkp_test_bridge_quests.cpp"
+            "${_pkp}/test/pkp_test_bridge_staging.cpp"
             "${_pkp}/test/pkp_touch_probe.cpp"
             "${_pkp}/test/pkp_ws_probe.cpp"
             "${_pkp}/test/pkp_ws_world_probe.cpp"
@@ -251,7 +249,6 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_strings.cpp"
         "${_pkp}/core/pkp_job_spin.cpp"
         "${_pkp}/core/pkp_hook_census.cpp"
-        "${_pkp}/core/pkp_port.cpp"
         "${_pkp}/world/proto/pkp_world_proto_kinds.cpp"
         "${_pkp}/world/proto/pkp_world_proto_handshake.cpp"
         "${_pkp}/world/proto/pkp_world_proto_local.cpp"
@@ -288,9 +285,11 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/shared/pkp_world_habitats.cpp"
         "${_pkp}/world/shared/pkp_world_items.cpp"
         "${_pkp}/world/shared/pkp_world_item_out.cpp"
+        "${_pkp}/world/shared/pkp_world_map_walk.cpp"
         "${_pkp}/world/shared/pkp_world_party.cpp"
         "${_pkp}/world/shared/pkp_world_placing.cpp"
         "${_pkp}/world/shared/pkp_world_shelves.cpp"
+        "${_pkp}/world/shared/pkp_world_state_events.cpp"
         "${_pkp}/world/shared/pkp_world_players.cpp"
         "${_pkp}/world/shared/pkp_world_residents.cpp"
         "${_pkp}/world/shared/pkp_world_anim.cpp"
@@ -300,12 +299,14 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/shared/pkp_world_title.cpp"
         "${_pkp}/world/shared/pkp_world_trip.cpp"
         "${_pkp}/world/shared/pkp_world_domains.cpp"
-        "${_pkp}/world/shared/pkp_world_dream.cpp")
+        "${_pkp}/world/shared/pkp_world_dream.cpp"
+        "${_pkp}/world/shared/pkp_world_dream_vote.cpp")
     target_link_libraries(nxrt_game_pkp_world_common PUBLIC nxrt_game_pkp_core nxrt_gfx PRIVATE nxrt_miniz)
     target_include_directories(nxrt_game_pkp_world_common PRIVATE "${_pkp_gen}")   # pkp_hook_sites.inc
 
     # Dedicated world server game layer (recompia-server): world/server/* only, zero solo or client code.
     add_library(nxrt_game_pkp_server STATIC
+        "${_pkp}/core/pkp_mods.cpp"
         "${_pkp}/world/server/program/pkp_server_game.cpp"
         "${_pkp}/world/server/program/pkp_server_feature.cpp"
         "${_pkp}/world/server/pkp_world_domain_writers.cpp"
@@ -342,8 +343,9 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_tree_hits.cpp"
         "${_pkp}/world/server/pkp_world_story_notices.cpp"
         "${_pkp}/world/server/pkp_world_daily_finds.cpp"
+        "${_pkp}/world/server/pkp_world_dig_find.cpp"
+        "${_pkp}/world/server/pkp_world_spot_return.cpp"
         "${_pkp}/world/server/pkp_world_executor.cpp"
-        "${_pkp}/world/server/pkp_world_inhale_trace.cpp"
         "${_pkp}/world/server/pkp_world_ability_credit.cpp"
         "${_pkp}/world/server/pkp_world_photo_count.cpp"
         "${_pkp}/world/server/pkp_world_selection_log.cpp"
@@ -367,6 +369,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_story_reader.cpp"
         "${_pkp}/world/server/pkp_world_story_drop.cpp"
         "${_pkp}/world/server/pkp_world_story_gate.cpp"
+        "${_pkp}/world/server/pkp_world_why.cpp"
         "${_pkp}/world/server/pkp_world_story_hints.cpp"
         "${_pkp}/world/server/pkp_world_story_moves.cpp"
         "${_pkp}/world/server/pkp_world_story_items.cpp"
@@ -396,6 +399,9 @@ if(TARGET nxrt_gfx)
         target_sources(nxrt_game_pkp_server PRIVATE
             "${_pkp}/test/pkp_test_bridge.cpp"
             "${_pkp}/test/pkp_test_bridge_probes.cpp"
+            "${_pkp}/test/pkp_test_bridge_quests.cpp"
+            "${_pkp}/test/pkp_test_bridge_server.cpp"
+            "${_pkp}/test/pkp_test_bridge_staging.cpp"
             "${_pkp}/ui/pkp_screens.cpp")
         target_include_directories(nxrt_game_pkp_server PRIVATE "${_rt}/src/net")
     endif()
@@ -409,6 +415,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_follow.cpp"
         "${_pkp}/world/terminal/pkp_terminal_keyboard.cpp"
         "${_pkp}/world/terminal/pkp_terminal_talk_screen.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_choice_marker.cpp"
         "${_pkp}/world/terminal/pkp_terminal_frame.cpp"
         "${_pkp}/world/terminal/pkp_terminal_frame_steps.cpp"
         "${_pkp}/world/terminal/pkp_terminal_activity.cpp"
@@ -416,17 +423,18 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_box.cpp"
         "${_pkp}/world/terminal/pkp_terminal_bubble_log.cpp"
         "${_pkp}/world/terminal/pkp_terminal_bubbles.cpp"
-        "${_pkp}/world/terminal/pkp_terminal_build_bubble.cpp"
         "${_pkp}/world/terminal/pkp_terminal_challenge_flags.cpp"
         "${_pkp}/world/terminal/pkp_terminal_character.cpp"
         "${_pkp}/world/terminal/pkp_terminal_carry.cpp"
         "${_pkp}/world/terminal/pkp_terminal_day.cpp"
         "${_pkp}/world/terminal/pkp_terminal_puppets.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_queued_parts.cpp"
         "${_pkp}/world/terminal/pkp_terminal_stands.cpp"
         "${_pkp}/world/terminal/pkp_terminal_hud.cpp"
         "${_pkp}/world/terminal/pkp_terminal_input.cpp"
         "${_pkp}/world/terminal/pkp_terminal_liquid.cpp"
         "${_pkp}/world/terminal/pkp_terminal_handy_bag.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_camera.cpp"
         "${_pkp}/world/terminal/pkp_terminal_marks.cpp"
         "${_pkp}/world/terminal/pkp_terminal_own_file.cpp"
         "${_pkp}/world/terminal/pkp_terminal_menu.cpp"
@@ -446,6 +454,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_roster.cpp"
         "${_pkp}/world/terminal/pkp_terminal_item_search.cpp"
         "${_pkp}/world/terminal/pkp_terminal_travel.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_trip_screens.cpp"
         "${_pkp}/world/terminal/pkp_terminal_tunnel.cpp"
         "${_pkp}/world/terminal/pkp_terminal_outbound.cpp"
         "${_pkp}/world/terminal/pkp_terminal_tunnel_session.cpp"
@@ -454,11 +463,13 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_world_items.cpp"
         "${_pkp}/world/terminal/pkp_terminal_item_requests.cpp"
         "${_pkp}/world/terminal/pkp_terminal_own_waits.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_return_home.cpp"
         "${_pkp}/world/terminal/pkp_terminal_reply_wait.cpp"
         "${_pkp}/world/terminal/pkp_terminal_ui_stores.cpp"
         "${_pkp}/world/terminal/pkp_terminal_wall.cpp"
         "${_pkp}/world/terminal/pkp_terminal_weather.cpp"
         "${_pkp}/world/terminal/pkp_terminal_writer_log.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_cell_log.cpp"
         # kept display/apply modules
         "${_pkp}/world/client/pkp_world_apply.cpp"
         "${_pkp}/world/client/pkp_world_logs_reply.cpp"
@@ -469,12 +480,15 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/client/pkp_world_shared.cpp"
         "${_pkp}/world/client/pkp_world_state_check.cpp"
         "${_pkp}/world/client/pkp_world_thoughts.cpp"
+        "${_pkp}/world/client/pkp_world_worn.cpp"
         "${_pkp}/ui/pkp_screens.cpp"
         "${_pkp}/core/pkp_load_failures.cpp"
         "${_pkp}/core/pkp_room_wait.cpp"
         "${_pkp}/core/pkp_mods.cpp"
         # port display/render/input features
         "${_pkp}/render/pkp_render_info.cpp"
+        "${_pkp}/render/pkp_photo_details.cpp"
+        "${_pkp}/render/pkp_photo_shot.cpp"
         "${_pkp}/render/pkp_render_size.cpp"
         "${_pkp}/render/pkp_dynres.cpp"
         "${_pkp}/render/pkp_render_targets.cpp"
@@ -487,6 +501,10 @@ if(TARGET nxrt_gfx)
         "${_pkp}/render/pkp_quality.cpp"
         "${_pkp}/render/pkp_taa.cpp"
         "${_pkp}/render/pkp_shoulder_camera.cpp"
+        "${_pkp}/render/pkp_far_view.cpp"
+        "${_pkp}/render/pkp_vr_stage.cpp"
+        "${_pkp}/render/pkp_vr_follow.cpp"
+        "${_pkp}/render/pkp_vr_table.cpp"
         "${_pkp}/core/pkp_view_offset.cpp"
         "${_pkp}/render/pkp_view_projection.cpp"
         "${_pkp}/input/pkp_play.cpp"
@@ -554,7 +572,9 @@ if(TARGET nxrt_gfx)
     if(NXRT_TESTTOOLS)
         target_sources(nxrt_game_pkp_terminal PRIVATE
             "${_pkp}/test/pkp_test_bridge.cpp"
-            "${_pkp}/test/pkp_test_bridge_probes.cpp")
+            "${_pkp}/test/pkp_test_bridge_probes.cpp"
+            "${_pkp}/test/pkp_test_bridge_quests.cpp"
+            "${_pkp}/test/pkp_test_bridge_staging.cpp")
         target_include_directories(nxrt_game_pkp_terminal PRIVATE "${_rt}/src/net")
     endif()
     if(PKP_RELEASE)

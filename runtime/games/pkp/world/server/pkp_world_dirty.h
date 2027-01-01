@@ -5,7 +5,8 @@
 // An entry hook there (and one on the cell writer, layout::kCellWriter, as a second source) collects the cell words; once a game frame
 // each marked cell is written out with the game's own cell serializer (world/shared/pkp_world_cells.h: block, upper bits and the
 // anchored placed part) and, when its bytes differ from what clients last got for it, becomes a row of the next CellDelta. Marks before a
-// stage is up (the stage's own load) are dropped (counted). Every row sent is kept per cell (the replay): a client that joins gets the
+// stage is up (the stage's own load) and while a Dream Island is being made are dropped (counted): the save clients load holds them.
+// Every row sent is kept per cell (the replay): a client that joins gets the
 // whole replay after its snapshot, so a cell changed after the save it loaded still reaches it (apply compares, a cell it has is a no-op).
 // #1268: a third source, the sweep (game_frame, one loaded chunk a frame against its last copy): a cell changed with no game mark
 // (field grass drying to dry grass never marked) is marked too and logged, so writers that skip the mark reach every client anyway.
@@ -27,7 +28,7 @@ inline constexpr size_t kRowsPerFrame = 2048;   // a burst (a big growth pass) g
 
 void install(HookSet& hooks, uint64_t base);
 void stop();
-void game_frame(::Ctx* c, bool stage_up);
+void game_frame(::Ctx* c, bool stage_up, bool building_island);   // building_island: travel::building_island()
 // A rejection resends authoritative state only to the requesting live seat.
 using Corrections = std::map<std::pair<unsigned, uint64_t>, proto::CellDelta>;
 uint32_t revision(uint32_t word);

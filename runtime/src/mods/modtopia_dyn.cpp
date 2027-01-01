@@ -31,6 +31,7 @@ constexpr const char* kTag = "mods";
 CoreApi g_api = {
     &mt_loader_new,
     &mt_loader_free,
+    &mt_loader_set_config_account,
     &mt_loader_scan,
     &mt_loader_start,
     &mt_loader_frame,
@@ -152,7 +153,7 @@ const CoreApi& core_api() { return g_api; }
 
 namespace detail {
 
-bool load_dynamic(const std::string& modtopia_dir) {
+bool load_dynamic(const std::string& modtopia_dir, bool need_config_account) {
     const stdfs::path base = stdfs::u8path(modtopia_dir);
     std::ifstream in(base / "runtime.json", std::ios::binary);
     if (!in) return false;
@@ -195,6 +196,7 @@ bool load_dynamic(const std::string& modtopia_dir) {
     bool ok = true;
     ok &= resolve(h, "mt_loader_new", &next.loader_new);
     ok &= resolve(h, "mt_loader_free", &next.loader_free);
+    if (need_config_account) ok &= resolve(h, "mt_loader_set_config_account", &next.loader_set_config_account);
     ok &= resolve(h, "mt_loader_scan", &next.loader_scan);
     ok &= resolve(h, "mt_loader_start", &next.loader_start);
     ok &= resolve(h, "mt_loader_frame", &next.loader_frame);

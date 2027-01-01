@@ -11,10 +11,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalTime
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -162,6 +166,9 @@ fun RecompiaTheme(content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     remember { Rc.palette = Palettes.pick(Palettes.choice(ctx)) }   // before the first frame: no flash of Dusk
     // follow the saved choice; Automatic re-checks the hour every minute while the launcher is open
+    LaunchedEffect(LauncherPhoto.chosen) { LauncherPhoto.load(ctx) }
+    val scope = rememberCoroutineScope()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { LauncherPhoto.check(ctx) } }   // deleted in another app meanwhile
     LaunchedEffect(Unit) { while (true) { Rc.palette = Palettes.pick(Palettes.choice(ctx)); delay(60_000) } }
     MaterialTheme(
         colorScheme = remember(Rc.palette) { colors() },

@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -133,6 +134,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Re-reads permission, the dump, the game library and sizes. Called on resume (the player may have changed things outside). */
     fun refresh() {
         update { it.copy(hasPermission = Storage.hasAllFilesAccess()) }
+        // Android can correct the reason a moment after the process is gone (a signal first, then low memory)
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(2000)
+            if (!GameSession.gameRunning(ctx)) runCatching { GameSession.noteExit(ctx) }
+        }
         viewModelScope.launch {
             val s = _ui.value
             if (s.hasPermission) withContext(Dispatchers.IO) { Storage.ensureLayout(); runCatching { ensurePhoneDefaults() } }

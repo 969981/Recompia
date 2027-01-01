@@ -63,6 +63,7 @@ enum class FxaaSkip : uint8_t { Off = 0, Auto, On };
 enum class UpscaleQuality : uint8_t { Native = 0, Quality, Balanced, Performance, UltraPerformance, Custom };
 struct UpscaleSettings {
     int frame_generation = 0;        // Generated frames per render: 0 off, 1 for 2x, 2 for 3x.
+    bool frame_generation_smooth = false;   // phones: the generated frame halfway between the last two real frames (cleaner edges, ~half a frame more delay)
     UpscaleMode mode = UpscaleMode::Off;
     UpscaleQuality quality = UpscaleQuality::Quality;
     AaMode aa = AaMode::Off;         // anti-aliasing of the 3D scene (see AaMode)

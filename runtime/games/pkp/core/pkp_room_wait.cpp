@@ -10,7 +10,7 @@
 
 namespace nxrt::games::pkp {
 
-// Reads state 4's wait blockers (0xa249c8 in 3.0.0 / 0x95a608 in 2.0.1a; #1297) without calling into guest code.
+// Reads state 4's wait blockers (0xa249c8; #1297) without calling into guest code.
 std::string room_load_text(uint64_t base, uint64_t seq) {
     const float px = guest::rd<float>(seq + 0), py = guest::rd<float>(seq + 4), pz = guest::rd<float>(seq + 8);
     const int32_t cx = static_cast<int16_t>(std::trunc((px + 102400.0f) / 100.0f)) >> 5;

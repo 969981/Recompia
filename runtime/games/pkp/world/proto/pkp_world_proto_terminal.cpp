@@ -66,7 +66,8 @@ bool decode(const uint8_t* body, size_t n, RawInput* m, std::string* why) {
 std::vector<uint8_t> encode(const AbilityPP& m) {
     if (!m.seq) return {};
     Writer w;
-    w.u32(m.seq).u32(static_cast<uint32_t>(m.pp));
+    if (!m.meal.empty() && m.meal.size() != kMealBytes) return {};
+    w.u32(m.seq).u32(static_cast<uint32_t>(m.pp)).u16(static_cast<uint16_t>(m.meal.size())).bytes(m.meal.data(), m.meal.size());
     return std::move(w.b);
 }
 
@@ -75,7 +76,12 @@ bool decode(const uint8_t* body, size_t n, AbilityPP* m, std::string* why) {
     AbilityPP out;
     out.seq = r.u32();
     out.pp = static_cast<int32_t>(r.u32());
-    if (!r.done() || !out.seq) {
+    const size_t meal = r.u16();
+    if (meal == kMealBytes) {
+        out.meal.resize(meal);
+        r.bytes(out.meal.data(), meal);
+    }
+    if (!r.done() || !out.seq || (meal && meal != kMealBytes)) {
         *why = "bad AbilityPP";
         return false;
     }

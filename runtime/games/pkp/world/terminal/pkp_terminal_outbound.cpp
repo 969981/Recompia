@@ -31,18 +31,19 @@ bool may_send(uint32_t type_hash, uint64_t msg, uint32_t* sub) {
         const uint16_t desired = guest::rd<uint16_t>(msg + L::kChangeBlockDesired);
         *sub = desired;
         if (o.liquid.origin) return !o.move;  // a liquid request is never also a wheel cast
-        return hits::breaks_block(msg) ? o.move == L::kBrickBreakAbility : o.move == L::kWaterGunAbility || o.move == L::kRototillerAbility;
+        return o.move != 0;   // what the game does with a cell inside an own action is the server's to judge, whichever move it is
     }
     if (type_hash == L::kMsgHashSyncPartsActivate) {
         if (!guest::ok(msg, L::kActivateSize)) return false;
         const uint8_t desired = guest::rd<uint8_t>(msg + L::kActivateDesired);
         *sub = desired;
-        // Outside a swing an object asks for its own on or off state. In a swing only Water Gun's "off" is an ability's.
-        return !o.move || (o.move == L::kWaterGunAbility && !desired);
+        // Outside a swing an object asks for its own on or off state. In a swing Water Gun can turn an object off (fire) or on (fill).
+        return !o.move || (o.move == L::kWaterGunAbility && desired <= 1);
     }
-    if (type_hash == L::kMsgHashAddParts) return o.move == L::kLeafageAbility && net_codec::add_parts_cell(msg, sub);
-    if (type_hash == L::kMsgHashRemoveParts) return (o.move == L::kCutAbility || o.move == L::kBrickBreakAbility) && guest::ok(msg, L::kRemovePartsSize);
-    if (type_hash == L::kMsgHashReplaceParts) return o.move && guest::ok(msg, L::kReplacePartsSize);   // a part an ability turns into another
+    if (type_hash == L::kMsgHashAddParts) return o.move && net_codec::add_parts_cell(msg, sub);
+    if (type_hash == L::kMsgHashRemoveParts) return o.move && guest::ok(msg, L::kRemovePartsSize);
+    // Both ability hits and interactive gimmicks (such as balloon art) ask the server to replace a part.
+    if (type_hash == L::kMsgHashReplaceParts) return guest::ok(msg, L::kReplacePartsSize);
     if (type_hash == L::kMsgHashTram) {
         if (!guest::ok(msg, L::kTramSize)) return false;
         *sub = kind;

@@ -15,8 +15,8 @@ namespace {
 
 constexpr const char* kTag = "bot";
 namespace L = layout;
-constexpr uint32_t kCommonStore = V300(0x1402e40u, 0x13d5970u), kCommonStoreEnd = V300(0x1408c90u, 0x13db7c0u),
-                   kStageStore = V300(0x1417e78u, 0x13ea9a8u), kStageStoreEnd = V300(0x1492d08u, 0x1462438u);
+constexpr uint32_t kCommonStore = 0x1402e40u, kCommonStoreEnd = 0x1408c90u,
+                   kStageStore = 0x1417e78u, kStageStoreEnd = 0x1492d08u;
 
 // One thing the bot can name in the save: a general entry (chara), a unique record (id) or a quest word (id).
 struct Key {

@@ -8,14 +8,13 @@ Both are the game's own code with the co-op edits of recomp/games/pkp (EDITS, in
 main and refuses any it does not know, so a failed edit stops the co-op build and never gives a program with only some of them. sdk,
 subsdk0 and rtld are pkp.exe's own libraries.
 
-recompia-world.exe has the same mod hook points as pkp.exe, for the mods that change only the player's own game. HOOKS_BUILT records
-them, as MOD_BUILT does for pkp.exe. An edit that does not find its place because of a mod's hook point never stops it: the
-program is then made without hook points, and the mods that need them stay off in co-op. recompia-server.exe runs no mods and has no
-hook points: a module pkp.exe has some in is built again here without them.
+Both programs use pkp.exe's mod hook points. A hook point is not permission to run a mod: each program's runtime decides
+which mods may run. If a hook point interferes with an edit, that program is built without hook points. Each program has
+its own record so a fallback or a partial rebuild never advertises the other program's points.
 
 Work happens in <work>/coop: the lifts (pkp.exe's own is used where it is the code a program needs), and per program the edited copy,
 objects and libraries. It is removed when the programs are linked. The object cache is pkp.exe's, so only the units an edit changes
-are compiled again. <work>/coop.json records what each program was made from, so a change of the mods builds only recompia-world.exe
+are compiled again. <work>/coop.json records what each program was made from, so a change of hook points builds both programs
 again, and the checksum of both: the launcher takes the game version from it only for the very program it describes
 (world_version.rs).
 
@@ -25,35 +24,57 @@ import os
 import shutil
 import sys
 
-# program -> the import library in sdk/ of its runtime (game-build/world, PKP_RT_DLL=ON), which lies beside the program at run time
-PROGRAMS = {'recompia-server': 'recompia_server_rt.lib', 'recompia-world': 'recompia_world_rt.lib'}
+# Launcher capability marker for the optional fourth seat in server.toml.
+FOUR_PLAYER_OPT_IN = True
+
+LINUX = sys.platform.startswith('linux')
+# program -> what it links against in sdk/: its runtime's import library on Windows, the shared object itself on Linux (game-build/world,
+# PKP_RT_DLL=ON). The runtime lies beside the program at run time
+PROGRAMS = {'recompia-server': 'librecompia_server_rt.so', 'recompia-world': 'librecompia_world_rt.so'} if LINUX else {
+    'recompia-server': 'recompia_server_rt.lib', 'recompia-world': 'recompia_world_rt.lib'}
 EDITS = {
-    'recompia-server': ['server_ability_use_201.py', 'server_strength_201.py', 'server_challenge_players_201.py',
-                        'server_event_visitor_300.py'],
+    'recompia-server': ['server_ability_use.py', 'server_strength.py', 'server_challenge_players.py',
+                        'coop_map_players.py',
+                        'server_town_name.py',
+                        'server_town_limit.py',
+                        'server_event_visitor.py', 'server_bag_owner.py', 'server_talk_storage.py', 'server_why.py',
+                        'server_story_warp.py', 'server_story_camera.py',
+                        'server_dig_find.py', 'server_moments.py', 'server_request_near.py',
+                        'server_story_points.py', 'server_eevee_friends.py',
+                        'server_resident_player.py', 'server_mud_clean.py', 'coop_underwater_unlock.py'],
     'recompia-world': [
-        'visitor_break_201.py', 'visitor_mode_store_diag_201.py', 'client_pc_ui_stores_201.py',
-        'client_bag_remove_stores_201.py', 'client_tunnel_stores_201.py', 'client_ability_use_201.py', 'client_talk_offer_201.py',
-        'client_hazard_respawn_201.py', 'client_resident_destroy_201.py', 'client_fruit_tree_201.py',
-        'client_tutorial_history_201.py', 'client_map_reveal_201.py', 'client_strength_201.py', 'client_befriender_201.py',
-        'client_pc_world_reads_201.py', 'client_actor_place_201.py', 'client_world_step_201.py', 'client_creature_plan_201.py',
-        'client_arrival_201.py', 'client_rain_start_201.py', 'client_gate_road_201.py', 'client_daily_find_201.py',
-        'client_creature_models_300.py'],
+        'visitor_break.py', 'visitor_mode_store_diag.py', 'client_pc_ui_stores.py',
+        'client_bag_remove_stores.py', 'client_tunnel_stores.py', 'client_ability_use.py', 'client_talk_offer.py',
+        'coop_map_players.py',
+        'client_hazard_respawn.py', 'client_resident_destroy.py', 'client_fruit_tree.py',
+        'client_tutorial_history.py', 'client_strength.py', 'client_befriender.py',
+        'client_pc_world_reads.py', 'client_actor_place.py', 'client_world_step.py', 'client_creature_plan.py',
+        'client_arrival.py', 'client_rain_start.py', 'client_gate_road.py', 'client_daily_find.py',
+        'client_creature_models.py', 'client_event_ownership.py', 'client_move_learn.py',
+        'client_host_questions.py', 'client_choice_marker.py', 'client_building_preview.py',
+        'client_rotom_cd.py', 'client_pc_link_play.py',
+        'server_town_limit.py', 'client_resident_cap.py',
+        'client_talk_tag_actor.py', 'client_seesaw_seat.py', 'coop_underwater_unlock.py'],
 }
 GAME_DIR = 'games/pkp/'
-HOOKED = 'recompia-world'               # the program with the mods' hook points
 RECORD = 'coop.json'
 WANTED = 'coop-wanted'                  # in <game>/build: the launcher writes it when the player presses Set up co-op
-HOOKS_BUILT = 'coop-mod-hooks-built.tsv'     # the points HOOKED has, for the runtime (recompia_world_main.cpp)
-KEPT = (RECORD, HOOKS_BUILT)            # in <work>, beside done.json: pkp_build.py --adopt moves them with the programs
+HOOKS_BUILT = {'recompia-world': 'coop-mod-hooks-built.tsv', 'recompia-server': 'coop-server-mod-hooks-built.tsv'}
+KEPT = (RECORD, *HOOKS_BUILT.values())   # pkp_build.py --adopt moves the records with the programs
 
 
 class EditFailed(Exception):
     """An edit did not find its place in the generated sources."""
 
 
+def program_file(program):
+    """The program's file name in the game folder, as the launcher looks for it (world_server.rs find_world_exe)."""
+    return program if LINUX else program + '.exe'
+
+
 def available(b):
-    """This package carries both co-op runtimes (Windows only so far); without them pkp_build.py is what it always was."""
-    return os.name == 'nt' and not b.TARGET and all(os.path.isfile(os.path.join(b.SDK, f)) for f in PROGRAMS.values())
+    """This package carries both co-op runtimes (Windows and Linux so far); without them pkp_build.py is what it always was."""
+    return (os.name == 'nt' or LINUX) and not b.TARGET and all(os.path.isfile(os.path.join(b.SDK, f)) for f in PROGRAMS.values())
 
 
 def stamp(b):
@@ -65,7 +86,7 @@ def stamp(b):
 def wanted(game):
     """The player asked for co-op, or has it from a release that built it for everyone."""
     return any(os.path.isfile(os.path.join(game, *f)) for f in
-               [('build', WANTED), ('build', RECORD)] + [(p + '.exe',) for p in PROGRAMS])
+               [('build', WANTED), ('build', RECORD)] + [(program_file(p),) for p in PROGRAMS])
 
 
 def parts(b, out, want, tools, compiler):
@@ -75,9 +96,9 @@ def parts(b, out, want, tools, compiler):
     kept = b.read_json(os.path.join(lib, b.MODULE_STAMPS)) or {}
     hooked = {n: kept.get(n, plain[n]) for n in plain}   # plain, or with mod hook points
     both = {'coop': stamp(b), 'sdk': tools['sdk'], 'runtime': tools['runtime']}
-    made_of = {p: dict(both, modules=plain) for p in PROGRAMS}
     points = os.path.join(lib, b.MOD_BUILT)
-    made_of[HOOKED] = dict(both, modules=hooked, points=b.sha256(points) if os.path.isfile(points) else '')
+    hook_hash = b.sha256(points) if os.path.isfile(points) else ''
+    made_of = {p: dict(both, modules=hooked, points=hook_hash) for p in PROGRAMS}
     return plain, hooked, made_of
 
 
@@ -89,6 +110,8 @@ def state(b, out):
     done = b.read_json(out.at('done.json'))
     if not isinstance(done, dict) or not isinstance(done.get('tools'), dict) or not isinstance(done.get('sha256'), dict):
         return 'old'
+    if done.get('mod_hooks', '') != b.modplan.read_hash(os.path.join(out.game, b.MOD_PLAN)):
+        return 'old'
     options = done['tools'].get('options')
     if options and b.built_options(out, done, options):
         return 'old'
@@ -98,16 +121,18 @@ def state(b, out):
 
 def current(b, out, made_of, program):
     """The program in the game folder was made from made_of[program], and is the very file coop.json describes."""
-    rec, exe = b.read_json(out.at(RECORD)), os.path.join(out.dest, program + '.exe')
+    rec, exe = b.read_json(out.at(RECORD)), os.path.join(out.dest, program_file(program))
     if not isinstance(rec, dict) or (rec.get('made_of') or {}).get(program) != made_of[program] or not os.path.isfile(exe):
         return False
-    if program == HOOKED and not os.path.isfile(out.at(HOOKS_BUILT)):
+    points = out.at(HOOKS_BUILT[program])
+    hashes = rec.get('hooks_built')
+    if not isinstance(hashes, dict) or not os.path.isfile(points) or hashes.get(program) != b.sha256(points):
         return False
-    return (rec.get('programs') or {}).get(program + '.exe') == b.sha256(exe)
+    return (rec.get('programs') or {}).get(program_file(program)) == b.sha256(exe)
 
 
 def installed(out):
-    return all(os.path.isfile(os.path.join(out.dest, p + '.exe')) for p in PROGRAMS)
+    return all(os.path.isfile(os.path.join(out.dest, program_file(p))) for p in PROGRAMS)
 
 
 def copy_edited(b, runner, src, dst, edits):
@@ -203,42 +228,42 @@ def build_pair(b, a, out, runner, env, want, tools, compiler, cache):
         shutil.rmtree(gen, ignore_errors=True)
         return libs
 
-    done, built = [], None                              # built: the record of the points HOOKED has
+    # A role can fall back to no points. Record the actual output separately from the requested inputs in made_of.
+    hashes = {p: b.sha256(out.at(HOOKS_BUILT[p])) for p in PROGRAMS if p not in todo}
+    done = []
     for k, program in enumerate(todo):
         text = 'Compiling for co-op (%d of %d)' % (k + 1, len(todo))
         libs = {n: os.path.join(lib, 'pkp_%s.a' % n) for n in names}
-        if program == HOOKED:
-            built = points
-            try:
-                libs.update(edited(program, program, hooked_lift, hooked, points, text))
-            except EditFailed:
-                if hooked['main'] == plain['main']:
-                    raise
-                print("co-op: %s is made without the mods' hook points" % program, flush=True)
-                built = no_points
-                libs.update(edited(program, program + '-plain', lambda: plain_lift({'main'}), plain, no_points, text))
-        else:
+        built = points
+        try:
+            libs.update(edited(program, program, hooked_lift, hooked, points, text))
+        except EditFailed:
+            if hooked['main'] == plain['main']:
+                raise
+            print("co-op: %s is made without the mods' hook points" % program, flush=True)
+            built = no_points
             others = {n for n in names if n != 'main' and hooked[n] != plain[n]}
             if others:
                 libs.update(compiled('shared', lambda: plain_lift(others), {n: plain[n] for n in others}, made_of[program],
                                      no_points, text))
-            libs.update(edited(program, program, lambda: plain_lift({'main'}), plain, no_points, text))
-        b.progress('link', k, len(todo), 'Linking %s.exe' % program)
-        exe = program + '.exe'
-        tmp = os.path.join(work, exe)
-        b.link_windows(runner, [libs[n] for n in names], PROGRAMS[program], tmp, lib, env)
-        done.append((tmp, exe))
+            libs.update(edited(program, program + '-plain', lambda: plain_lift({'main'}), plain, no_points, text))
+        exe = program_file(program)
+        b.progress('link', k, len(todo), 'Linking %s' % exe)
+        tmp = os.path.join(work, 'bin', exe)            # its own folder: on Linux the program has the name of its work folder
+        os.makedirs(os.path.dirname(tmp), exist_ok=True)
+        (b.link_linux if LINUX else b.link_windows)(runner, [libs[n] for n in names], PROGRAMS[program], tmp, lib, env)
+        hashes[program] = b.sha256(built)
+        done.append((tmp, exe, built, out.at(HOOKS_BUILT[program])))
     # all or none: the server refuses a client of another build, and the record of the points belongs to its program
     if os.path.isfile(out.at(RECORD)):
         os.remove(out.at(RECORD))
-    for tmp, exe in done:
+    for tmp, exe, built, record in done:
         b.flush_replace(tmp, os.path.join(out.dest, exe))
-    if built:
-        shutil.copyfile(built, out.at(HOOKS_BUILT) + '.tmp')
-        b.flush_replace(out.at(HOOKS_BUILT) + '.tmp', out.at(HOOKS_BUILT))
-    b.write_json(out.at(RECORD), {'modules': plain, 'made_of': made_of, 'programs': {
-        p + '.exe': b.sha256(os.path.join(out.dest, p + '.exe')) for p in PROGRAMS}}, durable=True)
+        shutil.copyfile(built, record + '.tmp')
+        b.flush_replace(record + '.tmp', record)
+    b.write_json(out.at(RECORD), {'modules': plain, 'made_of': made_of, 'hooks_built': hashes, 'programs': {
+        program_file(p): b.sha256(os.path.join(out.dest, program_file(p))) for p in PROGRAMS}}, durable=True)
     if not a.keep:
         shutil.rmtree(work, ignore_errors=True)
     b.progress('link', len(todo), len(todo), 'Co-op programs built')
-    return [exe for _, exe in done]
+    return [exe for _, exe, _, _ in done]

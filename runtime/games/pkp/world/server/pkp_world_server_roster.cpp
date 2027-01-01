@@ -21,7 +21,7 @@ std::string fit(const std::string& name) {
 
 void Server::send_roster() {
     proto::Roster all;
-    for (size_t i = 1; i < slots_.size(); ++i) {
+    for (size_t i = 0; i < slots_.size(); ++i) {
         const Slot& s = slots_[i];
         proto::Roster::Player p;
         if (s.state != Slot::Connected || !proto::parse_uuid(s.uuid, p.uid)) continue;

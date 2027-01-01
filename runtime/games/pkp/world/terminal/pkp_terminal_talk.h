@@ -28,6 +28,8 @@ void ask_swap(uint64_t base, uint16_t actor, uint8_t swap, const uint32_t (&item
 void ask_craft_inspect(uint64_t base, uint16_t actor, uint16_t param);
 // The same for taking back worn accessories from a creature (3.0.0).
 void ask_worn_take(uint64_t base, uint16_t actor);
+// The same for the talk about food the player put on a plate (3.0.0). Nobody pressed for it, so it waits until the talk line is free.
+void ask_plate_food(uint16_t actor, uint32_t item);
 // Game thread, outside OwnerScope: this module may not write what the server owns.
 void game_frame(::Ctx* c, uint64_t base, bool stage_up);
 // Game thread: this player asks for a talk or is in one.

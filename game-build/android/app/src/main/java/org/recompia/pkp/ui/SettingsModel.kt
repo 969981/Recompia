@@ -19,7 +19,7 @@ import org.recompia.pkp.reportedHdrPeak
 object SettingsModel {
     enum class File { PKP, CONTROLS }
 
-    data class Option(val value: String, @StringRes val label: Int = 0, val text: String = "")
+    data class Option(val value: String, @StringRes val label: Int = 0, val text: String = "", val experimental: Boolean = false)
 
     sealed interface Row {
         val id: String
@@ -108,6 +108,11 @@ object SettingsModel {
             Choice("skip_game_fxaa", c, "upscale", "skip_game_fxaa", R.string.ui_set_skip_fxaa, "auto", listOf(
                 Option("auto", R.string.ui_set_automatic), Option("on", R.string.ui_set_hdr_on), Option("off", R.string.ui_off)),
                 note = R.string.ui_set_skip_fxaa_note),
+            // our frame generation, Experimental and off by default (runtime pkp_options_rows "Frame Generation (Experimental)"): Off / Fast /
+            // Smooth = controls.ini [upscale] frame_generation off / 2x with frame_generation_smooth 0 / 1 (readOne / write keep the two keys)
+            Choice(FRAME_GEN, c, "upscale", "frame_generation", R.string.ui_set_framegen, "0", listOf(
+                Option("0", R.string.ui_off), Option("1", R.string.ui_set_framegen_fast), Option("2", R.string.ui_set_framegen_smooth)),
+                note = R.string.ui_set_framegen_note),
         ), note = R.string.ui_set_display_note)
         val hdr = hdrDisplayCapabilities(ctx.display)?.let { caps ->
             val reportedPeak = reportedHdrPeak(caps)
@@ -139,6 +144,8 @@ object SettingsModel {
             Choice("rumble_scale", c, "pad", "rumble_scale", R.string.ui_set_vibration, controls.def("pad", "rumble_scale"),
                 (0..200 step 10).map { val n = it.toBigDecimal().movePointLeft(2).stripTrailingZeros().toPlainString()
                     if (it == 0) Option("0", R.string.ui_off) else Option(n, text = "$it%") }, slider = true),
+            // the in-game camera's photos also in the phone's gallery (runtime pkp_photo_shot.cpp, PhotoStore)
+            Toggle("photo_gallery", File.PKP, "pkp", "photo_gallery", R.string.ui_set_photos, true, note = R.string.ui_set_photos_note),
         ))
         val rows = pkp.keys.filter { it.getString("_section") == "pkp" && it.optString("group") == "gameplay" && !it.optBoolean("hidden") }
         val gameplay = Group(R.string.ui_set_gameplay, rows.map { k ->
@@ -153,7 +160,51 @@ object SettingsModel {
                     parent, key)
             }
         }.sortedForParents(), note = R.string.ui_set_gameplay_note)
-        return listOf(display, game) + hdr + gameplay
+        // a headset: GameLauncher, stereo_show.cpp, vr_view.cpp and os_android_xr.cpp read these at the game's start; the game's Display tab changes the view, the
+        // depth and the screen's width and distance while it runs (the same ranges, pkp_options_rows.cpp)
+        fun metres(cm: IntProgression) = cm.map { Option("$it", text = "%.1f m".format(it / 100.0)) }
+        val headset = if (!org.recompia.pkp.GameLauncher.isHeadset(ctx)) emptyList() else listOf(Group(R.string.ui_set_headset, listOf(   // how to play
+            VR_MODE_ROW,
+        ), note = R.string.ui_set_headset_note), Group(R.string.ui_set_vr_pads, listOf(
+            VR_TIPS_ROW,
+            Toggle("vr_build", File.PKP, "vr", "build", R.string.ui_set_vr_build, true, note = R.string.ui_set_vr_build_note),
+            Toggle("vr_haptics", File.PKP, "vr", "haptics", R.string.ui_set_vr_haptics, true, "vr_build", R.string.ui_set_vr_haptics_note),
+            Toggle("vr_hand_model", File.PKP, "vr", "hand_model", R.string.ui_set_vr_hands, true, note = R.string.ui_set_vr_hands_note),
+            Toggle("vr_left_handed", File.PKP, "vr", "left_handed", R.string.ui_set_vr_left, false, note = R.string.ui_set_vr_left_note),
+        )), Group(R.string.ui_set_vr_comfort, listOf(
+            Choice("vr_snap_turn", File.PKP, "vr", "snap_turn", R.string.ui_set_vr_turn, "30", listOf(
+                Option("30", text = "30°"), Option("45", text = "45°"), Option("0", R.string.ui_set_vr_turn_smooth)), note = R.string.ui_set_vr_turn_note),
+            Choice("vr_vignette", File.PKP, "vr", "vignette", R.string.ui_set_vr_vignette, "50", listOf(
+                Option("0", R.string.ui_off), Option("50", R.string.ui_set_vr_vignette_medium), Option("100", R.string.ui_set_vr_vignette_strong)),
+                note = R.string.ui_set_vr_vignette_note),
+            Choice("vr_follows", File.PKP, "vr", "camera_follows", R.string.vr_opt_follow, "0", listOf(
+                Option("0", R.string.vr_opt_asked), Option("1", R.string.vr_opt_auto)), note = R.string.ui_set_vr_follow_note),
+        )), Group(R.string.ui_set_vr_mode_screen, listOf(
+            Choice("vr_screen_width", File.PKP, "vr", "screen_width_cm", R.string.ui_set_vr_width, "280", metres(160..600 step 20), slider = true),
+            Choice("vr_screen_distance", File.PKP, "vr", "screen_distance_cm", R.string.ui_set_vr_distance, "220", metres(120..600 step 20), slider = true),
+            Choice("vr_depth", File.PKP, "vr", "depth", R.string.ui_set_vr_depth, "100", (0..200 step 10).map {
+                if (it == 0) Option("0", R.string.ui_off) else Option("$it", text = "$it%") }, slider = true, note = R.string.ui_set_vr_depth_note),
+            Toggle("vr_screen_curved", File.PKP, "vr", "screen_curved", R.string.ui_set_vr_curved, false),
+            Choice("vr_passthrough", File.PKP, "vr", "passthrough", R.string.ui_set_vr_room, "0", listOf(
+                Option("0", R.string.ui_set_vr_room_black), Option("1", R.string.ui_set_vr_room_real)), note = R.string.ui_set_vr_room_note),
+        )), Group(R.string.ui_set_vr_mode_flat, listOf(
+            Choice("flat_resolution", File.PKP, "pkp", "flat_resolution", R.string.ui_set_render_scale, "65", (15..100 step 5).map { Option("$it", text = "$it%") },
+                note = R.string.ui_set_render_note),
+        )), Group(R.string.ui_set_vr_sharp, listOf(
+            // the resolution row (which a headset has here only) as three choices, the same as on the sheet in the game (nxrt/vr.h kPictures)
+            Choice(VR_PICTURE, File.PKP, "pkp", "resolution", R.string.ui_set_vr_sharp, "50", listOf(
+                Option("50", R.string.vr_opt_fast), Option("60", R.string.vr_opt_balanced), Option("71", R.string.vr_opt_sharp)), note = R.string.ui_set_vr_sharp_note),
+        )), Group(R.string.ui_set_vr_advanced, listOf(
+            Choice("vr_picture_height", File.PKP, "vr", "picture_height", R.string.ui_set_vr_picture, "1620",
+                listOf("1080", "1440", "1620", "1800", "2160").map { Option(it, text = "${it.toInt() / 9 * 16} x $it") }, note = R.string.ui_set_vr_picture_note),
+            Choice("vr_eye_width", File.PKP, "vr", "eye_width", R.string.ui_set_vr_eye, "1600", listOf("1280", "1600", "1920", "2240", "2560").map { Option(it, text = it) },
+                note = R.string.ui_set_vr_eye_note),
+            Choice("vr_refresh_hz", File.PKP, "vr", "refresh_hz", R.string.ui_set_vr_rate, "72", listOf("72", "90", "120").map { Option(it, text = "$it Hz") },
+                note = R.string.ui_set_vr_rate_note),
+            Choice("vr_power", File.PKP, "vr", "power", R.string.ui_set_vr_power, "highest", listOf(
+                Option("highest", R.string.ui_set_vr_power_highest), Option("low", R.string.ui_set_vr_power_low)), note = R.string.ui_set_vr_power_note),
+        )))
+        return headset + listOf(if (headset.isEmpty()) display else display.copy(rows = display.rows.filter { it.id != RESOLUTION }), game) + hdr + gameplay
     }
 
     /** Each mod's settings directly under its switch, in schema order (launcher gameplayRows). */
@@ -215,7 +266,32 @@ object SettingsModel {
     private fun lowMemoryProfile(pkp: Ini = Ini.load(fileOf(File.PKP))) = (pkp.get("gfx", "present_scale")?.trim()?.toIntOrNull() ?: 100) < 100
 
     const val PHONE_UPSCALER = "phone_upscaler"
+    const val FRAME_GEN = "frame_generation"
     const val RESOLUTION = "resolution"
+    const val VR_MODE = "vr_mode"
+    const val VR_PICTURE = "vr_picture"
+
+    /** On while none of the first steps and hints was done ([vr] steps_done); switched on again they are shown once more. */
+    val VR_TIPS_ROW = Toggle("vr_tips", File.PKP, "vr", "steps_done", R.string.ui_set_vr_tips, true, note = R.string.ui_set_vr_tips_note)
+    private const val ALL_TIPS = "4611686018427387903"   // two bits a line, xr_tips.h Lessons: every line there is, and those still to come
+
+    /** No way to play was chosen yet on this headset. */
+    fun vrFirstStart(pkp: Ini) = pkp.get("vr", "screen").isNullOrBlank() && pkp.get("vr", "view").isNullOrBlank()
+
+    const val VR_FLAT = "flat"
+
+    /** How a headset starts the game, by the names its own sheet has: [vr] view, or the flat window ([vr] screen = 0), which keeps the view. */
+    val VR_MODE_ROW = Choice(VR_MODE, File.PKP, "vr", "view", R.string.ui_set_vr_mode, "0", listOf(
+        Option("0", R.string.ui_set_vr_mode_screen), Option("1", R.string.ui_set_vr_view_stage), Option("2", R.string.ui_set_vr_view_behind),
+        Option("3", R.string.ui_set_vr_view_first, experimental = true), Option("4", R.string.vr_view_table, experimental = true), Option(VR_FLAT, R.string.ui_set_vr_mode_flat)),
+        note = R.string.ui_set_vr_mode_note)
+
+    fun vrMode(pkp: Ini) = if (pkp.get("vr", "screen")?.trim() == "0") VR_FLAT else "${(pkp.get("vr", "view")?.trim()?.toIntOrNull() ?: 0).coerceIn(0, 4)}"
+
+    fun setVrMode(ps: Profiles.PlayerSettings, dir: java.io.File, mode: String) {
+        ps.writeKey(dir, "pkp", "vr", "screen", if (mode == VR_FLAT) "0" else "1")
+        if (mode != VR_FLAT) ps.writeKey(dir, "pkp", "vr", "view", mode)
+    }
 
     /** Current values by row id: the active player's layered file value, else the schema default. */
     fun read(ctx: Context, groups: List<Group>): Map<String, String> {
@@ -232,14 +308,24 @@ object SettingsModel {
 
     private fun temporalUpscaler(controls: Ini) = TEMPORAL_UPSCALERS[controls.get("upscale", "mode")?.trim()?.lowercase()]
 
+    /** The Frame generation row's value: 0 off, 1 Fast, 2 Smooth ([upscale] frame_generation off / 2x / 3x, or an old boolean). */
+    private fun frameGen(controls: Ini): String {
+        val on = controls.get("upscale", "frame_generation")?.trim()?.lowercase()?.let { it == "2x" || it == "3x" || truthy(it) } ?: false
+        return if (!on) "0" else if (truthy(controls.get("upscale", "frame_generation_smooth") ?: "0")) "2" else "1"
+    }
+
     private fun readOne(r: Row, inis: Map<File, Ini>): Pair<String, String> =
-            (if (r.id == PHONE_UPSCALER && !lowMemoryProfile(inis[File.PKP]!!)) temporalUpscaler(inis[File.CONTROLS]!!) else null)?.let { r.id to it }
+            (if (r.id == FRAME_GEN) frameGen(inis[File.CONTROLS]!!) else null)?.let { r.id to it }
+            ?: (if (r.id == VR_MODE) vrMode(inis[File.PKP]!!) else null)?.let { r.id to it }
+            ?: (if (r.id == VR_TIPS_ROW.id) if ((inis[File.PKP]!!.get("vr", "steps_done")?.trim()?.toLongOrNull() ?: 0L) == 0L) "1" else "0" else null)?.let { r.id to it }
+            ?: (if (r.id == PHONE_UPSCALER && !lowMemoryProfile(inis[File.PKP]!!)) temporalUpscaler(inis[File.CONTROLS]!!) else null)?.let { r.id to it }
             ?: when (r) {
                 is Toggle -> r.id to (inis[r.file]!!.get(r.section, r.key)?.let { if (truthy(it)) "1" else "0" } ?: if (r.def) "1" else "0")
                 is Choice -> {
                     var value = inis[r.file]!!.get(r.section, r.key)?.ifBlank { null } ?: r.def
                     // [upscale] skip_game_fxaa was an on/off switch: its 1 / 0 read as on / off
                     if (r.key == "skip_game_fxaa" && value.lowercase() != "auto") value = if (truthy(value)) "on" else "off"
+                    if (r.id == VR_PICTURE) value.toIntOrNull()?.let { v -> value = r.options.minBy { kotlin.math.abs(it.value.toInt() - v) }.value }   // any percentage can be set: the nearest is lit, as on the sheet
                     r.id to if (r.section == "hdr") value.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: value else value
                 }
             }
@@ -254,6 +340,16 @@ object SettingsModel {
             ps.writeKey(Paths.dataRoot, "pkp", "pkp", "scene_upscaler", if (value == "1") "1" else "0")
             return
         }
+        if (row.id == FRAME_GEN) {
+            ps.writeKey(Paths.dataRoot, "controls", "upscale", "frame_generation", if (value == "0") "off" else "2x")
+            ps.writeKey(Paths.dataRoot, "controls", "upscale", "frame_generation_smooth", if (value == "2") "1" else "0")
+            return
+        }
+        if (row.id == VR_MODE) {
+            setVrMode(ps, Paths.dataRoot, value)
+            return
+        }
+        if (row.id == VR_TIPS_ROW.id) return ps.writeKey(Paths.dataRoot, "pkp", "vr", "steps_done", if (value == "1") "0" else ALL_TIPS)
         val (file, section, key) = when (row) {
             is Toggle -> Triple(row.file, row.section, row.key)
             is Choice -> Triple(row.file, row.section, row.key)

@@ -26,6 +26,7 @@ void stop();
 void on_message(proto::Travel t);        // main thread
 void set_join_dream(const dream::State& s);   // main/loader thread: Dream Island state from initial join snapshot
 std::vector<proto::Travel> take_outgoing();
+void landing_failed();                  // native island step, even before the area move finishes
 bool holding();                          // any thread
 void game_frame(::Ctx* c, bool ready);   // game thread, after the tunnel's session was synced; ready: the game's own area is up
 bool take_session_end(std::string* why);

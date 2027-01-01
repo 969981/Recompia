@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <string>
 
+#include "nxrt/vr.h"
 #include "nxrt/extras.h"
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/hooks.h"
@@ -48,6 +49,9 @@ void install_render(uint64_t base, const play::DisplaySettings& d, int window_w,
     s.hooks = &hooks;
     int w = kTableW, h = kTableH;
     pick_size(d, window_w, window_h, &w, &h);
+    // A headset's picture above 1080 rows ([vr] picture_height): the game's own targets at that size, at scale 1, as on a phone of another shape
+    // below: the 2D is drawn at it and the shaders without a scale stay in use.
+    if (facts::kPhone && window_h > kTableH && window_w * 9 == window_h * 16 && config_get_bool("vr", "active", false)) w = window_w, h = window_h;
     s.dynres.store(d.dynamic_resolution);
     if constexpr (facts::kPhone) g_dyn_fps_cap.store(d.fps_cap);
     {
@@ -82,6 +86,10 @@ void install_render(uint64_t base, const play::DisplaySettings& d, int window_w,
     Wide& wd = wide();
     wd.aspect = close_to(aspect, kAspect169) ? kAspect169 : aspect;
     const bool override_size = settings::get_bool(settings::Key::RenderOverride);
+    if (!wide_on() && vr::headset()) {   // the views inside the world take the camera's FOV and aspect (pkp_aspect.cpp headset_fields)
+        s.hooks->add_mid(base + kCamSubmit, &hook_cam_submit);
+        s.hooks->add_mid(base + kProjBuild, &hook_proj_build);
+    }
     if (wide_on()) {   // a non-16:9 shape always takes the wide path (render_override only picks the size for 16:9)
         int gw = kTableW, gh = kTableH;
         if (wd.aspect > kAspect169) gw = static_cast<int>(std::lround(kTableH * wd.aspect)) & ~1;
@@ -198,7 +206,6 @@ void install(const FeatureInstall& in) {
     for (const uint64_t site : kTweenStep) s.hooks->add_mid(base + site, &hook_tween_step);
     s.hooks->add_mid(base + kSyncPeriod, &hook_sync_period);
     s.hooks->add_mid(base + kFixedStepRate, &hook_fixed_step_rate);
-    if constexpr (kGameBuild == 201) s.hooks->add_mid(base + kMovementThreshold201, &hook_movement_threshold);
     s.hooks->add_entry(base + kCamFollowRate, &hook_cam_follow_rate);
     s.hooks->add_inline(base + kCamAirStep, &hook_cam_air_step);
     s.hooks->add_entry(base + kCamDeadzone, &hook_cam_deadzone);
@@ -207,14 +214,12 @@ void install(const FeatureInstall& in) {
     s.hooks->add_mid(base + kFollowGate, &hook_follow_gate);
     s.hooks->add_mid(base + kPhotoStickX, &hook_photo_stick_x);
     s.hooks->add_mid(base + kPhotoStickY, &hook_photo_stick_y);
-    if constexpr (kGameBuild == 300) {
-        s.hooks->add_mid(base + kRoomStickX, &hook_room_stick_x);
-        s.hooks->add_mid(base + kRoomStickY, &hook_room_stick_y);
-        s.hooks->add_mid(base + kLook1StickX, &hook_look1_stick_x);
-        s.hooks->add_mid(base + kLook1StickY, &hook_look1_stick_y);
-        s.hooks->add_mid(base + kLook2StickX, &hook_look2_stick_x);
-        s.hooks->add_mid(base + kLook2StickY, &hook_look2_stick_y);
-    }
+    s.hooks->add_mid(base + kRoomStickX, &hook_room_stick_x);
+    s.hooks->add_mid(base + kRoomStickY, &hook_room_stick_y);
+    s.hooks->add_mid(base + kLook1StickX, &hook_look1_stick_x);
+    s.hooks->add_mid(base + kLook1StickY, &hook_look1_stick_y);
+    s.hooks->add_mid(base + kLook2StickX, &hook_look2_stick_x);
+    s.hooks->add_mid(base + kLook2StickY, &hook_look2_stick_y);
     s.hooks->add_mid(base + kMmStyle, &hook_mm_style);
     s.hooks->add_mid(base + kMmSprite, &hook_mm_sprite);
     s.installed = true;
@@ -276,14 +281,17 @@ play::DisplayLive play_display_live() {
     return l;
 }
 
+// The size the game lays its 2D out for: the wide path's own, else a headset's targets above 1080 rows ([vr] picture_height), which the
+// game scales its layouts to. Read as 1920 x 1080 there, every entry sat 1.5 times too far from the middle at 1620 rows.
+// ponytail: [pkp] render_override above 1080 rows takes the same path on a desktop; let it in here once the mouse was tried there.
 int play_ui_canvas_width() {
     const uint64_t size = wide().ui_size;
-    return size ? rd<int32_t>(size) : kTableW;
+    return size ? rd<int32_t>(size) : vr::headset() && st().w > kTableW ? st().w.load() : kTableW;
 }
 
 int play_ui_canvas_height() {
     const uint64_t size = wide().ui_size;
-    return size ? rd<int32_t>(size + sizeof(int32_t)) : kTableH;
+    return size ? rd<int32_t>(size + sizeof(int32_t)) : vr::headset() && st().h > kTableH ? st().h.load() : kTableH;
 }
 
 float play_ui_layout_scale() {

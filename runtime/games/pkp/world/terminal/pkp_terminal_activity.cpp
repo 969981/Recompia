@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <initializer_list>
 #include <string>
-#include "core/pkp_port.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
@@ -20,6 +19,7 @@
 #include "world/terminal/pkp_terminal_item_requests.h"
 #include "world/terminal/pkp_terminal_story_notices.h"
 #include "world/terminal/pkp_terminal_talk.h"
+#include "world/terminal/pkp_terminal_ui_stores.h"
 
 namespace nxrt::games::pkp::world::terminal::activity {
 namespace {
@@ -99,11 +99,38 @@ int event_offer(::Ctx* c, uint64_t, void*) {
             return 1;
         }
     }
+    // The player's own plate noticed them near its food. The talk's end marks the creature's request as fulfilled, in the server's save.
+    if constexpr (L::kPlateFoodStart != 0) {
+        const auto item = peek<uint32_t>(record + L::kQueueRecItem);
+        if (slot == 0 && item && item < L::kCarriedItems &&
+            std::find(std::begin(L::kPlateFoodEvents), std::end(L::kPlateFoodEvents), id) != std::end(L::kPlateFoodEvents)) {
+            const auto actor = peek<uint16_t>(record + L::kQueueRecActor);
+            trace::activity(trace::client, "event offer slot=%u id=%u actor=0x%x caller=+%llx -> server talk (food 0x%x on a plate)", slot, unsigned(id),
+                            unsigned(actor), static_cast<unsigned long long>(c->x[30] - g_base), item);
+            talk::ask_plate_food(actor, item);
+            c->x[0] = 0;
+            return 1;
+        }
+    }
     // Its end gives an item, which only the server can put into the saved bag, and switches a thing of the world off.
     if constexpr (L::kMachineTalk != 0) {
         if (slot == 0 && id == L::kMachineTalk && story_notices::machine_pressed()) {
             c->x[0] = 0;
             return 1;
+        }
+    }
+    // The Inspect press at a doll asks the save itself whether the tutorial was seen. The save here is the server's copy, and what one player
+    // has read is not in it: the tutorial would come again with every press.
+    if constexpr (L::kQueueRecTip != 0) {
+        if (slot == 0 && id == 0 && peek<uint32_t>(record + L::kQueueRecKind) == L::kTipEventKind) {
+            const uint32_t tip = peek<uint32_t>(record + L::kQueueRecTip);
+            if (ui_stores::tip_seen(tip)) {
+                trace::activity(trace::client, "event offer slot=0: tutorial id=%u was read already: not shown again", tip);
+                c->x[0] = 0;
+                return 1;
+            }
+            trace::activity(trace::client, "event offer slot=0: tutorial id=%u not yet seen locally (caller=+%llx)",
+                            tip, static_cast<unsigned long long>(c->x[30] - g_base));
         }
     }
     const auto now = qpc::now_ns();
@@ -293,7 +320,7 @@ void held(uint64_t base, int bar) {
 }
 
 // The events this player's own game plays, and the script command each of their tracks is at.
-static std::string own_events(uint64_t base) {
+std::string own_events(uint64_t base) {
     const auto runners = guest::deref(base + L::kEventRunners);
     if (!runners || !guest::ok(runners, 2 * L::kRunnerSize)) return "no event runner";
     std::string s;
@@ -302,8 +329,10 @@ static std::string own_events(uint64_t base) {
         const auto r = runners + lane * L::kRunnerSize;
         const auto now = guest::rd<uint32_t>(r + L::kRunnerNow), next = guest::rd<uint32_t>(r + L::kRunnerNext);
         if (now >= L::kRunnerIdleFrom && next >= L::kRunnerIdleFrom) continue;
-        std::snprintf(b, sizeof b, "%slane %u event %u scene %d state %u/%u, waits for the answer about its items: %u", s.empty() ? "" : "; ", lane,
-                      unsigned(guest::rd<uint16_t>(r + L::kRunnerEvent)), int(guest::rd<uint32_t>(r + L::kRunnerScene)), now, next,
+        std::snprintf(b, sizeof b, "%slane %u event %u scene %d state %u/%u, actors %llu, waits for the answer about its items: %u",
+                      s.empty() ? "" : "; ", lane, unsigned(guest::rd<uint16_t>(r + L::kRunnerEvent)),
+                      int(guest::rd<uint32_t>(r + L::kRunnerScene)), now, next,
+                      static_cast<unsigned long long>(guest::rd<uint64_t>(r + L::kRunnerActorCount)),
                       L::kRunnerAnswerWait ? unsigned(guest::rd<uint8_t>(r + L::kRunnerAnswerWait)) : 0u);
         s += b;
         const auto n = std::min(guest::rd<uint32_t>(r + L::kRunnerTrackCount), L::kRunnerTrackMax);
@@ -430,10 +459,9 @@ void frame(uint64_t base, uint16_t rising, uint8_t bar) {
                         (rising >> 13) & 1, (rising >> 12) & 1, (rising >> 4) & 1, (rising >> 5) & 1,
                         ability(players::in_slot(base, 0)), bar, top.cls);
         held(base, bar);
-        if (const auto own = players::in_slot(base, 0); own && (rising & 0x2000) && ported(Part::Abilities)) use_gate("zr-press", base, own);
+        if (const auto own = players::in_slot(base, 0); own && (rising & 0x2000)) use_gate("zr-press", base, own);
     }
     action(base);
-    if (!ported(Part::Abilities)) return;
     form_state(base);
     own_state(base);
 }

@@ -3,9 +3,15 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # The launcher has its own repository and versions. The Nix package cannot update itself, so it is built from the commit in
+    # flake.lock: `nix flake update launcher` takes the newest one.
+    launcher = {
+      url = "github:Dittobyte/launcher";
+      flake = false;
+    };
   };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, launcher }:
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
@@ -18,11 +24,31 @@
         .${pkgs.stdenv.hostPlatform.system}
           or (throw "Unsupported system for dotnet RID: ${pkgs.stdenv.hostPlatform.system}");
 
+      launcherSrc = "${launcher}/launcher";
+      # Parts of launcher/ next to the files of this repository they are built with, as in a checkout.
+      withLauncher = parts: here:
+        pkgs.runCommand "source" { } ''
+          mkdir -p $out/launcher
+          cp -r --no-preserve=mode ${lib.fileset.toSource { root = ./.; fileset = lib.fileset.unions here; }}/. $out/
+          for p in ${lib.concatStringsSep " " parts}; do
+            mkdir -p "$out/launcher/$(dirname "$p")"
+            cp -r ${launcherSrc}/$p "$out/launcher/$p"
+          done
+        '';
+
       version =
         let
-          conf = builtins.fromJSON (builtins.readFile ./launcher/src-tauri/tauri.conf.json);
+          conf = builtins.fromJSON (builtins.readFile "${launcherSrc}/src-tauri/tauri.conf.json");
         in
         conf.version;
+
+      # Recompia's own version: the newest one in the changelog.
+      recompiaVersion =
+        let
+          entry = builtins.match "## ([0-9]+\\.[0-9]+\\.[0-9]+).*";
+          line = lib.findFirst (l: entry l != null) "## 0.0.0" (lib.splitString "\n" (builtins.readFile ./CHANGELOG.md));
+        in
+        builtins.head (entry line);
 
       # Pinned Ryubing checkout for the offline Maxwell -> SPIR-V shader translator (.github/workflows/release.yml).
       ryubingSrc = pkgs.fetchzip {
@@ -71,8 +97,8 @@
         src = pokohexSrc;
         dotnet-sdk = pkgs.dotnet-sdk_10;
         dotnet-runtime = pkgs.dotnet-runtime_10;
-        nugetDeps = ./launcher/pokohex/deps.json;
-        patches = [ ./launcher/pokohex/launcher.patch ];
+        nugetDeps = "${launcherSrc}/pokohex/deps.json";
+        patches = [ "${launcherSrc}/pokohex/launcher.patch" ];
         projectFile = "PokoHex.Web/PokoHex.Web.csproj";
         executables = [];
         preConfigureNuGet = ''
@@ -117,8 +143,8 @@
         src = pokohexSrc;
         dotnet-sdk = pkgs.dotnet-sdk_10;
         dotnet-runtime = pkgs.dotnet-runtime_10;
-        nugetDeps = ./launcher/pokohex/deps.json;
-        patches = [ ./launcher/pokohex/launcher.patch ];
+        nugetDeps = "${launcherSrc}/pokohex/deps.json";
+        patches = [ "${launcherSrc}/pokohex/launcher.patch" ];
         projectFile = "PokoHex.Extract/PokoHex.Extract.csproj";
         executables = [];
         preConfigureNuGet = ''
@@ -161,20 +187,11 @@
       recompia-frontend = pkgs.buildNpmPackage {
         pname = "recompia-frontend";
         inherit version;
-        src = lib.fileset.toSource {
-          root = ./.;
-          fileset = lib.fileset.unions [
-            ./launcher/package.json
-            ./launcher/package-lock.json
-            ./launcher/index.html
-            ./launcher/vite.config.js
-            ./launcher/src
-            ./launcher/scripts
-            ./runtime/docs
-          ];
-        };
+        src = withLauncher
+          [ "package.json" "package-lock.json" "index.html" "vite.config.js" "src" "scripts" ]
+          [ ./runtime/docs ];
         sourceRoot = "source/launcher";
-        npmDepsHash = "sha256-QuFiy6pzrtYYYaGFfYPXmGB3pGaQGznoorOj+kFiAdU=";
+        npmDepsHash = "sha256-o3VQXwDJbhFdRGHvhBjZVIcEPCGHtw+12PiA2KP+qG4=";
         preBuild = ''
           mkdir -p public/pokohex
           cp -r ${pokohex-web}/wwwroot/* public/pokohex/
@@ -190,22 +207,17 @@
       recompia-launcher = pkgs.rustPlatform.buildRustPackage {
         pname = "recompia-launcher";
         inherit version;
-        src = lib.fileset.toSource {
-          root = ./.;
-          fileset = lib.fileset.unions [
-            ./launcher/src-tauri
-            ./launcher/relay
-            ./launcher/cloud-gateway
-            ./launcher/examples/theme-example
+        src = withLauncher
+          [ "src-tauri" "relay" "cloud-gateway" "examples/theme-example" ]
+          [
             ./runtime/third_party/modtopia
             ./runtime/docs/controls_schema.json
             ./runtime/docs/pkp_ini_schema.json
             ./docs/command-line.md
           ];
-        };
         cargoRoot = "launcher/src-tauri";
         buildAndTestSubdir = "launcher/src-tauri";
-        cargoLock.lockFile = ./launcher/src-tauri/Cargo.lock;
+        cargoLock.lockFile = "${launcherSrc}/src-tauri/Cargo.lock";
         cargoBuildFlags = [ "--features" "tauri/custom-protocol" ];
 
         nativeBuildInputs = with pkgs; [
@@ -238,7 +250,7 @@
 
       recompia-runtime = pkgs.stdenv.mkDerivation {
         pname = "recompia-runtime";
-        inherit version;
+        version = recompiaVersion;
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [
@@ -333,7 +345,7 @@
             -DPKP_RT_DLL=ON \
             -DPKP_RELEASE=ON \
             -DNXRT_UPSCALER_FSR3=ON \
-            -DPKP_VERSION="${version}"
+            -DPKP_VERSION="${recompiaVersion}"
 
           runHook postConfigure
         '';
@@ -360,6 +372,10 @@
           cp game-build/release_b/pgo/pkp_pgo.py game-build/release_b/pgo/profile_writer.cpp \
              game-build/release_b/pgo/session.nxs "$share/tools/build/pgo/"
 
+          # what the launcher reads about this package, as in the release packages
+          echo "${recompiaVersion}" > "$share/tools/build/version.txt"
+          cp tools/shaders/translator_rev.txt "$share/tools/build/"
+
           cp -R recomp "$share/tools/build/recomp"
           find "$share/tools/build/recomp" -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
           (cd "$share/tools/build/recomp" && find . -type f ! -name '*.pyc' | sed 's|^\./||' | LC_ALL=C sort) > "$share/tools/build/recomp.files"
@@ -371,12 +387,13 @@
           cp tools/shaders/ampere/extract_corpus.py "$share/tools/shaders/"
 
           # the licences/ folder the launcher's Settings > Licences button opens, staged like the release packages' one
-          # (launcher/scripts/stage-licenses.sh): licence texts, the project's notices and the bundled tools' notices.
+          # (game-build/scripts/stage-licenses.sh): licence texts, the project's notices and the bundled tools' notices.
           mkdir -p "$share/licenses"
           cp tools/release/licenses/* tools/shaders/licenses/* "$share/licenses/"
           cp runtime/THIRD_PARTY_NOTICES.md "$share/licenses/"
           cp recomp/THIRD_PARTY.md "$share/licenses/THIRD_PARTY_RECOMP.md"
           cp CREDITS.md game-build/release_b/BUNDLED_TOOLS.txt "$share/licenses/"
+          cp -R --no-preserve=mode ${launcherSrc}/licenses "$share/licenses/launcher"
 
           runHook postInstall
         '';
@@ -390,7 +407,7 @@
 
       recompia-harness = pkgs.buildDotnetModule {
         pname = "recompia-harness";
-        inherit version;
+        version = recompiaVersion;
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [
@@ -487,7 +504,7 @@
           fi
           ln -sfn "${recompia-harness}/lib/recompia-harness" "$data_dir/tools/harness"
 
-          for f in pkp_build.py dump_hashes.json fetch_dlss.py pgo recomp recomp.files sdk; do
+          for f in pkp_build.py dump_hashes.json fetch_dlss.py version.txt translator_rev.txt pgo recomp recomp.files sdk; do
             ln -sfn "$rt_share/tools/build/$f" "$data_dir/tools/build/$f"
           done
 
@@ -505,7 +522,7 @@
         extraInstallCommands = ''
           mkdir -p "$out/share/applications" "$out/share/icons/hicolor/128x128/apps"
           cp "${desktopItem}/share/applications/recompia.desktop" "$out/share/applications/"
-          cp "${./launcher/src-tauri/icons/128x128.png}" "$out/share/icons/hicolor/128x128/apps/recompia.png"
+          cp "${launcherSrc}/src-tauri/icons/128x128.png" "$out/share/icons/hicolor/128x128/apps/recompia.png"
         '';
 
         meta = with lib; {

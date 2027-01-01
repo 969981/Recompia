@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher on a headset (MainActivity): the texts that say "phone" elsewhere. Machine translation -->
+    <string name="ui_tagline">你自己的游戏副本，重新构建后可在这台头显上原生运行。</string>
+    <string name="ui_welcome_body">Recompia 将你自己的游戏副本转换为可在这台头显上原生运行的程序。游戏在此处、这台头显上由你的文件构建。</string>
+    <string name="ui_welcome_no_download">Recompia 从不下载游戏数据，也不包含任何游戏文件。一切都保留在这台头显上。</string>
+    <string name="ui_welcome_time">在头显上构建需要很长时间。请保持充电，并放在凉爽的地方。</string>
+    <string name="ui_dump_found">在这台头显上找到</string>
+    <string name="ui_dump_in_place">原地使用：文件保留在原处，可在这台头显上节省 %1$s。</string>
+    <string name="ui_build_body">游戏在这台头显上由你的文件构建。已完成的工作会保留：如果构建停止，会从中断处继续。</string>
+    <string name="ui_build_tune_sub" formatted="false">帧率提高约 3% 到 5%。游戏之后只能在这台头显上运行。不增加构建时间。</string>
+    <string name="ui_pgo_session_body">测试版本已构建。接下来游戏会启动并在你的存档副本上自行游玩约 10 到 20 分钟，以了解游戏的运行方式。请保持头显充电并不要操作：游戏会自行关闭。然后回到此处继续构建。</string>
+    <string name="ui_build_long">此步骤在头显上耗时最长。</string>
+    <string name="ui_shaders_needed">游戏还需要其着色器缓存：在这台头显上转换它，或从电脑上的 Recompia 安装导入。</string>
+    <string name="ui_heat_warm">头显发热：构建可能变慢</string>
+    <string name="ui_heat_hot">头显正在降频：请让它冷却</string>
+    <string name="ui_plug_in">请给头显充电：构建耗电很多。</string>
+    <string name="ui_shaders_no_setup">这台头显上的着色器缓存缺少 setup.json。请从电脑安装中重新导入，或在此检查：其中的每个着色器都会与其列表比对，确认无缺失后缓存会被标记为就绪。</string>
+    <string name="ui_shaders_check_short">着色器列表包含游戏 %2$d 个着色器块中的 %1$d 个：缓存不完整。请从电脑安装中重新导入，或在这台头显上转换。</string>
+    <string name="ui_help_6">在电脑上构建的 Android 游戏库（libpkpgame.so）放到头显的 Recompia/build 中（/sdcard/Recompia/build/libpkpgame.so）：构建步骤会在那里找到它，检查后提供使用选项。</string>
+    <string name="ui_heap_file_short">这台头显使用约 %1$d GB 可用存储作为游戏的额外内存，而现在可用空间更少。游戏将不使用它启动，稳定性可能较差：请释放一些空间以获得最佳效果。</string>
+    <string name="ui_defaults_cautious">这台头显的默认值较保守；如果运行良好，可在设置中提高分辨率。</string>
+    <string name="ui_gpu_what">Mesa Turnip 等自定义 Vulkan 驱动可使游戏在 Adreno GPU 上正确渲染，通常也更快；头显自带驱动在这些 GPU 上可能显示黑屏。</string>
+    <string name="ui_gpu_not_adreno">自定义驱动适用于 Qualcomm Adreno GPU。这台头显的 GPU 不同，因此游戏使用头显自带驱动。</string>
+    <string name="ui_gpu_recommend">这台头显需要此驱动：使用头显自带驱动时游戏显示黑屏。Mesa Turnip 是受支持的驱动。</string>
+    <string name="ui_gpu_err_arch">%1$s 不是为这台头显构建的（需要 64 位 Arm）。</string>
+    <string name="ui_gpu_skip_text">在这台头显上，使用头显自带驱动时游戏会显示黑屏。之后可在“设置 &gt; GPU 驱动”中安装驱动。</string>
+    <string name="ui_gpu_home_missing">未安装自定义 GPU 驱动：使用这台头显的自带驱动时，游戏会显示黑屏。</string>
+    <string name="ui_shaders_translate">在这台头显上转换</string>
+    <string name="ui_gpu_fell_back">GPU 驱动无法加载，因此游戏使用了头显自带驱动：%1$s</string>
+    <string name="ui_help_title">如何将游戏文件传到头显上</string>
+    <string name="ui_help_detail">将你自己的转储复制到这台头显</string>
+    <string name="ui_help_2">游戏文件约需 7.3 GB，构建游戏时需 2.6 GB（保留 0.6 GB），着色器需 6.6 GB。在头显上构建着色器时，开始时需要 12 GB 可用空间。</string>
+    <string name="ui_help_3_title">将文件夹复制到头显</string>
+    <string name="ui_help_3">用 USB 数据线将头显连接到电脑，在头显上选择“文件传输”，并将整个文件夹复制到头显的 Download 文件夹。microSD 卡或 U 盘也可以。请以二进制模式复制：文本模式的 FTP 复制会损坏文件。</string>
+    <string name="ui_help_4">在“游戏文件”中，Download 中或头显存储顶层的文件夹会列在“在这台头显上找到”下。否则按“选择文件夹”并选择它。文件会在原位置被读取；不会复制任何内容。</string>
+    <string name="ui_help_5">电脑上的 Recompia 安装中有一个 shader_cache 文件夹。将其复制到头显上的 Recompia/shader_cache（/sdcard/Recompia/shader_cache，不包含其中的 corpus 文件夹）：Recompia 会在那里找到并检查它，从而省去在头显上漫长的着色器转换。</string>
+    <string name="ui_storage_where">这台头显</string>
+    <string name="ui_storage_shaders_detail">游玩所必需。删除后，请在这台头显上重新转换，或从电脑导入。</string>
+</resources>

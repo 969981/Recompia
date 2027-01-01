@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the terminal console (pkp_world_console.h).
+#include "world/server/pkp_world_why.h"
 #include "world/server/pkp_world_console.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_followers.h"
@@ -9,6 +10,7 @@
 #include "world/server/pkp_world_talks.h"
 #include "world/server/pkp_world_weather.h"
 #include "world/server/pkp_world_abilities.h"
+#include "world/shared/pkp_world_players.h"
 
 #include <atomic>
 #include <csignal>
@@ -26,6 +28,9 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#else
+#include <cerrno>
+#include <unistd.h>
 #endif
 
 namespace nxrt::games::pkp::world::server {
@@ -61,12 +66,27 @@ void read_lines(std::shared_ptr<Console::Queue> q) {
     // stdin of its own; read the console then. A pipe or a file given as stdin is used as it is.
     const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     if ((!in || in == INVALID_HANDLE_VALUE) && GetConsoleWindow()) std::freopen("CONIN$", "r", stdin);
-#endif
     char buf[1024];
     while (std::fgets(buf, sizeof buf, stdin)) {
         std::lock_guard<std::mutex> lk(q->mu);
         q->lines.emplace_back(buf);
     }
+#else
+    // Not through stdio: a blocked fgets holds stdin's lock, and the flush of all files at the end of the program waits for it, so the
+    // server saved and never closed (#1648).
+    std::string line;
+    char buf[1024];
+    for (;;) {
+        const ssize_t n = read(STDIN_FILENO, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n > 0) line.append(buf, static_cast<size_t>(n));
+        std::lock_guard<std::mutex> lk(q->mu);
+        for (size_t end; (end = line.find('\n')) != std::string::npos; line.erase(0, end + 1)) q->lines.emplace_back(line, 0, end + 1);
+        if (n > 0) continue;
+        if (!line.empty()) q->lines.emplace_back(std::move(line));   // a last line without its end
+        break;
+    }
+#endif
     std::lock_guard<std::mutex> lk(q->mu);
     q->closed = true;
 }
@@ -76,7 +96,7 @@ void read_lines(std::shared_ptr<Console::Queue> q) {
 Console::Console() : q_(std::make_shared<Queue>()) {
     std::signal(SIGINT, on_stop_signal);
     std::signal(SIGTERM, on_stop_signal);
-    std::thread(read_lines, q_).detach();   // blocked in fgets until a line comes; nothing joins it (see the header)
+    std::thread(read_lines, q_).detach();   // blocked until a line comes; nothing joins it (see the header)
     NXLOG_I(kTag, "console: reading commands from stdin (list, status, kick <name>, save, backup, gather-logs, setblock <x> <y> <z> <block>, say <text>, stop, help)");
 }
 
@@ -134,7 +154,7 @@ bool Console::frame(Server& s) {
             }
         } else if (cmd == "tpnpc") {
             unsigned chara = 0, slot = 0;
-            if (std::sscanf(arg.c_str(), "%u %u", &chara, &slot) != 2 || slot > 3) {
+            if (std::sscanf(arg.c_str(), "%u %u", &chara, &slot) != 2 || slot >= players::kSlots) {
                 say("tpnpc: give the resident's chara and a player slot (0..3)");
             } else {
                 say(s.place_resident(chara, slot));
@@ -142,16 +162,18 @@ bool Console::frame(Server& s) {
         } else if (cmd == "tp") {
             unsigned slot = 0;
             float pos[3] = {}, heading = 0;
-            if (std::sscanf(arg.c_str(), "%u %f %f %f %f", &slot, &pos[0], &pos[1], &pos[2], &heading) != 5 || slot > 3) {
+            if (std::sscanf(arg.c_str(), "%u %f %f %f %f", &slot, &pos[0], &pos[1], &pos[2], &heading) != 5 || slot >= players::kSlots) {
                 say("tp: give a player slot (0..3), x y z and a heading (radians)");
             } else {
                 say(s.place_player(slot, pos, heading));
             }
+        } else if (cmd == "why") {
+            for (const auto& l : why::lines(arg)) say(l);
         } else if (cmd == "requests") {
             for (const std::string& l : requests::lines()) say(l);
         } else if (cmd == "give") {
             unsigned slot = 0, item = 0, count = 0;
-            if (std::sscanf(arg.c_str(), "%u %i %u", &slot, &item, &count) != 3 || slot > 3 || !item || item > 0x1fff || !count || count > 255) {
+            if (std::sscanf(arg.c_str(), "%u %i %u", &slot, &item, &count) != 3 || slot >= players::kSlots || !item || item > 0x1fff || !count || count > 255) {
                 say("give: give a player slot (0..3), an item id (1..0x1fff) and a count (1..255)");
             } else {
                 actions::give(slot, item, static_cast<uint8_t>(count));
@@ -225,7 +247,7 @@ bool Console::frame(Server& s) {
             say("stopping the server");
             return true;
         } else if (cmd == "help") {
-            say("commands: list | status | kick <name or UUID start> | save | backup | gather-logs | import [uuid] | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | "
+            say("commands: list | status | kick <name or UUID start> | save | backup | gather-logs | import [uuid] | setblock <x> <y> <z> <block> | tpnpc <chara> <slot> | tp <slot> <x> <y> <z> <heading> | requests | why [quest id] | "
                 "give <slot> <item> <count> | putaside <list> <item> <count> | weather <id> [lock] | abilities all|show|set <id>|clear <id> | "
                 "endtalk | followers | travel <area> | travelgate <destination> | say <text> | stop");
         } else {

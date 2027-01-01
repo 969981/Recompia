@@ -69,11 +69,15 @@ bool parse(const std::vector<uint8_t>& b, Record* r) {
 
 std::string text(const Record& r) {
     char t[64];
-    std::snprintf(t, sizeof t, "%s %d,%d,%d:", r.open ? "stand" : "no stand, last", r.x, r.y, r.z);
+    std::snprintf(t, sizeof t, "%s %d,%d,%d%s:", r.open ? "stand" : "no stand, last", r.x, r.y, r.z, r.mark ? " (marked)" : "");
     std::string s = t;
     for (size_t i = 0; i + kWareBytes <= r.wares.size(); i += kWareBytes) {
         std::snprintf(t, sizeof t, " %x/%u", unsigned(r.wares[i] | r.wares[i + 1] << 8), unsigned(r.wares[i + 2]));
         s += t;
+        if constexpr (kWareBytes > 3) {   // how the ware looks
+            std::snprintf(t, sizeof t, "/%u", unsigned(r.wares[i + 3]));
+            s += t;
+        }
     }
     return s;
 }

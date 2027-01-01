@@ -47,9 +47,14 @@ std::vector<uint8_t> server_look();   // the look the server last sent for this 
 // P7: an area travel began: not placed, and no Place, until the new area's Place comes (main thread).
 void on_travel();
 bool placed();
+void on_return_home();   // game thread, when the local return event runs
 bool hazard_active();
 // Mode, standing motion, event, in the order of the game's own handlers of places. For a place that is gone or was not left in time.
 void end_rest(::Ctx* c, uint64_t base, uint64_t own, uint8_t mode);
-void game_frame(::Ctx* c, bool stage_up, int member, bool event_running);   // member: the welcome's slot, -1 before the welcome
+// True from the frame after this area's own body got its member index, pad and look: an event may use it from then on.
+bool body_ready();
+// The game's own return home in this area: it, and not the line-up, places the player. Late: its event still runs, but is not waited for.
+enum class HomeArrival : uint8_t { None, Running, Late, Over };
+void game_frame(::Ctx* c, bool stage_up, int member, HomeArrival home);   // member: the welcome's slot, -1 before the welcome
 
 }  // namespace nxrt::games::pkp::world::client::own_player

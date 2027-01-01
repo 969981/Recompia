@@ -40,6 +40,7 @@ object Routes {
     const val UPDATE = "update"
     const val MODS = "mods"
     const val PROFILES = "profiles"
+    const val PHOTOS = "photos"
 }
 
 @Composable
@@ -86,6 +87,7 @@ fun RecompiaApp(keyNav: MutableState<Boolean>) {
                         CoopScreen(ui.status == GameStatus.READY || ui.status == GameStatus.SHADERS_MISSING, onBack = { nav.popBackStack() })
                     }
                     composable(Routes.PROFILES) { ProfilesScreen(onBack = { nav.popBackStack() }) }
+                    composable(Routes.PHOTOS) { PhotosScreen(onBack = { nav.popBackStack() }) }
                 }
             }
         }

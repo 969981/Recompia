@@ -16,8 +16,8 @@ struct Ctx;
 
 namespace nxrt::games::pkp::world::terminal::reply_wait {
 
-// Gives one reply to the game's receiver. Set once by the tunnel.
-using Deliver = std::function<bool(::Ctx* c, uint32_t type, const std::vector<uint8_t>& payload, std::string* why)>;
+// Gives one reply to the game's receiver, for request `seq` of stream `epoch` (0: it never went out). Set once by the tunnel.
+using Deliver = std::function<bool(::Ctx* c, uint32_t type, const std::vector<uint8_t>& payload, uint64_t epoch, uint32_t seq, std::string* why)>;
 void install(uint64_t base, Deliver deliver);
 
 // The request is not going out: its refusal is given to the game next frame. False when the game waits for no reply to it.

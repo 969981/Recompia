@@ -7,22 +7,18 @@ the parent project's co-op protocol, so you can also play with players of the **
 
 ## Before you start
 
-- **Cross-play** works with players of the parent project on game version **2.0.1**. Players on 1.0.5 cannot join (the game builds differ).
+- **Cross-play** with players of the parent project worked on game version 2.0.1 only, so it ended with release 0.28.10.
 - **Not compatible with earlier Link Play builds of this port** (the old relay on port 39660). Everyone needs a build with this protocol.
 - **Each player needs their own save.** The host refuses a visitor whose save it already has (error 9005, "Communication error"):
   two copies of one save cannot play together. Earlier builds gave every new save the same player id, so every visit failed with
   9005; the game now repairs such a save by itself at start (a copy is kept in `uuid-backup\` in the save folder).
-- Every player needs the same **Interact everywhere** setting, or the host is not listed.
-- To play the story together, use **Recompia: Co-op** (the **Co-op** tab at the top of the launcher's sidebar): it is separate from Link Play and uses co-op saves of its own.
-  A co-op save plays through the public relay unless its creator turns on **Use my own relay or address** under **New co-op save**:
-  an address every player reaches, such as a PC's on your network or on Radmin VPN, Tailscale or ZeroTier. On the PC whose address
-  it is, the launcher runs the relay whenever it is open, so the others can play before that player does; each save's card says when
-  its relay does not answer. **Change relay** on a save's card moves an existing save: the creator sends the new invite code, and the
-  others paste it under **Join** to move their copies. Friends join such a save with the long invite code.
+- Every player needs the same **Visitors can build everywhere** setting, or the host is not listed.
+- To play the story together, make or join a [co-op world](../world-servers.md) instead: switch to **Co-op** on Recompia's page in the
+  launcher. It is separate from Link Play and has saves of its own.
 
 ## Setting it up
 
-Use the launcher's **Link Play** page. It writes the `[net]` and `[pkp]` keys in `pkp.ini` for you; changes apply the next time the game
+Use the launcher's **Link Play** page: open Recompia, switch to **Co-op** and press **Link Play**. It writes the `[net]` and `[pkp]` keys in `pkp.ini` for you; changes apply the next time the game
 starts. At the top of the page, pick one:
 
 | Choice | What it does |
@@ -49,7 +45,7 @@ picks **Invite Others to Visit**, the others **Visit a Friend**.
 ## Step by step: over the internet
 
 The launcher uses the project's **public relay** by default: every player dials out to it, so nobody forwards a port or types an address.
-Every room on it shows up in **Visit a Friend** for every player with the same release and the same **Same for everyone** switches, so you
+Every room on it shows up in **Visit a Friend** for every player with the same release and the same **Same for everyone** switch, so you
 can meet other players there.
 
 1. Everyone updates to the same release and starts the launcher.
@@ -87,7 +83,7 @@ Any other relay works the same way: the host types its address in **Relay addres
 
 **It still does not connect?**
 
-- Both on the same release, and the same two **Same for everyone** switches? If not, the host is not listed or the visit is refused.
+- Both on the same release, and the same **Visitors can build everywhere** switch? If not, the host is not listed or the visit is refused.
 - The first time you host, Windows asks about `pkp.exe` (and, with Way A, about the launcher, which runs the relay): allow both. If you
   said no, allow them in Windows Firewall.
 - Way A or B: check the forward with a port-check website while the relay (Way A) or the game (Way B) runs on the host. If the port shows closed,
@@ -138,7 +134,7 @@ cannot meet players of the parent project. When the file says it, the Link Play 
 
 - **The host is not found:** type the host's address in **Join directly** (Same network). Check the firewall prompt and the Private network profile.
   On cafe or hotel Wi-Fi that keeps devices apart, nothing on the LAN works: use **Internet**.
-- **Refused:** version or mods mismatch. Same game (2.0.1), same release or the parent project, same two switches.
+- **Refused:** version or mods mismatch. Same release, same two switches.
 - **Error 9005:** both players have the same player id: two copies of one save, or a player still on an earlier build (every save made
   before had the same id). Update both; a copied save still needs a new game.
 

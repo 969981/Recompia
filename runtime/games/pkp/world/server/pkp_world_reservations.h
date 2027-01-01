@@ -18,6 +18,11 @@ void box_refused(::Ctx* c, uint64_t base, unsigned slot, uint32_t cell);
 // Another player than the one in `slot` has the object at `cell`, or a seat of it.
 bool taken_by_other(unsigned slot, uint32_t cell);
 
+// Whether a call for Drifloon is held: the member it is held for, -1 none. end_doll_call frees it, whoever holds it: only while no doll talk
+// runs, as the game's own host leaves the call held when the player says no.
+int doll_call(uint64_t base);
+void end_doll_call(uint64_t base, const char* why);
+
 void leaving(unsigned slot);                                 // any thread: the seat emptied; settled at the next frame
 // Any thread: a player who stays was put down elsewhere. Its game frees its own copy of what it used, and the give-back it sends meanwhile
 // is refused with its old stream. So what the seat holds is given back here, at the next frame; the player keeps its rooms.

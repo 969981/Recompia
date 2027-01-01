@@ -23,7 +23,9 @@
 #include <string>
 #include <thread>
 
+#include "nxrt/extras.h"
 #include "nxrt/log.h"
+#include "../diag/perf_system.h"
 
 namespace nxrt::thermal {
 namespace {
@@ -66,13 +68,21 @@ void run() {
     }
     NXLOG_I(kTag, "headroom poller: once a second, now and 10 s ahead (median of 5); LIGHT threshold %s", std::isnan(light) ? "unknown" : std::to_string(light).c_str());
     float fc[5] = {NAN, NAN, NAN, NAN, NAN};
-    int fc_n = 0, empty = 0, slow = 0;
+    int fc_n = 0, empty = 0, slow = 0, gpu_cap = 0;
     uint64_t polls = 0;
     for (;;) {
         const float h0 = headroom_fn(mgr, 0);
         const float hf = headroom_fn(mgr, 10);
         const int st = static_cast<int>(AThermal_getCurrentThermalStatus(mgr));
         if (st >= 0) g_status.store(st, std::memory_order_relaxed);
+        // the GPU clock ceiling (kgsl max_clock_mhz), logged when it moves: frame generation runs with input lag of 51-90 ms came with
+        // ceilings of 366-422 MHz on Snapdragon 8 Gen 3 / Adreno 750, clean runs held 500-903, and the 10 s perf line alone cannot date the drop.
+        // At most one line a poll (1 s), only on a change; nothing where kgsl is not readable. Only with [upscale] frame_generation on
+        if (diag::GpuLoad gl; extras::settings().upscale.frame_generation && diag::perf_gpu_load(&gl) && gl.max_mhz > 0 && gl.max_mhz != gpu_cap) {
+            NXLOG_I(kTag, "GPU clock ceiling %d -> %d MHz (now %.0f%% busy at %d MHz; thermal status %d, headroom %.3f)", gpu_cap, gl.max_mhz,
+                    gl.busy * 100.0, gl.mhz, st, static_cast<double>(h0));
+            gpu_cap = gl.max_mhz;
+        }
         const bool number = !std::isnan(h0);
         if (polls == 0 && (!number || h0 <= 0.0f)) {
             if (++empty == 3) NXLOG_I(kTag, "headroom: no answer yet (NaN or 0 three times): polling every 10 s until one comes");

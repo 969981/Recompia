@@ -146,29 +146,13 @@ if os.path.isfile(os.path.join(SDK, 'guest_base.txt')):
     GUEST_SLIDE = guest_layout.slide(GAME, guest_layout.read_base(os.path.join(SDK, 'guest_base.txt')))
 
 
-def use_game_build(main_build_id):
-    """The module table and site lists of the build of main the dump is (config.py for_build: 3.0.0's main.sites, 2.0.1a's
-    main201.sites), placed at the kit's guest base. Called at load for the main build and again by verify() for the dump's."""
-    global GAME, MODULES, SITES, RUNTIME_SUFFIX, GAME_BUILD_ID
-    GAME_BUILD_ID = main_build_id
-    GAME = GAME_BASE.for_build(main_build_id)
-    # the runtime is built per game build (game-build/CMakeLists.txt PKP_RT_NAME): pkp_rt for 3.0.0, pkp_rt201 for 2.0.1a
-    RUNTIME_SUFFIX = '201' if GAME.version == '2.0.1' else ''
-    if GUEST_SLIDE:
-        GAME = guest_layout.placed(GAME, GUEST_SLIDE)
-    # name, NSO file, guest base, NxModule.index, translation units
-    MODULES = [(m.name, m.source, m.base, i, m.shards) for i, m in enumerate(GAME.modules)]
-    # site lists per module, as paths under RECOMP (main's main.sites)
-    SITES = {m.name: 'games/pkp/' + m.sites for m in GAME.modules if m.sites}
+GAME = guest_layout.placed(GAME_BASE, GUEST_SLIDE) if GUEST_SLIDE else GAME_BASE
+# name, NSO file, guest base, NxModule.index, translation units
+MODULES = [(m.name, m.source, m.base, i, m.shards) for i, m in enumerate(GAME.modules)]
+# site lists per module, as paths under RECOMP (main's main.sites)
+SITES = {m.name: 'games/pkp/' + m.sites for m in GAME.modules if m.sites}
+GAME_BUILD_ID = None        # main's build id in the dump verify() checked
 
-
-def runtime_lib():
-    """The runtime library (in SDK) the exe of this dump links against: RUNTIME_LIB for 3.0.0, its 2.0.1a twin (pkp_rt201.lib,
-    libpkp_rt201.so, libpkp_rt201.dylib) for a 2.0.1a dump."""
-    return RUNTIME_LIB.replace('pkp_rt', 'pkp_rt' + RUNTIME_SUFFIX, 1)
-
-
-use_game_build(None)
 if DARWIN:
     # macOS: Apple clang from the Command Line Tools (the package needs them, and the launcher says so when they are missing),
     # and the runtime as a dylib. The exe is Mach-O, so the guest segment is injected after the link.
@@ -278,10 +262,9 @@ def load_pgo():
 
 
 def load_coop():
-    """pkp_coop.py (next to this script) in a package that carries the co-op runtimes, for a dump of the game version co-op is made
-    for, else None: nothing changes then."""
+    """pkp_coop.py (next to this script) in a package that carries the co-op runtimes, else None: nothing changes then."""
     path = os.path.join(HERE, 'pkp_coop.py')
-    if RUNTIME_SUFFIX or not os.path.isfile(path):
+    if not os.path.isfile(path):
         return None
     import importlib.util
     spec = importlib.util.spec_from_file_location('pkp_coop', path)
@@ -641,8 +624,7 @@ def check(out, asked=None):
     if done.get('format') != FORMAT or not isinstance(done.get('tools'), dict):
         return False, '%s was built by an older release' % EXE, False
     # the build must be of the game files that are played: the dump verify() selected (Set up, prepare), else the one pkp.ini
-    # names (--check, --adopt read no dump). 0.25.1: a 2.0.1a build read as current after the player switched to 3.0.0 files,
-    # so Set up skipped the build and the game stopped at start (pkp_main.cpp main build guard).
+    # names (--check, --adopt read no dump). Else Set up skips the build and the game stops at start (pkp_main.cpp main build guard).
     played = GAME_BUILD_ID or played_main_build(out.game)
     built_for = done.get('main_build_id') or ''
     if played and built_for and played[:40].lower() != built_for[:40].lower():
@@ -658,21 +640,13 @@ def check(out, asked=None):
             pgo = load_pgo()
             if pgo.mismatched(out.at('done.json'), pgo.Store(out.game), pgo.key(done)):
                 return False, 'the game code changed: the optimized build makes a new profile', False
-    # the stamp of the game build this build was made for (done.json main_build_id: 2.0.1a's main201.sites, its module table), not
-    # the one selected now: --check and --adopt read no dump and start on 3.0.0, so a 2.0.1a build read as "this release changes
-    # sites" (0.25.0: every update of a 2.0.1a install stopped at adopt). The selection is restored for the caller.
-    selected = GAME_BUILD_ID
-    use_game_build(done.get('main_build_id') or selected)
-    try:
-        want = tool_stamp()
-        changed = [k for k in want if done['tools'].get(k) != want[k]]
-        plan_hash = modplan.read_hash(os.path.join(out.game, MOD_PLAN))
-        relink = False
-        if changed:
-            # the kept libraries were archived with a plan's hash: only the current plan's make this a relink
-            relink = libs_current(out.at('lib'), lib_stamp(done, want, compiler_id(), plan_hash))
-    finally:
-        use_game_build(selected)
+    want = tool_stamp()
+    changed = [k for k in want if done['tools'].get(k) != want[k]]
+    plan_hash = modplan.read_hash(os.path.join(out.game, MOD_PLAN))
+    relink = False
+    if changed:
+        # the kept libraries were archived with a plan's hash: only the current plan's make this a relink
+        relink = libs_current(out.at('lib'), lib_stamp(done, want, compiler_id(), plan_hash))
     if changed:
         return False, 'this release changes ' + ', '.join(changed), relink
     if done.get('mod_hooks', '') != plan_hash:
@@ -760,11 +734,13 @@ def nso_short(path):
 
 # main build ID (first 16 bytes) of the older game version; their sources disagree on its number, so player text says "an older version"
 OLDER_MAIN_BUILD = '816c5358e8178d802fcec4a7ce5a741a'
+MAIN_BUILD_201A = '76a489f3bd3642fa5e18bd83d32c98ba'
 
 
 def verify(exefs):
     """Checks the exefs against the supported builds of dump_hashes.json ("builds", the main one first) and returns the entry of
-    the build it is, plus 'game_build' (its id: '300' = 3.0.0, '201' = 2.0.1a), so later steps can pick per-build files."""
+    the build it is."""
+    global GAME_BUILD_ID
     builds = json.load(open(os.path.join(HERE, 'dump_hashes.json'), encoding='utf-8'))['builds']
     main_version = builds[0]['version']
     missing = [n for n in builds[0]['sha256'] if not os.path.isfile(os.path.join(exefs, n))]
@@ -776,13 +752,16 @@ def verify(exefs):
         raise Fail('exefs/main is not a decrypted NSO. Extract the game files with your own keys first (decrypted exefs and romfs).')
     bid = head[0x40:0x54].hex()
     found = [b for b in builds if b['main_build_id'] == bid]
+    if not found and bid.startswith(MAIN_BUILD_201A):
+        raise Fail('These game files are version 2.0.1a, which Recompia no longer supports. Update the game on your Switch 2 to %s, then '
+                   'dump again. To keep playing 2.0.1a, go back to Recompia 0.28.10.' % main_version.split()[0])
     if not found and bid.startswith(OLDER_MAIN_BUILD):
         raise Fail('These game files are from an older version. Update the game on your Switch 2 to %s, then dump again.' % main_version.split()[0])
     if not found:
         raise Fail('This is a different version of the game (main build ID %s). This release supports %s. Dump version %s.'
                    % (bid, ' and '.join(b['version'] for b in builds), main_version.split()[0]))
-    want = dict(found[0], game_build=found[0]['id'])
-    use_game_build(want['main_build_id'])
+    want = found[0]
+    GAME_BUILD_ID = want['main_build_id']
     names = list(want['sha256'])
     for n in names:
         short = nso_short(os.path.join(exefs, n))
@@ -1384,6 +1363,22 @@ def link_windows(runner, libs, runtime, exe, lib, env):
     clear_high_entropy_va(exe)
 
 
+def link_linux(runner, libs, runtime, exe, lib, env):
+    """Links the Linux program exe from the stub, the module libraries in libs and the shared object `runtime` in sdk/.
+    lib: the folder whose gen/ has the module list (link() writes it)."""
+    # Zig targeting x86_64-linux-gnu or aarch64-linux-gnu. The exe finds its runtime next to itself (-rpath $ORIGIN, the
+    # ELF equivalent of @executable_path). The main thread's 128 MiB stack (the Windows /STACK, the Mach-O -stack_size) comes
+    # from the runtime raising RLIMIT_STACK before main (os_posix_thread.cpp raise_main_stack): glibc ignores the PT_GNU_STACK size
+    # below for the main thread.
+    # --strip-debug: Zig's Linux output carries full DWARF (1.4 GB against 278 MB stripped); the symbol table stays, so the
+    # crash reporter's host frames still resolve.
+    cmd = list(COMPILER) + CXXFLAGS + ['-I', SDK, '-I', os.path.join(lib, 'gen'), os.path.join(SDK, 'pkp_stub.cpp')] + libs + [
+        os.path.join(SDK, runtime), '-o', exe, '-Wl,-rpath,$ORIGIN', '-Wl,-z,stack-size=134217728', '-Wl,--strip-debug'] + LINK_EXTRA
+    rc, tail = runner.run(cmd, env=env, cwd=SDK)
+    if rc != 0:
+        raise Fail('Linking %s failed (exit %d):\n%s' % (os.path.basename(exe), rc, tail))
+
+
 def link(runner, lib, out, env):
     """Links the executable of the build `out` (a Layout) from the libraries in lib, with the files it needs beside it.
     Returns (the executable, every file written in out.dest as a path relative to it, the executable first)."""
@@ -1399,7 +1394,7 @@ def link(runner, lib, out, env):
         # and libc do not define fails here, not at dlopen on the phone.
         stubs = [os.path.join(SDK, f) for f in SDK_FILES if f.endswith('.cpp')]
         cmd = list(COMPILER) + CXXFLAGS + ['-Dmain=pkp_stub_main', '-I', SDK, '-I', os.path.join(lib, 'gen')] + stubs + libs + [
-            os.path.join(SDK, runtime_lib()), '-shared', '-o', tmp, '-Wl,-soname,' + exe,
+            os.path.join(SDK, RUNTIME_LIB), '-shared', '-o', tmp, '-Wl,-soname,' + exe,
             '-Wl,--version-script,' + os.path.join(SDK, 'pkpgame_android.ver'), '-Wl,-z,max-page-size=16384', '-Wl,--no-undefined',
             '-Wl,--strip-debug', '-Wl,--build-id=sha1', '-Wl,-z,noexecstack', '-Wl,-z,relro', '-Wl,-z,now'] + LINK_EXTRA
         rc, tail = runner.run(cmd, env=env, cwd=SDK)
@@ -1409,7 +1404,7 @@ def link(runner, lib, out, env):
         # Apple clang, the runtime dylib next to the exe (@rpath), and the guest segment in the Mach-O header afterwards.
         # __info_plist is the executable's own identity (write_identity): Metal's shader cache is keyed on it.
         cmd = list(CLANGXX) + CXXFLAGS + ['-I', SDK, '-I', os.path.join(lib, 'gen'), os.path.join(SDK, 'pkp_stub.cpp')] + libs + [
-            os.path.join(SDK, runtime_lib()), '-o', tmp, '-Wl,-stack_size,0x8000000', '-Wl,-rpath,@executable_path',
+            os.path.join(SDK, RUNTIME_LIB), '-o', tmp, '-Wl,-stack_size,0x8000000', '-Wl,-rpath,@executable_path',
             '-Wl,-sectcreate,__TEXT,__info_plist,' + write_identity(lib, out.game),
             # guest_segment.py adds a load command for __GUEST after the link, which needs room in the header.
             '-Wl,-headerpad,0x4000']
@@ -1420,19 +1415,9 @@ def link(runner, lib, out, env):
         if rc != 0:
             raise Fail('Reserving the guest address space failed (exit %d):\n%s' % (rc, tail))
     elif LINUX:
-        # Zig targeting x86_64-linux-gnu or aarch64-linux-gnu. The exe finds libpkp_rt.so next to itself (-rpath $ORIGIN, the
-        # ELF equivalent of @executable_path). The main thread's 128 MiB stack (the Windows /STACK, the Mach-O -stack_size) comes
-        # from the runtime raising RLIMIT_STACK before main (os_posix_thread.cpp raise_main_stack): glibc ignores the PT_GNU_STACK size
-        # below for the main thread.
-        # --strip-debug: Zig's Linux output carries full DWARF (1.4 GB against 278 MB stripped); the symbol table stays, so the
-        # crash reporter's host frames still resolve.
-        cmd = list(COMPILER) + CXXFLAGS + ['-I', SDK, '-I', os.path.join(lib, 'gen'), os.path.join(SDK, 'pkp_stub.cpp')] + libs + [
-            os.path.join(SDK, runtime_lib()), '-o', tmp, '-Wl,-rpath,$ORIGIN', '-Wl,-z,stack-size=134217728', '-Wl,--strip-debug'] + LINK_EXTRA
-        rc, tail = runner.run(cmd, env=env, cwd=SDK)
-        if rc != 0:
-            raise Fail('Linking %s failed (exit %d):\n%s' % (exe, rc, tail))
+        link_linux(runner, libs, RUNTIME_LIB, tmp, lib, env)
     else:
-        link_windows(runner, libs, runtime_lib(), tmp, lib, env)
+        link_windows(runner, libs, RUNTIME_LIB, tmp, lib, env)
     dst = os.path.join(out.dest, exe)
     flush_replace(tmp, dst)                             # done.json then makes it trusted (check())
     written = [exe]
@@ -1443,7 +1428,7 @@ def link(runner, lib, out, env):
         written.append(rel)
     if (DARWIN or LINUX) and not TARGET:      # Android: the runtime and the assets are in the APK and the data folder
         # The exe loads the runtime from its own folder (-rpath @executable_path / $ORIGIN), as pkp.exe finds pkp_rt.dll beside it.
-        beside(os.path.join(SDK, runtime_lib()), runtime_lib())
+        beside(os.path.join(SDK, RUNTIME_LIB), RUNTIME_LIB)
         if DARWIN:
             # volk dlopen()s libvulkan.1.dylib from the same place: the package ships MoltenVK under that name. Linux uses the
             # system Vulkan loader and its ICDs, so there is nothing to copy.
@@ -1569,7 +1554,7 @@ def adopt(game):
         raise Fail('The prepared game code has no list of its files. Nothing was changed.')
     coop = load_coop()
     # the co-op records only with their programs: --revert would take the installed ones away otherwise
-    records = [MOD_BUILT] + list(coop.KEPT if coop and any(p + '.exe' in outputs for p in coop.PROGRAMS) else ())
+    records = [MOD_BUILT] + list(coop.KEPT if coop and any(coop.program_file(p) in outputs for p in coop.PROGRAMS) else ())
     items = [['lib', 'build/lib']] + [[f, 'build/' + f] for f in records] + [[f, f] for f in outputs]
     journal = {'items': items, 'outputs': outputs}
     shutil.rmtree(os.path.join(nxt.build, PREV), ignore_errors=True)
@@ -1672,20 +1657,20 @@ def build(a, out, cancel_file, count=None, cache=True):
     mismatched = 0
     times = {}
     # The link needs the runtime library from the package's sdk folder. A payload staged without it fails at the link,
-    # after the lift and the compile: say so now instead. Which one (3.0.0's or 2.0.1a's) is known once verify() has read the dump.
+    # after the lift and the compile: say so now instead.
     if DARWIN:
         if subprocess.run(['xcrun', '--find', 'clang++'], capture_output=True).returncode != 0:
             raise Fail('Apple clang was not found: run "xcode-select --install" and press Set up again.')
     elif not os.path.isfile(COMPILER[0]):
         raise Fail('The bundled compiler is missing (%s). Extract the release zip again.' % COMPILER[0])
     want = verify(a.exefs)
-    rt_path = os.path.join(SDK, runtime_lib())
-    print('runtime: %s, the one for game %s (main build %s)' % (runtime_lib(), GAME.version, want['main_build_id']), flush=True)
+    rt_path = os.path.join(SDK, RUNTIME_LIB)
+    print('runtime: %s, the one for game %s (main build %s)' % (RUNTIME_LIB, GAME.version, want['main_build_id']), flush=True)
     if not os.path.isfile(rt_path):
         if TARGET:   # the Android app links its own copies into sdk/ (tools/android/ondevice/driver/recompia_build.py)
-            raise Fail('The app is missing %s, which the link needs: install the app again.' % runtime_lib())
+            raise Fail('The app is missing %s, which the link needs: install the app again.' % RUNTIME_LIB)
         raise Fail('The package is missing %s, which the link needs: extract the release zip again, or copy the runtime '
-                   'library into %s.' % (runtime_lib(), os.path.dirname(rt_path)))
+                   'library into %s.' % (RUNTIME_LIB, os.path.dirname(rt_path)))
     tools = tool_stamp()
     plan = modplan.read_plan(os.path.join(out.game, MOD_PLAN))
     mod_hooks = plan.hash if plan else ''
@@ -1780,7 +1765,7 @@ def prepare_coop(a, out, runner, env, want, tools, compiler, objcache, written):
     except Exception as e:
         print('co-op: not prepared with this update: %s: %s' % (type(e).__name__, e), flush=True)
         return
-    write_json(out.at(OUTPUTS), written + [p + '.exe' for p in coop.PROGRAMS], durable=True)
+    write_json(out.at(OUTPUTS), written + [coop.program_file(p) for p in coop.PROGRAMS], durable=True)
 
 
 def set_up_coop(a, game, cancel_file):
@@ -1794,9 +1779,6 @@ def set_up_coop(a, game, cancel_file):
     if not current:
         raise Fail('Finish Set up first, then set up co-op (%s).' % reason)
     want, done = verify(a.exefs), read_json(out.at('done.json'))
-    if not load_coop():                                 # verify() chose the dump's game version
-        raise Fail('Co-op needs game version 3.0.0, and your game files are %sa. Choose game files of version 3.0.0 first, then run Set up again.'
-                   % GAME.version)
     if any(done.get(k) != want[k] for k in ('main_build_id', 'sha256')):
         raise Fail('%s was built from other game files. Press Set up again, then set up co-op.' % EXE)
     compiler = compiler_id()

@@ -5,10 +5,43 @@
 #include "nxrt/ab_switch.h"
 #include "nxrt/notices.h"
 #include "nxrt/platform_facts.h"
+#include "nxrt/vr.h"
+
+#include <imgui_internal.h>   // the scrolled window, ClearActiveID
 
 namespace nxrt::gfx {
 using namespace overlay_detail;
 namespace {
+
+// A headset's controller has no wheel: held and moved mostly up or down it takes the page along, and what it was pressed on is let go. After
+// the menu's windows, with the overlay's lock held.
+void drag_scroll() {
+    static bool decided = false;
+    static ImGuiWindow* page = nullptr;   // the one that moves; only while the button stays down
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    if (!g.IO.MouseDown[0]) {
+        decided = false, page = nullptr;
+        return;
+    }
+    if (g.IO.MouseClicked[0]) {
+        page = g.HoveredWindow;
+        while (page && page->ScrollMax.y <= 0 && page->ParentWindow) page = page->ParentWindow;
+        if (page && (page->ScrollMax.y <= 0 || g.ActiveId == ImGui::GetWindowScrollbarID(page, ImGuiAxis_Y))) page = nullptr;
+    }
+    if (!page || !page->Active) return;
+    const ImVec2 d = {g.IO.MousePos.x - g.IO.MouseClickedPos[0].x, g.IO.MousePos.y - g.IO.MouseClickedPos[0].y};
+    if (!decided) {
+        if (std::hypot(d.x, d.y) < g.IO.DisplaySize.y * 0.02f) return;
+        decided = true;
+        if (std::fabs(d.y) <= std::fabs(d.x)) {   // a slider's
+            page = nullptr;
+            return;
+        }
+        ImGui::ClearActiveID();
+        g.MovingWindow = nullptr;
+    }
+    ImGui::SetScrollY(page, std::clamp(page->Scroll.y - g.IO.MouseDelta.y, 0.f, page->ScrollMax.y));
+}
 
 ImGuiKey map_key(int sc) {
     if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) return static_cast<ImGuiKey>(ImGuiKey_A + (sc - SDL_SCANCODE_A));
@@ -147,7 +180,7 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
     ii.Queue = ctx.device->queue();
     ii.DescriptorPoolSize = 16;
     ii.MinImageCount = 2;
-    ii.ImageCount = std::max(2u, ctx.renderer->image_count());
+    ii.ImageCount = std::max(2u, ctx.renderer->image_count()) * (ctx.renderer->extra_frames() ? 2u : 1u);   // a generated frame records it once more
     ii.UseDynamicRendering = true;
     ii.PipelineInfoMain = s.pipeline_info();
     ii.CheckVkResultFn = [](VkResult r) { if (r != VK_SUCCESS) NXLOG_E(kTag, "ImGui Vulkan call failed (%d)", static_cast<int>(r)); };
@@ -166,6 +199,7 @@ Overlay::~Overlay() {
     if (!impl_) return;
     if (impl_->ctx.device) impl_->ctx.device->wait_idle();
     impl_->composite.shutdown();
+    impl_->composite_again.shutdown();
     if (impl_->backend_ready) ImGui_ImplVulkan_Shutdown();
     if (impl_->imgui) impl_->free_notice_textures();
     if (impl_->imgui) impl_->free_layer_textures();
@@ -307,8 +341,10 @@ void Overlay::apply_window_pending() {
 
 void Overlay::draw(const FrameInfo& f) {
     Impl& s = *impl_;
+    s.again_ok = false;
     s.px_per_mm(f);   // logged here, not only when a layer draws: the line says the scale before any control uses it
     const bool counter_on = s.counter_show.load(std::memory_order_relaxed);
+    if (!counter_on && vr::headset()) vr::counter_at.store({}, std::memory_order_relaxed);   // its piece of the panel goes with it; a picture without it for a screenshot keeps the piece
     const auto now = std::chrono::steady_clock::now();
     const double now_s = std::chrono::duration<double>(now.time_since_epoch()).count();
     const bool note_on = s.note_visible(now_s) && (s.counter_in_shots.load(std::memory_order_relaxed) || !s.ctx.renderer->capture_pending());
@@ -317,10 +353,10 @@ void Overlay::draw(const FrameInfo& f) {
     const bool menu_vis = s.visible && !bare;
     const bool quit_on = s.quit_open && !bare;
     const bool kb_on = !s.quit_open && s.kb_poll() && !bare;
-    const bool save_on = s.save_notice_visible(now_s);
+    const bool save_on = s.save_notice_visible(now_s) && !bare;
     const bool notices_on = notices::any() && !s.ctx.renderer->capture_pending();   // mods' messages: never in a screenshot
     const bool notice_tex_on = !s.notice_tex.empty();   // pictures of messages still held: frames go on until they are given back
-    const bool layer_on = s.layer_wanted();   // the game's layer (overlay_layer.cpp)
+    const bool layer_on = s.layer_wanted() && !bare;   // the game's layer (overlay_layer.cpp): touch marks and icons
     if (!menu_vis && !counter_on && !note_on && !save_on && !notices_on && !notice_tex_on && !ptr_on && !kb_on && !quit_on && !layer_on) {
         s.last_frame = now;
         s.counter_was_on = false;
@@ -359,6 +395,7 @@ void Overlay::draw(const FrameInfo& f) {
     io.DisplaySize = ImVec2(static_cast<float>(f.extent.width), static_cast<float>(f.extent.height));
 
     s.update_scale(f.extent);
+    if (kb_on) s.cover_keyboard_text();
     ImGui_ImplVulkan_NewFrame();
     ImGui::NewFrame();
     // the messages up now; during a screenshot none are read and their pictures are kept, otherwise every picture not among them goes
@@ -367,7 +404,10 @@ void Overlay::draw(const FrameInfo& f) {
     s.retire_notice_textures(notices_on || !notices::any() ? &notice_list : nullptr);
     if (layer_on) s.draw_game_layer(f);   // the background list: under everything below
     // the keyboard and the quit prompt are modal: the menu (and a keyboard under the prompt) comes back once they are answered
-    if (menu_vis && !kb_on && !quit_on) s.build_ui();
+    if (menu_vis && !kb_on && !quit_on) {
+        s.build_ui();
+        if (vr::headset()) drag_scroll();
+    }
     if (kb_on) s.draw_keyboard(now_s);
     if (quit_on) s.draw_quit_prompt();
     if (show_counter) s.draw_counter(f, now_s);
@@ -439,12 +479,47 @@ void Overlay::draw(const FrameInfo& f) {
     } else if (!s.hdr && (!facts::kPhone || drawn)) {
         render_into(f.view, VK_ATTACHMENT_LOAD_OP_LOAD, whole);   // a phone, nothing drawn: no pass (a LOAD/STORE pass without draws changes nothing)
     }
+    s.again_ok = drawn;
     s.drawn++;
+    ImGui::SetCurrentContext(prev);
+}
+
+// A generated frame (Renderer::begin_extra) gets the same overlay as the real frame before it: its draw data is recorded once more. The
+// ImGui backend takes the next of its vertex buffers per call (ImageCount of them, doubled when frame generation is on). On an HDR swapchain
+// it goes through a composite of its own, over the whole screen.
+void Overlay::draw_again(const FrameInfo& f) {
+    Impl& s = *impl_;
+    if (!s.again_ok || f.hdr_output != s.hdr) return;
+    if (s.hdr && ((!s.composite_again.initialised() && !s.composite_again.init(*s.ctx.device)) || !s.composite_again.ensure_target(f.extent))) return;
+    std::lock_guard<std::mutex> lk(s.mu);
+    ImGuiContext* prev = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(s.imgui);
+    if (ImDrawData* dd = ImGui::GetDrawData(); dd && dd->TotalVtxCount > 0) {
+        if (s.hdr) s.composite_again.begin_overlay(f.cmd);
+        VkRenderingAttachmentInfo att = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        att.imageView = s.hdr ? s.composite_again.target_view() : f.view;
+        att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        att.loadOp = s.hdr ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+        att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO};
+        ri.renderArea = {{0, 0}, f.extent};
+        ri.layerCount = 1;
+        ri.colorAttachmentCount = 1;
+        ri.pColorAttachments = &att;
+        vkCmdBeginRendering(f.cmd, &ri);
+        ImGui_ImplVulkan_RenderDrawData(dd, f.cmd);
+        vkCmdEndRendering(f.cmd);
+        if (s.hdr) {
+            const extras::HdrState hs = extras::hdr_state();
+            s.composite_again.composite(f.cmd, f.view, f.format, f.extent, s.ctx.renderer->output_kind(), hs.paper_white_nits, hs.peak_nits, nullptr);
+        }
+    }
     ImGui::SetCurrentContext(prev);
 }
 
 void Overlay::install_on_renderer() {
     impl_->ctx.renderer->set_overlay_hook([this](const FrameInfo& f) { draw(f); });
+    if (impl_->ctx.renderer->extra_frames()) impl_->ctx.renderer->set_overlay_again_hook([this](const FrameInfo& f) { draw_again(f); });
 }
 
 }  // namespace nxrt::gfx

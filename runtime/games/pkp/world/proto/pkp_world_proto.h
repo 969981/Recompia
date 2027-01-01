@@ -34,7 +34,11 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 83;   // 83: more scene commands and player poses are shown, handcar rides end, creature trace hints
+inline constexpr uint16_t kProtocolVersion = 96;   // 96: Snapshot Stage clear (IntentType::StageClear). 95: creature expression and effect on EntityState and Position; the place of a stamp. 93: a player's emote on Position, and Rotom's CD menu (IntentType::RotomCd). 92: what a creature does at its machine. 91: what a player holds in its hand, and faces. 90: each creature's whole list of talks it offers, not one of them.
+                                                   // 89: a meal can ask the server to learn its move (story notice 101).
+                                                   // 87: talk messages and choices can be written in each player's own language.
+                                                   // 84: Hello includes shared mod versions and settings.
+                                                   // 83: more scene commands and player poses are shown, handcar rides end, creature trace hints
                                                    // (Welcome::v2_group, Kind::CarryOver, Kind::CarryResult). 80 says with each creature's state which thought it shows in its bubble. 79 plays the introduction of the free-build town: the press that starts it (StoryNoticeKind::Scene) and the name the player types (kNamesTown). 78 takes things out of the PC's Get Items lists (IntentType::TakeOut), tells the server which creatures are in a photo with the player (PhotoType::WithCreature), and with each creature's state whom it does its photo pose with. 77 says with each creature's state which photo subject its pose makes. 76 shows the talking player the camera's move to a creature the script has just made (kMakesCreature), and
                                                    // tells the server which creature was photographed for the first time
                                                    // (PhotoType::TookSubject). 75 tells the server that a player kept a photo, for the shared
@@ -159,6 +163,7 @@ enum Code : uint16_t {
     kRefuseBadUuid,            // not 32 hex digits
     kRefuseBadHello,           // the hello does not parse
     kRefuseBadRecord,          // stored player record (e.g. bag) could not be read and is kept unchanged
+    kRefuseMods,               // incompatible shared mod versions or settings
     kByeServerStopping = 0x180,
     kByeClientQuit,
     kByeSlotLost,              // the server no longer holds the player's slot
@@ -169,6 +174,9 @@ enum Code : uint16_t {
 };
 const char* code_name(uint16_t code);   // the transport's codes too
 
+inline constexpr size_t kMaxSharedMods = 384;  // leave space for the rest of Hello and the refusal text
+inline constexpr const char* kInvalidSharedMods = "?";  // never matches, even if both sides failed
+
 struct Hello {
     uint16_t protocol = kProtocolVersion;
     std::string runtime_build;   // "src-" PKP_WORLD_SOURCE_HASH (game layer source hash: matches across Windows and Linux)
@@ -178,6 +186,7 @@ struct Hello {
     std::string name;            // shown in logs and the console
     std::string password;        // empty: none. Sent as given (v1 trusts the network, PLAN 3.5)
     std::vector<uint8_t> look;   // the player's look (layout::kLookBytes, m_CharacterCreate[0] of its own save), or empty
+    std::string shared_mods;     // sorted id@version and shared numeric settings, empty for an unmodded session
     bool own_name = false;       // the name is one the player gave a character before, not the launcher profile's
 };
 inline constexpr uint8_t kWelcomeKnown = 1;   // server already had a record for this UUID before this join
@@ -245,10 +254,13 @@ enum class EntityKind : uint8_t { Player = 1, Resident = 2, Item = 3 };
 enum class Motion : uint8_t { Idle = 0, Walk = 1 };   // the server's own moved / still test (logs; the pose comes from Anim)
 inline constexpr uint8_t kEntityVisible = 1, kEntityAirborne = 2;   // EntityRow::flags (airborne: players, from their Position)
 inline constexpr uint8_t kEntityCarries = 4;   // the row ends with its Carried (set by the encoder)
+inline constexpr uint8_t kEntityInWater = 8;   // Anim::water (set by the encoder)
+inline constexpr uint8_t kEntityMotionHidden = 16, kEntityTalks = 32;   // creatures: a motion's own fade hides it; the running talk is with it
+inline constexpr uint8_t kEntityHolds = 64;    // the row ends with its Held (set by the encoder)
 // An actor's animation state as the game keeps it (world/shared/pkp_world_anim.h); 0 = unknown / none. form: a player's character number
 // (+0x5a44: a transformation); motion: the index of the motion its movement component plays (walk, run, jump, glide, swim); action: its
 // action id ([+0x18b8]+0x984). Before these, a transformation showed only on its own client and every remote body slid in an idle pose.
-// What a player holds up, or is disguised as (Camouflage), as the game's own online record carries it: a block, an object or an item (0:
+// What an actor holds up, or is disguised as (Camouflage), as the game's own online record carries it: a block, an object or an item (0:
 // none), one more byte for an item, and five bytes of how it is shown.
 struct Carried {
     uint16_t block = 0, part = 0, item = 0;
@@ -257,15 +269,47 @@ struct Carried {
     bool any() const { return block || part || item; }
     bool operator==(const Carried&) const = default;
 };
+// What a player holds in its hand (actor + kActorOffModelPostB): kind 0 block, 1 object/part, 2 item, 0xff none.
+struct Held {
+    uint8_t kind = 0xff;
+    uint16_t slot = 0, id = 0;
+    std::array<uint8_t, 3> extra{};   // for kind 1 (object/part): appearance bytes from *(comp + 0x4b8) + 0x5c..0x5e
+    bool any() const { return kind <= 2 && id != 0; }
+    bool operator==(const Held&) const = default;
+};
 struct Anim {
     uint16_t form = 0, motion = 0, action = 0;
-    Carried carried;      // players
+    Carried carried;      // players and residents
+    Held held;            // players: item/block/object held in hand
+    uint8_t face = 0, face_holds = 0;   // the face its motion has; 0: its usual one
+    uint8_t eye_mode = 0;               // eyelid controller: 0 normal blink, 1 forced open, 2 forced closed (human players)
+    uint8_t expr_id = 0, expr_default = 0;   // creature facial expression (actor + 0x18/+0x19; protocol 95)
+    uint8_t water = 0;    // players: 1, in water, as its own client's game has it (the air bubble)
+    uint8_t effect = 0, effect_loop = 0, effect_seq = 0;   // the last effect of an emotion or a talk's tag, L::kActorEmoteEff
     bool operator==(const Anim&) const = default;
 };
 // What a creature is doing, as the game's record of it says: its activity (0: not in this world) and its mode (3: it follows a player).
 struct Activity {
     uint8_t kind = 0, mode = 0;
     bool operator==(const Activity&) const = default;
+};
+// The talks a creature offers with a bubble over it, as the server's creature has them, in the game's order.
+struct TalkOffer {
+    uint16_t talk = 0;
+    int8_t kind = 0;
+    bool operator==(const TalkOffer&) const = default;
+};
+struct TalkOffers {
+    static constexpr uint8_t kMax = 5;
+    uint8_t n = 0;
+    TalkOffer at[kMax];
+    void add(TalkOffer o) { if (n < kMax) at[n++] = o; }
+    bool has(uint16_t talk) const {
+        for (uint8_t i = 0; i < n; ++i)
+            if (at[i].talk == talk) return true;
+        return false;
+    }
+    bool operator==(const TalkOffers&) const = default;
 };
 struct EntityRow {
     EntityKind kind = EntityKind::Resident;
@@ -278,17 +322,19 @@ struct EntityRow {
     Activity activity;    // creatures
     uint8_t photo_pose = 0;   // creatures: the photo subject its pose makes, 0 none
     uint16_t photo_partner = 0;   // with a pose: the actor id of whom it does it with, as the server's game has it
-    uint16_t thought = 0;         // creatures: the talk its thought bubble offers ("Wait... Could it be?!"), 0 none
+    uint8_t work_pose = 0;        // creatures: what it does at the machine it makes items with, 0 nothing
+    TalkOffers offers;            // creatures
 };
-// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 34 bytes (u8 kind, u16 key, 3 x f32 pos,
-// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 activity, u8 photo pose, u16 photo partner, u16 thought, and 12 bytes Carried with kEntityCarries, which only the
-// few player rows can have). One state is cut into parts that each fit one datagram; a client takes each part as it comes.
+// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 36 bytes or more (u8 kind, u16 key, 3 x f32 pos,
+// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 face, 2 x u8 activity, u8 photo pose, u16 photo partner, u8 work pose, u8 how many
+// talks it offers and {u16 talk, u8 kind} of each, and 12 bytes Carried with kEntityCarries).
+// One state is cut into parts that each fit one datagram; a client takes each part as it comes.
 struct EntityState {
     uint32_t seq = 0, tick = 0;
     uint8_t part = 0, parts = 1;
     std::vector<EntityRow> rows;
 };
-inline constexpr size_t kRowsPerPart = 29;   // 11 + 29 * 34 = 997 B + 12 B for each disguised player + the frame head: under world_link's unreliable cap (1100 B)
+inline constexpr size_t kRowsPerPart = 17;   // 11 + 17 * (35 + 15 + 12) + 4 players' 8 + 2 = 1099 B even if every actor offers 5 talks and carries something (1100 B cap)
 // EntitySpawn (reliable): u8 kind, u16 key, u16 the server's actor id (logs), u8 look length + look bytes (players: the kLookBytes of
 // the look record: sex, hair, hat, bag, upper, lower, shoes, then hair, skin, hat, bag, shoes colours; residents: the 0x32-byte record of
 // world/shared/pkp_world_residents.h, which a client with no actor for it spawns from). At most 64 look bytes.
@@ -319,12 +365,13 @@ inline constexpr uint8_t kPosCarries = 16;   // a Carried follows the anim (set 
 inline constexpr uint8_t kPosHolds = 64;     // a u16 follows them, hand_item (set by the encoder)
 // kPosChoosing = the sender is new and has still to confirm its look: it stands in the world, but the story does not count it yet.
 inline constexpr uint8_t kPosChoosing = 128;
-struct Position {        // client -> server, unreliable: u32 seq, 3 x f32 pos, f32 heading, u8 flags, anim, [optional Carried], [optional u16 hand_item], [optional cam_pos[3] + cam_dir[3]]
+struct Position {        // client -> server, unreliable: u32 seq, 3 x f32 pos, f32 heading, u8 flags, anim, u8 water, [optional Carried], [optional u16 hand_item], [optional cam_pos[3] + cam_dir[3]]
     uint32_t seq = 0;
     float pos[3] = {};
     float heading = 0;
     uint8_t flags = 0;
     Anim anim;            // the sender's own player
+    uint8_t emote = 0;    // the player's active emote id (0 none)
     uint16_t hand_item = 0;   // the liquid it holds, 0: none
     float cam_pos[3] = {};
     float cam_dir[3] = {};
@@ -374,15 +421,18 @@ enum class IntentType : uint8_t {
                     // (1 Start, 2 Recall, 3 Complete, 4 Press), bag = post-deposit bag (Start only, empty otherwise)
     Follow = 16,    // Reserved. The custom toggle is refused.
     Craft = 17,     // native Craft (0xe3/0xee) execution intercept 0x74df80: menu = {recipe_id, count, consume, 0}
-    Stamp = 18,     // the stamp card: menu = {StampAction, the stamps of places 0..3 as the player saw them, that of place 4, 0}
+    Stamp = 18,     // the stamp card: menu = {StampAction, the stamps of places 0..3 as the player saw them, that of place 4, place (0..4) for Press}
     Mark = 19,      // a "looked at" mark of the PC's lists: menu = {where in the save, the value, the bits of it that count, 0}. No answer.
                     // The unlocked flag of a tip (value 1): this player's game unlocked it
-    HabitatFound = 20,  // this player's game discovered a habitat: menu[0] = the habitat id; the world's record is the server's
+    HabitatFound = 20,  // menu[0] habitat, menu[1] trace creature or zero, menu[2] creation (1) or discovery (0)
     TreeHit = 21,   // the player's swing hit a fruit tree: cell = the tree's key, block = the game's hit kind. No answer
     StoryNotice = 22,   // this player's game cut one of the game's notices to the story: menu = {StoryNoticeKind, its values}. No answer
     DailyFind = 23,     // this player took a daily find: menu = {its row, the item it saw in it, 0, 0}. The answer is the find's own event
     TakeOut = 24,       // a button of the PC's Get Items page: menu = {TakeOut | list << 8, index among the list's filled slots, the page's bag
                         // cell, the item word the player saw there (0: TakeOut::All)}. The answer's value: result | bag cell << 8 | pieces << 16
+    RotomCd = 25,       // Rotom's CD menu (0x86): menu[0] = op (1 SetSlot, 2 PlayCd) | slot << 8 | actor_id << 16,
+                        // menu[1] = 4-byte CD record (SetSlot) or cd_id | playing << 16 (PlayCd)
+    StageClear = 26,    // Snapshot Stage "Remove all items from the stage": menu = {x, y, z, 0} of the stage's cell
 };
 // StoryNotice's menu[0], the game's own numbers, and what the other values are.
 enum class StoryNoticeKind : uint32_t {
@@ -392,10 +442,11 @@ enum class StoryNoticeKind : uint32_t {
     Used = 14,      // an object was used: its group, the object, the way (0: the notice without a way)
     AbilityHit = 19,   // an ability hit something: the ability's move, what (a creature: a flag of the game's, 0 or 1; else kHitObject or
                        // kHitBlock), and the creature's CharacterStatus index, the object or the block
-    PcPage = V300(29, 28),       // the entry a lesson left in the computer's menu was opened: 0 the challenges, 1 the shop
+    PcPage = 29,       // the entry a lesson left in the computer's menu was opened: 0 the challenges, 1 the shop
     Scene = 100,       // none of the game's notices: this player's game queued a scene (one of layout::kPlayerScenes) and the item its text
                        // names (0: none), the server plays it;
                        // or layout::kTownFirstStart, the first press of the town's computer
+    Learned = 101,     // none of the game's notices: this player's meal teaches a move the world does not know yet: the move. The server learns it
 };
 inline constexpr uint32_t kHitObject = 2, kHitBlock = 3;
 // Stamp's menu[0]. Only Press gets an answer the screen waits for; its value is the game's own reason when it was refused.
@@ -456,9 +507,11 @@ struct Intent {
     uint16_t chara = 0;                  // Talk, Follow: the resident's CharacterStatus index (the same on server and client)
     uint16_t actor = 0;                  // Talk, Follow: the client's own actor id of it (logs)
     uint8_t swap = 0;                    // Talk: 0 ordinary talk, 1..14 item swap at stand, kTalkWornTake take back worn items, kTalkCraftInspect Drifloon doll inspect
+    uint16_t search = 0;                 // Talk: the creature this player searches for (Pokédex), 0: none
     uint32_t swap_items[4] = {};         // Talk with swap (1..14): wanted/count/given/count; with kTalkCraftInspect: [0] = doll/item param
     static constexpr uint8_t kTalkWornTake = 0xfe;
     static constexpr uint8_t kTalkCraftInspect = 0xff;
+    static constexpr uint8_t kTalkPlateFood = 0xfd;   // swap: the talk about food on a plate, swap_items[0] = the food
     uint32_t menu[4] = {};               // Buy, Claim, Container: the call's value arguments (see IntentType)
     std::vector<BagSlot> slots;          // Container: the container's slots after the move (at most kMaxContainerSlots)
 };
@@ -546,14 +599,22 @@ enum class PresentType : uint8_t {
 };
 inline constexpr uint8_t kCommandNoWait = 1;       // Present::flags: run the command and answer nothing
 inline constexpr uint8_t kCommandAtOnce = 2;       // Present::flags, with kCommandNoWait: one call as it comes, not after the ones before it
+// An End with talk 0 refuses a player's ask for a talk. Its value says why, as far as the player is told.
+inline constexpr uint32_t kEndCreatureBusy = 0, kEndPlayerTalks = 1;   // kEndPlayerTalks: another player is talking
 inline constexpr size_t kMessageBytes = 0x370;     // the message object 0x44f820 builds (0xad640 layout, MESSAGE-CHOICE-RE 3)
 inline constexpr size_t kMessageArgsPtr = 0x10, kMessageArgs = 0x28, kMessageArgSize = 0x88, kMessageArgCount = 6;
+inline constexpr size_t kTextRefBytes = kMessageArgs + kMessageArgCount * kMessageArgSize;   // 0x358: kind, id, args ptr/count/cap, 6 args
 inline constexpr size_t kChoiceEntry = 0x358, kChoiceKind = 8, kChoiceId = 0x10, kChoiceMax = 6;
+inline constexpr size_t kRunnerRegsImage = 2 + (0x2000 - 0x1438);   // u16 kRunnerEvent + runner[kRunnerRegsFrom..kRunnerSlot]
 inline constexpr size_t kChoiceTailAt = 0x1430, kChoiceTail = 0x14, kChoiceListBytes = 0x1450;
+// A choice list that marks the place of the lit answer. The list is the window's (Message, Choices); the command also goes to the player's
+// game (kCommandNoWait), which marks the places with the game's own code while its list is open.
+inline constexpr uint32_t kMarksChoice = 0xa4, kCameraTo = 0x0a;
 // Commands for the player's eyes and ears: the server runs them for the script's timing, the player's game runs them too (kCommandAtOnce).
 inline constexpr uint32_t kStartsMusic = 0x1f, kStopsMusic = 0x20, kPlaysSound = 0x2c, kStopsSound = 0x2e, kMixesSound = 0x36, kFadesOne = 0x7f;
 inline constexpr uint32_t kSetsFace = 0x0f, kLooksAt = 0x14, kLookFlag = 0x16, kShowsEmote = 0x17, kClearsEmote = 0x18, kClearsFace = 0x3e;
 inline constexpr uint32_t kPartEffect = 0x23, kShowsEffect = 0x54, kWorldEffect = 0xa2, kActorEffect = 0xc0;
+inline constexpr uint32_t kHoldsItem = 0x12, kDropsHeld = 0x13;   // a thing in somebody's hand, and the hand empty again
 inline constexpr uint32_t kSceneLightPreset = 0x84, kSceneLightPresetOff = 0x85, kSceneLight = 0xa1;
 // Fades everybody whom the script does not use. Only the server's game knows who that is: behind its two own arguments the command carries the
 // numbers of the creatures that are hidden now.
@@ -561,7 +622,7 @@ inline constexpr uint32_t kFadesOthers = 0xa6, kFadesOthersArgs = 2;
 // A motion, the wait for one, a turn or a walk-to-place. Aimed at the talking player they run in that player's game, next to its other
 // commands, and are answered.
 inline constexpr uint32_t kPlayerPoses[] = {0x0b, 0x0c, 0x0e, 0x19, 0x1c, 0x5f};
-inline constexpr size_t kRunnerImage = V300(0x2030, 0x2010);     // an event runner (layout::kRunnerSize): the script work area and its tracks
+inline constexpr size_t kRunnerImage = 0x2030;     // an event runner (layout::kRunnerSize): the script work area and its tracks
 inline constexpr size_t kTrackBytes = 0xa0;        // one track inside the runner (runner + 0x38 + i * 0xa0)
 inline constexpr size_t kCommandArgsMax = 64;      // arguments a Command present carries (8 bytes each: u32 tag, u32 value)
 inline constexpr size_t kPatchMax = 256, kFieldMax = 16;   // runner patches and body fields one CommandDone carries
@@ -577,12 +638,13 @@ inline constexpr uint32_t kPointsAt = 0x88, kPlaceArgs = 3;
 // The command that asks how many times a creature swaps items (3.0.0 only). Every player's bag counts for it and only the server knows them
 // all, so how many all players hold comes the same way: one number in the argument list, which the game leaves empty.
 inline constexpr uint32_t kAsksSwaps = 0xdd, kSwapArgs = 1;
+inline constexpr uint16_t kSearchKept = 0xffff;   // Present::search: the talk left the player's search as it was
 // The command that makes a creature, a newcomer in shaking grass for one. The server runs it, but its step kMakesCreatureLooks only moves the
 // camera to the new creature: that step alone also goes to the player's game (kCommandNoWait), which runs it once with the game's own code.
 inline constexpr uint32_t kMakesCreature = 0x24, kMakesCreatureLooks = 2;
 // The command that opens the storage a creature keeps for the players: the bag at the top, this container below. Its answer carries both as
 // the player left them.
-inline constexpr uint32_t kOpensStorage = 0x29, kStoragePanel = 2, kStorageType = 4;
+inline constexpr uint32_t kOpensStorage = 0x29, kOpensRotomCd = 0x86, kStoragePanel = 2, kStorageType = 4;
 inline constexpr size_t kStoragePlacesMax = 60;
 // The command that picks a photo from the player's local album for the photo contest (3.0.0 only). Its answer carries the picked photo's
 // number and 0xf8-byte row (empty on cancel), for this command only.
@@ -600,18 +662,23 @@ struct Present {
     uint16_t chara = 0;
     uint32_t seq = 0;
     uint8_t mode = 0;
-    std::vector<uint8_t> msg;            // Message: kMessageBytes, the args pointer at kMessageArgsPtr stored as an offset into it
-    std::vector<uint32_t> choice_kinds;  // Choices: per entry +kChoiceKind
-    std::vector<uint16_t> choice_ids;    // Choices: per entry +kChoiceId (a text id)
+    uint8_t lang = 0xff;                                    // Message / Choices: server's language index (0..8) for same-language check
+    std::vector<uint8_t> msg;                               // Message: kMessageBytes, args ptr as offset, pointer args zeroed
+    std::vector<std::string> msg_arg_strs;                  // Message: UTF-8 copies of kTextArgTypePtr args (indexed by arg slot)
+    std::vector<uint32_t> choice_kinds;                     // Choices: per entry +kChoiceKind
+    std::vector<uint16_t> choice_ids;                       // Choices: per entry +kChoiceId (a text id)
+    std::vector<std::vector<uint8_t>> choice_refs;          // Choices: per entry kTextRefBytes (args ptr as offset, pointer args zeroed)
+    std::vector<std::vector<std::string>> choice_arg_strs;  // Choices: per entry UTF-8 copies of kTextArgTypePtr args
     uint8_t choice_tail[kChoiceTail] = {};
     uint32_t value = 0;
+    uint16_t search = kSearchKept;       // End: the creature the player searches for from now on, 0: none
     std::string why;
-    std::vector<TextPair> texts;         // Message: its text; Choices: one per entry (P5b)
+    std::vector<TextPair> texts;         // Message: its text; Choices: one per entry (fallback + same-language check)
     uint32_t command = 0;                // Command: its id
     uint32_t track = 0;                  // Command: the waiting track's offset in the runner
     uint32_t argc = 0;                   // Command: its argument count
     std::vector<uint8_t> args;           // Command: the argument list, 8 bytes each (u32 tag, u32 value; at most kCommandArgsMax)
-    std::vector<uint8_t> image;          // Command: the runner, kRunnerImage bytes
+    std::vector<uint8_t> image;          // Command: kRunnerImage bytes; Message / Choices: kRunnerRegsImage bytes
 };
 enum class AnswerType : uint8_t { Advance = 1, Choice = 2, Text = 3, CommandDone = 4,
                                   StillUp = 5 };   // no answer yet: what `seq` shows is up on the player's screen, sent every kStillUpSeconds
@@ -634,7 +701,7 @@ struct Answer {   // client -> server, reliable
     std::vector<RunnerPatch> patches;   // CommandDone
     std::vector<BodyField> fields;      // CommandDone
     uint8_t window_up = 0;              // CommandDone: the message window is still up in the player's game
-    std::vector<BagSlot> bag, storage;  // CommandDone of kOpensStorage: after the screen; both empty when it did not run
+    std::vector<BagSlot> bag, storage;  // CommandDone of kOpensStorage / kOpensRotomCd: after the screen; both empty when it did not run
     uint16_t photo_number = 0;          // CommandDone of kPicksPhoto: picked photo album number (0..kPhotoMaxNumber)
     std::vector<uint8_t> photo_row;     // CommandDone of kPicksPhoto: kPhotoRowBytes, or empty on cancel
 };
@@ -662,6 +729,7 @@ struct FieldDelta {
 // PlayerData (server -> client, reliable): what belongs to the character and not to the world. Body: u16 ability points (0 is a balance).
 struct PlayerData {
     uint16_t pp = 0;
+    std::vector<uint8_t> meal;   // at a join or travel only: the stored meal block, else empty
 };
 std::vector<uint8_t> encode(const FieldDelta& d);
 bool decode(const uint8_t* body, size_t n, FieldDelta* d, std::string* why);
@@ -746,12 +814,14 @@ struct Photo {
 std::vector<uint8_t> encode(const Photo& p);
 bool decode(const uint8_t* body, size_t n, Photo* p, std::string* why);
 // ---- presentation moments (H16, pkp_world_proto_moment.cpp) ----
-// Kind::Moment (31, server -> acting client, reliable): u8 type, u32 seq, 5 x u32 args.
+// Kind::Moment (31, server -> acting client, or every client where it says so; reliable): u8 type, u32 seq, 5 x u32 args.
 enum class MomentType : uint8_t {
     DexRegistered = 1,   // a = chara, b = the server's actor id, c = its slot arg -> client plays 0x3b9060(0, &its own actor id of chara a)
     RecipeLearned = 2,   // a = recipe_id, b..e = notice flags -> client plays 0x2f5480(0, a, b, c, d, e, 0)
     // 3 was the habitat scene. A visitor's own game shows it from the habitat's event.
     ItemScene = 4,       // a = event -> client queues the scene of the item it bought (layout::kItemScene) on its own lane
+    Heart = 5,           // to everybody: creature a (actor id) shows the heart of a friendship that grew
+    Looks = 6,           // to everybody: creature a (chara) now has on what the world's record says it wears
 };
 const char* moment_type_name(MomentType t);
 struct Moment {
@@ -814,10 +884,19 @@ struct RawInput {
     uint16_t arg = 0;
 };
 
+// The player's own meal strength as the game keeps it (layout::kSkillMeal): carried whole, never read by the server.
+inline constexpr size_t kMealBytes = 0x3d0, kMealOn = 0x2dc, kMealOnBytes = 0x7a;   // kMealOn: the "enhanced" flags of both sets
+inline unsigned meal_moves_on(const std::vector<uint8_t>& meal) {   // for the log lines
+    unsigned on = 0;
+    for (size_t i = kMealOn; meal.size() == kMealBytes && i < kMealOn + kMealOnBytes; ++i) on += meal[i] != 0;
+    return on;
+}
+
 // Client -> server, reliable: sequenced absolute primary PP balance. Signed on the wire so negative values are explicitly refused.
 struct AbilityPP {
     uint32_t seq = 0;
     int32_t pp = 0;
+    std::vector<uint8_t> meal;   // the meal block if it changed (kMealBytes), else empty
 };
 
 // Client -> server, reliable: sequenced ability-use credit reported by the client's ability-use writer.
@@ -838,7 +917,7 @@ struct Prompt {
 };
 
 enum class CueKind : uint8_t { Effect = 1, Sound = 2, Animate = 3, Banner = 4, Camera = 5, Fade = 6, AbilitySync = 7,
-    ItemGot = 8,             // the game's own pickup message: id the item, actor_id how many, at[0] 1 = the world's first
+    ItemGot = 8,             // the game's own pickup message: id the item, actor_id how many, at[0] 1 = the world's first, at[1] daily find row + 1 or zero
     Hint = 9, HintEnd = 10,     // the game's own hint: id the tip, actor_id for how long (0: until HintEnd)
     PcLesson = 11,              // the only entries the computer's menu has left: id kLesson bits, 0 = all are there
     StoryPush = 12 };           // the story pushes this player back: id the game's mode of it
@@ -946,7 +1025,7 @@ bool decode(const uint8_t* body, size_t n, CarryResult* m, std::string* why);
 inline constexpr size_t kMaxRosterName = 24;   // the game's own limit, in bytes
 struct Roster {
     struct Player {
-        uint8_t member = 0;     // its seat, 1 and up
+        uint8_t member = 0;     // its native member index, including zero
         uint8_t uid[16] = {};
         uint8_t sex = 0;        // the first byte of its look; 0: not known yet
         uint32_t picture = 0;   // 0: not known yet; else the 4-byte portrait packed by that player's game

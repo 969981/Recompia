@@ -103,6 +103,8 @@ std::string format_default(const Values& v) {
        << "# Command-line flags (--port, --password, --max-players) and NXRT_* environment variables win over this file.\n\n"
        << "world_name = " << toml_escape(v.world_name) << "\n"
        << "port = " << v.port << "\n"
+       << "# To test a fourth player, use a disposable world and set both this option to true and max_players to 4.\n"
+       << "experimental_four_players = " << (v.experimental_four_players ? "true" : "false") << "\n"
        << "max_players = " << v.max_players << "\n"
        << "password = " << toml_escape(v.password) << "\n"
        << "autosave_minutes = " << v.autosave_minutes << "\n"
@@ -196,6 +198,8 @@ Values load() {
         } else if (k == "port" && parse_toml_int(raw, &iv)) {
             v.port = iv;
             has_port = true;
+        } else if (k == "experimental_four_players" && parse_toml_bool(raw, &bv)) {
+            v.experimental_four_players = bv;
         } else if (k == "max_players" && parse_toml_int(raw, &iv)) {
             v.max_players = iv;
             has_max = true;

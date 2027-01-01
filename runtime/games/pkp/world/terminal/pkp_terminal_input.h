@@ -36,6 +36,10 @@ uint32_t registered_cut(uint16_t owner);
 bool live_terrain_ready();
 uint32_t leaf_cast(uint64_t actor);
 uint32_t water_cast(uint64_t actor);
+// Water the own body throws outside the Water Gun action: a request number for this one step, 0 when none can go out. water_cast gives it
+// until end_spray.
+uint32_t begin_spray(uint64_t actor);
+void end_spray();
 uint32_t rototiller_cast(uint64_t actor);
 bool route_terrain(const ::Ctx* c, uint64_t message, uint32_t cast, uint8_t move, bool activation = false, bool replace = false,
                    bool remove = false);   // false: not sent

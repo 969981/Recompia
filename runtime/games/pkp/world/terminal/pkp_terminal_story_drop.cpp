@@ -12,6 +12,7 @@
 #include "nxrt/qpc.h"
 #include "ui/pkp_screens.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_container.h"
 #include "world/terminal/pkp_terminal_item_requests.h"
 #include "world/terminal/pkp_terminal_tunnel.h"
 #include "world/terminal/pkp_terminal_tunnel_session.h"
@@ -79,11 +80,31 @@ void forget() {
 // The object keeps the step it had when its area came up; the world's step is in the shared record.
 void take_step(uint64_t g) {
     const uint64_t root = guest::deref(st().base + L::kSaveRoot), record = root + L::kSaveDrop;
-    if (!root || cell_of(record) != cell_of(g + L::kGimmickKey)) return;
+    if (!root) return;
+    const uint32_t rec_cell = cell_of(record), obj_cell = cell_of(g + L::kGimmickKey);
     const uint8_t step = static_cast<uint8_t>(guest::rd<uint16_t>(record + L::kDropRecordStage)), had = guest::rd<uint8_t>(g + L::kDropStage);
+    if (rec_cell != obj_cell) {
+        NXLOG_W(kTag, "story drop: save record cell %08x != object cell %08x (object step %u, save step %u)", rec_cell, obj_cell,
+                unsigned(had), unsigned(step));
+        return;
+    }
     if (!step || step == had) return;
     guest::wr<uint8_t>(g + L::kDropStage, step);
     NXLOG_I(kTag, "story drop: the object here stood at step %u, the world is at step %u", unsigned(had), unsigned(step));
+}
+
+std::string materials(::Ctx* c, uint64_t g) {
+    const uint64_t sp = guest::scratch(c, 0x400), id = sp + 0x200;
+    guest::wr<uint16_t>(id, 0);
+    guest::call_n<6>(c, st().base + L::kContainerIdAt,
+                     {L::kDropType, guest::rd<uint16_t>(g + L::kGimmickKey), guest::rd<uint16_t>(g + L::kGimmickKey + 2),
+                      guest::rd<uint16_t>(g + L::kGimmickKey + 4), id + 8, id}, sp);
+    container::Slice slice;
+    if (!container::world_slice(c, st().base, L::kDropType, guest::rd<uint16_t>(id), true, &slice)) return " unknown";
+    std::string s;
+    for (const proto::BagSlot& b : container::read(slice))
+        if (b.count) s += " " + std::to_string(b.item & 0x1fff) + " x" + std::to_string(b.count);
+    return s.empty() ? " none" : s;
 }
 
 // The close of this class: the game's own as far as the question whether the player confirmed. That is answered here with no, so the step,
@@ -130,7 +151,10 @@ void open(::Ctx* c, uint64_t now) {
     const uint64_t g = object_at(c, s.cell);
     if (g && guest::rd<uint8_t>(g + L::kDropScreen)) {
         s.opened = true;
-        NXLOG_I(kTag, "story drop: the screen at %08x is open (step %u)", s.cell, unsigned(guest::rd<uint8_t>(g + L::kDropStage)));
+        const uint64_t root = guest::deref(s.base + L::kSaveRoot);
+        const unsigned save_step = root ? unsigned(guest::rd<uint16_t>(root + L::kSaveDrop + L::kDropRecordStage)) : 0u;
+        NXLOG_I(kTag, "story drop: the screen at %08x is open (step %u, save step %u, materials%s)", s.cell,
+                unsigned(guest::rd<uint8_t>(g + L::kDropStage)), save_step, materials(c, g).c_str());
         return;
     }
     if (now - s.granted_ns < kOpenDeadlineNs) {

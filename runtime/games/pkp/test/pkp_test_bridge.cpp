@@ -31,6 +31,13 @@
 #ifdef _WIN32
 #include "win_sock.h"
 #pragma comment(lib, "ws2_32.lib")
+#else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #endif
 
 namespace nxrt::games::pkp {
@@ -366,9 +373,34 @@ std::string answer(const std::string& line) {
 }
 
 #ifdef _WIN32
+constexpr int kSendFlags = 0;
+bool sockets_ready() { return nxrt::vnet::ensure_winsock(); }
+int socket_error() { return WSAGetLastError(); }
+// Something to read within 0.2 s: 1, not yet: 0, broken: below 0.
+int readable(SOCKET s) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(s, &rd);
+    timeval tv{0, 200000};
+    return select(0, &rd, nullptr, nullptr, &tv);
+}
+#else
+using SOCKET = int;
+constexpr SOCKET INVALID_SOCKET = -1;
+constexpr int kSendFlags = MSG_NOSIGNAL;   // a client that went away is an error here, not a signal that ends the game
+bool sockets_ready() { return true; }
+int socket_error() { return errno; }
+void closesocket(SOCKET s) { close(s); }
+int readable(SOCKET s) {
+    pollfd p{s, POLLIN, 0};
+    const int n = poll(&p, 1, 200);
+    return n < 0 && errno == EINTR ? 0 : n;
+}
+#endif
+
 bool send_all(SOCKET s, const std::string& text) {
     for (size_t off = 0; off < text.size();) {
-        const int n = send(s, text.data() + off, static_cast<int>(text.size() - off), 0);
+        const int n = static_cast<int>(send(s, text.data() + off, static_cast<int>(text.size() - off), kSendFlags));
         if (n <= 0) return false;
         off += static_cast<size_t>(n);
     }
@@ -380,14 +412,10 @@ void client(SOCKET cs) {
     std::string buf;
     char tmp[4096];
     while (!b.stop) {
-        fd_set rd;
-        FD_ZERO(&rd);
-        FD_SET(cs, &rd);
-        timeval tv{0, 200000};
-        const int ready = select(0, &rd, nullptr, nullptr, &tv);
+        const int ready = readable(cs);
         if (ready < 0) break;
         if (ready == 0) continue;
-        const int n = recv(cs, tmp, sizeof tmp, 0);
+        const int n = static_cast<int>(recv(cs, tmp, sizeof tmp, 0));
         if (n <= 0) break;
         buf.append(tmp, static_cast<size_t>(n));
         for (size_t nl; (nl = buf.find('\n')) != std::string::npos;) {
@@ -405,28 +433,24 @@ void client(SOCKET cs) {
 
 void serve(int port) {
     Bridge& b = bridge();
-    if (!nxrt::vnet::ensure_winsock()) {
-        NXLOG_E(kTag, "Test bridge: Winsock did not start; no bridge");
+    if (!sockets_ready()) {
+        NXLOG_E(kTag, "Test bridge: the system's sockets did not start; no bridge");
         return;
     }
     SOCKET ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    a.sin_port = htons(static_cast<u_short>(port));
+    a.sin_port = htons(static_cast<uint16_t>(port));
     if (ls == INVALID_SOCKET || bind(ls, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || listen(ls, 2) != 0) {
-        NXLOG_E(kTag, "Test bridge: cannot listen on 127.0.0.1:%d (Winsock error %d)", port, WSAGetLastError());
+        NXLOG_E(kTag, "Test bridge: cannot listen on 127.0.0.1:%d (socket error %d)", port, socket_error());
         if (ls != INVALID_SOCKET) closesocket(ls);
         return;
     }
     NXLOG_I(kTag, "Test bridge (%s): listening on 127.0.0.1:%d", b.role.name, port);
     b.on = true;
     while (!b.stop) {
-        fd_set rd;
-        FD_ZERO(&rd);
-        FD_SET(ls, &rd);
-        timeval tv{0, 200000};
-        if (select(0, &rd, nullptr, nullptr, &tv) <= 0) continue;
+        if (readable(ls) <= 0) continue;
         SOCKET cs = accept(ls, nullptr, nullptr);
         if (cs == INVALID_SOCKET) continue;
         NXLOG_I(kTag, "Test bridge: client connected");
@@ -438,7 +462,6 @@ void serve(int port) {
     closesocket(ls);
     NXLOG_I(kTag, "Test bridge: stopped");
 }
-#endif
 
 void install(const FeatureInstall& in) {
     Bridge& b = bridge();
@@ -449,12 +472,8 @@ void install(const FeatureInstall& in) {
         return;
     }
     test_bridge::probes_install(in.hooks, in.base, b.role.allow_world_mut);
-#ifdef _WIN32
     b.stop = false;
     b.th = std::thread(serve, port);
-#else
-    NXLOG_E(kTag, "Test bridge: only built for Windows; no bridge on port %d", port);
-#endif
 }
 
 void remove() {

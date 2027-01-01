@@ -99,6 +99,15 @@ bool write_mirror(uint64_t base, unsigned member, const std::vector<proto::BagSl
     return true;
 }
 
+void invalidate_mirror(uint64_t base, unsigned member) {
+    const uint64_t a = mirror_slots_at(base, member);
+    if (!a) return;
+    const uint64_t r = guest::deref(base + layout::kSaveRoot);
+    guest::wr<uint8_t>(r + layout::kBagMirrorValid + member, 0);
+    // The native getter also has callers that read slots without testing the valid byte.
+    write_slots(a, std::vector<proto::BagSlot>(proto::kBagSlots));
+}
+
 int used(const std::vector<proto::BagSlot>& s) {
     int n = 0;
     for (const proto::BagSlot& x : s) n += (x.item & items::kIdMask) && x.count;

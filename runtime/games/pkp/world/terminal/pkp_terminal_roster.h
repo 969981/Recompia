@@ -5,6 +5,7 @@
 // service behind this client.
 #pragma once
 #include <cstdint>
+#include <string>
 
 #include "core/pkp_hook_set.h"
 
@@ -14,6 +15,7 @@ namespace nxrt::games::pkp::world::terminal::roster {
 
 void install(HookSet& hooks, uint64_t base);
 void stop();
+bool name_and_sex(uint8_t member, std::string& name, uint8_t& sex);   // snapshot for queued notices, any thread
 void on_incoming(proto::Roster msg);   // any thread
 
 }  // namespace nxrt::games::pkp::world::terminal::roster

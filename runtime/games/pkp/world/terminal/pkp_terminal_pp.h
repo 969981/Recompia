@@ -3,7 +3,7 @@
 // Native PP writers (ability use, sustained debit, recovery, direct setter, food) write the own player's
 // skill record directly in memory. This module detects changes to the live primary PP balance and sends
 // sequenced AbilityPP updates, and receives credited ability uses from the transformed client lift of
-// kAbilityUseSave (client_ability_use_201.py) to send sequenced AbilityCredit reports to the server.
+// kAbilityUseSave (client_ability_use.py) to send sequenced AbilityCredit reports to the server.
 #pragma once
 #include <cstdint>
 #include <vector>

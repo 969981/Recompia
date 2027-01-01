@@ -16,6 +16,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
+#include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_building.h"
@@ -25,6 +26,7 @@
 #include "world/server/pkp_world_item_search.h"
 #include "world/server/pkp_world_party_sync.h"
 #include "world/server/pkp_world_reservations.h"
+#include "world/server/pkp_world_room_count.h"
 #include "world/server/pkp_world_story_notices.h"
 #include "world/server/pkp_world_strength.h"
 #include "world/server/pkp_world_talks.h"
@@ -60,7 +62,8 @@ struct Inbound {
     proto::NativeTunnel msg;
     bool pre_refused = false;
     std::string pre_refuse_why;
-    uint64_t not_ready_since_ns = 0;   // 0: never asked before
+    uint64_t not_ready_since_ns = 0;   // only after an actual receiver attempt
+    uint64_t binding_since_ns = 0;     // waiting for the seat does not consume the first terrain hit
 };
 
 struct SeatState {
@@ -128,7 +131,7 @@ void settle(unsigned slot, const proto::NativeTunnel& pkt, ledger::Outcome outco
 // message reads the result, so the game always believes these were sent.
 void note_unsent(uint32_t hash, uint8_t mode, uint8_t target, const std::string& why, int bytes = -1) {
     ledger::Event e;
-    e.slot = mode == 2 && target >= 1 && target <= 3 ? target : 0;
+    e.slot = mode == 2 && target < players::kSlots ? target : ledger::kUnseated;
     e.c2s = false;
     e.type = hash;
     e.epoch = g_scope.active ? g_scope.epoch : 0;
@@ -142,7 +145,7 @@ void note_unsent(uint32_t hash, uint8_t mode, uint8_t target, const std::string&
 
 void note_lost(const Outgoing& o, const char* why) {
     ledger::Event e;
-    e.slot = o.target_slot <= 3 ? o.target_slot : 0;
+    e.slot = o.target_slot < players::kSlots ? o.target_slot : ledger::kUnseated;
     e.c2s = false;
     e.type = o.type_hash;
     e.epoch = o.epoch;
@@ -153,10 +156,10 @@ void note_lost(const Outgoing& o, const char* why) {
     ledger::record(e);
 }
 
-// Under s.mu. slot 0: every player's.
+// Under s.mu. slot 0xff: every player's.
 void drop_inbound(State& s, unsigned slot, const char* why) {
     std::erase_if(s.in, [&](const Inbound& it) {
-        if (slot && it.slot != slot) return false;
+        if (slot != 0xff && it.slot != slot) return false;
         if (!it.pre_refused) settle(it.slot, it.msg, ledger::Outcome::Lost, why);
         return true;
     });
@@ -198,18 +201,18 @@ void queue_outgoing(Outgoing&& o, const char* note) {
                 static_cast<unsigned long long>(tx_n), net_codec::type_name(hash), hash, bytes,
                 static_cast<unsigned>(mode), static_cast<unsigned>(target_slot), note);
     }
-    if (target_slot >= 1 && target_slot <= 3)
+    if (target_slot < players::kSlots)
         trace::activity(static_cast<int>(target_slot), "tunnel TX %s bytes=%zu mode=%u (%s)",
                         net_codec::type_name(hash), bytes, static_cast<unsigned>(mode), note);
 }
 
-void send_negative_res_use(::Ctx* c, unsigned slot, const proto::NativeTunnel& req, const char* why) {
+void send_negative_res_use(::Ctx* c, unsigned slot, const proto::NativeTunnel& req, const char* why, bool bound) {
     State& s = st();
     uint16_t req_seq = 0;
     std::vector<uint8_t> resp_payload;
     std::string build_why;
     bag::Contents cur_bag;
-    const bool have_bag = actions::bag_of(slot, &cur_bag);
+    const bool have_bag = bound && actions::bag_of(slot, &cur_bag);
     uint32_t box_cell = 0;
     if (!net_codec::make_negative_res_use(c, s.base, req.type_hash, static_cast<uint8_t>(slot), req.payload, &req_seq, &resp_payload, &build_why,
                                           have_bag ? &cur_bag.slots : nullptr, &box_cell)) {
@@ -217,15 +220,17 @@ void send_negative_res_use(::Ctx* c, unsigned slot, const proto::NativeTunnel& r
                 slot, why ? why : "refused", build_why.c_str());
         return;
     }
-    const uint64_t world = s.base ? guest::deref(s.base + L::kWorld) : 0;
-    uint16_t host_q_before = 0;
+    const uint64_t world = bound && s.base ? guest::deref(s.base + L::kWorld) : 0;
     if (world && guest::ok(world + L::kWorldRequests, 10)) {
-        host_q_before = guest::rd<uint16_t>(world + L::kWorldRequests + uint64_t{slot} * 2);
-        guest::wr<uint16_t>(world + L::kWorldRequests + uint64_t{slot} * 2, req_seq);
+        const uint64_t counter = world + L::kWorldRequests + uint64_t{slot} * 2;
+        const uint16_t before = guest::rd<uint16_t>(counter);
+        guest::wr<uint16_t>(counter, req_seq);
+        NXLOG_I(kTag, "server tunnel: negative ResponseResourceUse slot=%u host_q=%u->%u (%s)",
+                slot, unsigned(before), unsigned(req_seq), why ? why : "refused");
+    } else {
+        NXLOG_I(kTag, "server tunnel: negative ResponseResourceUse slot=%u req_seq=%u queue unchanged (%s)",
+                slot, unsigned(req_seq), why ? why : "refused");
     }
-    NXLOG_I(kTag, "server tunnel: sending negative ResponseResourceUse (ok=0) slot=%u req_seq=%u host_q=%u->%u (%s)",
-            slot, static_cast<unsigned>(req_seq), static_cast<unsigned>(host_q_before),
-            static_cast<unsigned>(req_seq), why ? why : "refused");
     Outgoing o;
     o.target_slot = static_cast<uint8_t>(slot);
     o.epoch = req.epoch;
@@ -237,13 +242,13 @@ void send_negative_res_use(::Ctx* c, unsigned slot, const proto::NativeTunnel& r
     o.reply_slot = static_cast<uint8_t>(slot);
     o.accepted = 0;
     queue_outgoing(std::move(o), "negative reply");
-    reservations::box_refused(c, s.base, slot, box_cell);
+    if (bound) reservations::box_refused(c, s.base, slot, box_cell);
 }
 
 // The game's own refusal of a request that got no reply, so the player's game unlocks at once instead of at its deadline.
 // False: the request says nobody waits for a reply.
-bool send_refusal(::Ctx* c, unsigned slot, const proto::NativeTunnel& pkt, const std::string& why) {
-    if (net_codec::is_item_request(pkt.type_hash)) return send_negative_res_use(c, slot, pkt, why.c_str()), true;
+bool send_refusal(::Ctx* c, unsigned slot, const proto::NativeTunnel& pkt, const std::string& why, bool bound = true) {
+    if (net_codec::is_item_request(pkt.type_hash)) return send_negative_res_use(c, slot, pkt, why.c_str(), bound), true;
     msg_refusal::Reply reply;
     std::string build_why;
     const auto r = msg_refusal::build(c, st().base, pkt.type_hash, pkt.payload, &reply, &build_why);
@@ -316,7 +321,7 @@ int on_reliable_send(::Ctx* c, uint64_t, void*) {
     uint8_t send_target = target;
     if (hash == L::kMsgHashTram) {
         const uint32_t kind = guest::ok(msg, L::kTramSize) ? msg_policy::kind_of(hash, msg) : 0xffffffffu;
-        if ((kind != 1 && kind != 3) || !g_scope.active || g_scope.type != L::kMsgHashTram || g_scope.slot < 1 || g_scope.slot > 3) {
+        if ((kind != 1 && kind != 3) || !g_scope.active || g_scope.type != L::kMsgHashTram || g_scope.slot >= players::kSlots) {
             note_unsent(hash, mode, target, "Tram refusal outside a matching request");
             c->x[0] = 1;
             return 1;
@@ -329,19 +334,47 @@ int on_reliable_send(::Ctx* c, uint64_t, void*) {
         g_scope.tram_refused = true;
         g_scope.tram_refuse_kind = kind;
     } else if (mode == 2) {
-        if (target < 1 || target > 3) {
+        if (target >= players::kSlots) {
             note_unsent(hash, mode, target, "target " + std::to_string(target) + " is not a visitor");
             c->x[0] = 1;
             return 1;
         }
         target_slot = target;
-        if (g_scope.active && g_scope.slot == target) scope_epoch = g_scope.epoch;
+        if (g_scope.active && g_scope.slot == target) {
+            scope_epoch = g_scope.epoch;
+        } else {
+            // A directed event may outlive its recipient while the network thread drains the queue.
+            std::lock_guard<std::mutex> lk(s.mu);
+            if (!s.seats[target].seated) {
+                c->x[0] = 1;
+                return 1;
+            }
+            scope_epoch = s.seats[target].epoch;
+        }
     } else if (mode == 0) {
-        target_slot = 0xff;
+        target_slot = send_target = 0xff;
     } else {
         note_unsent(hash, mode, target, "unknown send mode " + std::to_string(mode));
         c->x[0] = 1;
         return 1;
+    }
+
+    // A kit that is done waits for the player who picked "Put in bag": the game compares this member with its own number (#1650). Sending
+    // from here the host's game writes its own number, 0, which is a player's here. So: the asking player, and for the host's own steps
+    // a number that is nobody's. The game shows the notice for numbers up to 3 only, so 3 is used while nobody sits there.
+    if (hash == L::kMsgHashGimmickParam && guest::ok(msg + L::kGimmickParamValue, 4)) {
+        const uint8_t before = guest::rd<uint8_t>(msg + L::kGimmickParamMember);
+        uint8_t after = before;
+        if (g_scope.active && g_scope.type == L::kMsgHashGimmickOwner && g_scope.slot < players::kSlots) {
+            after = static_cast<uint8_t>(g_scope.slot);
+        } else if (before == 0) {
+            constexpr unsigned kLast = players::kSlots - 1;
+            std::lock_guard<std::mutex> lk(s.mu);
+            after = s.seats[kLast].seated ? 0xff : kLast;
+        }
+        if (after != before) guest::wr<uint8_t>(msg + L::kGimmickParamMember, after);
+        NXLOG_I(kTag, "server tunnel: SyncGimmickParam cell=%08x state %u member %u -> %u (%s)", guest::rd<uint32_t>(msg + L::kGimmickParamCell),
+                guest::rd<uint32_t>(msg + L::kGimmickParamValue), before, after, g_scope.active ? net_codec::type_name(g_scope.type) : "the host's own step");
     }
 
     Outgoing o;
@@ -404,7 +437,7 @@ void activate_host(::Ctx* c) {
     followers::before_session(c);
     if (!tunnel_session::activate(c)) return;
     std::lock_guard<std::mutex> lk(s.mu);
-    for (unsigned slot = 1; slot <= 3; ++slot)
+    for (unsigned slot = 0; slot < players::kSlots; ++slot)
         if (s.seats[slot].seated) s.seats[slot].needs_reset = true;
 }
 
@@ -415,16 +448,22 @@ void sync_seated_members(::Ctx* c) {
     std::array<SeatState, players::kSlots> snap{};
     {
         std::lock_guard<std::mutex> lk(s.mu);
-        for (unsigned slot = 1; slot <= 3; ++slot) {
+        for (unsigned slot = 0; slot < players::kSlots; ++slot) {
             snap[slot] = s.seats[slot];
             s.seats[slot].needs_reset = false;
         }
     }
 
     const uint64_t sp = guest::scratch(c, 0x200);
-    for (unsigned slot = 1; slot <= 3; ++slot) {
+    for (unsigned slot = 0; slot < players::kSlots; ++slot) {
         if (!snap[slot].seated) continue;
         if (snap[slot].needs_reset) {
+            if (slot == 0 && (!bodies::applied_body(slot, snap[slot].uuid) || actions::seat_of(snap[slot].uuid) != 0)) {
+                // A stage load or seat replacement can precede the native body and bag.
+                std::lock_guard<std::mutex> lk(s.mu);
+                if (s.seats[slot].epoch == snap[slot].epoch) s.seats[slot].needs_reset = true;
+                continue;
+            }
             admission::reset_casts(slot, snap[slot].epoch);
             if (world && guest::ok(world + L::kWorldRequests, 10))
                 guest::call(c, s.base + L::kReqQueueResetHost, world + L::kWorldRequests, slot, 0, 0, 0, sp);
@@ -441,15 +480,17 @@ void sync_seated_members(::Ctx* c) {
 
 // A message the game sends from one player to all others: the server's copy accepted it, so the others get the same bytes.
 void relay(unsigned from, const proto::NativeTunnel& pkt, const std::vector<uint8_t>& payload) {
-    std::array<bool, players::kSlots> to{};
+    std::array<uint64_t, players::kSlots> to{};
     {
         std::lock_guard<std::mutex> lk(st().mu);
-        for (unsigned slot = 1; slot < players::kSlots; ++slot) to[slot] = slot != from && st().seats[slot].seated;
+        for (unsigned slot = 0; slot < players::kSlots; ++slot)
+            if (slot != from && st().seats[slot].seated) to[slot] = st().seats[slot].epoch;
     }
-    for (unsigned slot = 1; slot < players::kSlots; ++slot) {
+    for (unsigned slot = 0; slot < players::kSlots; ++slot) {
         if (!to[slot]) continue;
         Outgoing o;
         o.target_slot = o.target = static_cast<uint8_t>(slot);
+        o.epoch = to[slot];
         o.type_hash = pkt.type_hash;
         o.mode = 2;
         o.payload = payload;
@@ -494,25 +535,42 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
     for (Inbound& item : batch) {
         const unsigned slot = item.slot;
         const proto::NativeTunnel& pkt = item.msg;
-        if (item.pre_refused) {
-            ++s.rx_rejected;
-            send_refusal(c, slot, pkt, item.pre_refuse_why);
-            continue;
-        }
         if (slot < held.size() && held[slot]) {
             later.push_back(std::move(item));
             continue;
         }
-        bool seat_ok = false;
+        bool seat_ok = false, binding = false;
         std::string uuid;
         {
             std::lock_guard<std::mutex> lk(s.mu);
-            if (slot >= 1 && slot <= 3 && s.seats[slot].seated && s.seats[slot].epoch == pkt.epoch) {
+            if (slot < players::kSlots && s.seats[slot].seated && s.seats[slot].epoch == pkt.epoch) {
+                // A new connection may have arrived after this frame's member sync.
+                binding = slot == 0 && s.seats[slot].needs_reset;
                 seat_ok = true;
                 uuid = s.seats[slot].uuid;
                 // Fenced before the seat lock drops, so an unseat during dispatch cannot free the seat for reuse.
-                if (pkt.type_hash == L::kStrengthRequest) strength::begin_request(slot, pkt.epoch);
+                if (!binding && !item.pre_refused && pkt.type_hash == L::kStrengthRequest) strength::begin_request(slot, pkt.epoch);
             }
+        }
+        if (binding) {
+            // Wait for the native body and bag without ever replying with the old occupant's slots.
+            const uint64_t now = qpc::now_ns();
+            if (!item.binding_since_ns) item.binding_since_ns = now;
+            if (now - item.binding_since_ns < kNotReadyDeadlineNs) {
+                // All packets in this stream wait on the same binding, each with its own deadline.
+                later.push_back(std::move(item));
+            } else {
+                ++s.rx_rejected;
+                if (!item.pre_refused) settle(slot, pkt, ledger::Outcome::RefusedByGate, "seat binding timed out");
+                send_refusal(c, slot, pkt, "seat binding timed out", false);
+            }
+            continue;
+        }
+        if (item.pre_refused) {
+            // An item refusal advances the native counter. Never advance a replacement seat's queue.
+            ++s.rx_rejected;
+            if (seat_ok) send_refusal(c, slot, pkt, item.pre_refuse_why);
+            continue;
         }
         struct InFlight {
             unsigned slot;
@@ -529,11 +587,20 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
         }
 
         // Sync host bag mirror & ability flags once per slot per batch so rapid back-to-back pickups accumulate cleanly.
-        if (!slot_loaded[slot]) {
-            if (actions::bag_of(slot, &slot_bags[slot])) {
-                slot_loaded[slot] = true;
-                bag::write_mirror(s.base, slot, slot_bags[slot].slots);
-            }
+        if (!slot_loaded[slot] && actions::bag_of(slot, &slot_bags[slot]))
+            slot_loaded[slot] = bag::write_mirror(s.base, slot, slot_bags[slot].slots);
+        if (slot == 0 && !slot_loaded[slot]) {
+            ++s.rx_rejected;
+            settle(slot, pkt, ledger::Outcome::RefusedByGate, "visitor bag unavailable");
+            send_refusal(c, slot, pkt, "visitor bag unavailable");
+            continue;
+        }
+        acting::VisitorIdentity identity(s.base, slot, uuid);
+        if (!identity.valid()) {
+            ++s.rx_rejected;
+            settle(slot, pkt, ledger::Outcome::RefusedByGate, "visitor identity unavailable");
+            send_refusal(c, slot, pkt, "visitor identity unavailable");
+            continue;
         }
         tunnel_session::sync_member(slot, uuid);
 
@@ -550,10 +617,16 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
         uint32_t sub_info = 0;
         admission::TerrainTarget terrain;
         std::vector<uint8_t> rides;   // a handcar request: the rides before it
+        int room_before = -1, left_before = -1;   // a room request: how many were counted in the room, and in the one left for it
+        bool room_member = false;                 // and whether this player was
         bool relayed = false;
         std::vector<uint8_t> relay_payload;
         const bool item_request = net_codec::is_item_request(pkt.type_hash);
         uint16_t made_recipe = 0, made_count = 0;   // a workbench order
+        uint8_t cook_recipe = 0;                    // a cooking request
+        uint16_t cook_times = 0;
+        bool cook_double = false;
+        uint16_t trade_creature = 0;                // a trade at a creature's stand
         std::optional<item_search::Question> question;
         bool newly_got = true;                      // what this request gets the player counts for "collect" goals
         auto before_recv = [&](uint64_t msg, std::string* why) -> bool {
@@ -604,7 +677,20 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
                     made_recipe = guest::rd<uint16_t>(body + L::kResUseCraftRecipeBodyOff);
                     made_count = guest::rd<uint16_t>(body + L::kResUseCraftCountBodyOff);
                 }
+                if (kind == L::kResUseCook) {
+                    cook_recipe = guest::rd<uint8_t>(body + L::kResUseCookRecipeBodyOff);
+                    cook_times = guest::rd<uint16_t>(body + L::kResUseCookTimesBodyOff);
+                    cook_double = guest::rd<uint32_t>(body + L::kResUseWorldItemFlagsBodyOff) & L::kResUseCookDouble;
+                }
+                if (kind == L::kResUseStandTrade) trade_creature = guest::rd<uint16_t>(body + L::kResUseTradeActorBodyOff);
                 return admission::item(s.base, slot, pkt, msg, slot_loaded[slot] ? &slot_bags[slot] : nullptr, why);
+            }
+            if (pkt.type_hash == L::kMsgHashReqRoom) {
+                sub_info = guest::rd<uint32_t>(msg + L::kRoomReqRoom);
+                room_before = room_count::inside(s.base, sub_info);
+                left_before = room_count::inside(s.base, guest::rd<uint32_t>(msg + L::kRoomReqLeft));
+                room_member = room_count::counted(s.base, sub_info, slot);
+                return true;
             }
             if (pkt.type_hash == L::kMsgHashReqPickParts) {
                 sub_info = guest::rd<uint32_t>(msg + L::kPickPartsCellOff);
@@ -676,6 +762,21 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
                 if (g_scope.accepted) talks::meet(slot, static_cast<uint8_t>(sub_info));
             }
             if (pkt.type_hash == L::kMsgHashReqNpcTask) building::job_answered(slot, msg, g_scope.accepted);
+            if (pkt.type_hash == L::kMsgHashReqRoom) {
+                const uint8_t kind = guest::rd<uint8_t>(msg + L::kRoomReqKind);
+                const bool leaves = kind == L::kRoomKindLeave, wrong = room_member != leaves;
+                static uint32_t asked = 0;
+                if (const uint32_t n = ++asked; wrong || n <= 200 || n % 25 == 0)
+                    NXLOG_I(kTag, "rooms: slot %u seq=%u %s room %u: %s, %d counted there before, %d now%s; request %u", slot, pkt.seq,
+                            leaves ? "leaves" : kind == L::kRoomKindChange ? "changes to" : "enters", sub_info,
+                            g_scope.accepted ? "granted" : "refused by the game", room_before, room_count::inside(s.base, sub_info),
+                            !wrong ? "" : leaves ? "; THIS PLAYER WAS NOT COUNTED THERE" : "; this player was counted there already", n);
+                if (kind == L::kRoomKindChange) {
+                    const uint32_t left = guest::rd<uint32_t>(msg + L::kRoomReqLeft);
+                    NXLOG_I(kTag, "rooms: slot %u seq=%u left room %u for it, %d counted there before, %d now", slot, pkt.seq, left, left_before,
+                            room_count::inside(s.base, left));
+                }
+            }
             if (pkt.type_hash == L::kMsgHashTram) {
                 if (g_scope.tram_refused)
                     NXLOG_I(kTag, "tram: slot %u seq=%u refused by the game (kind %u -> reply %u)", slot, pkt.seq, sub_info, g_scope.tram_refuse_kind);
@@ -710,7 +811,7 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
             NXLOG_W(kTag, "server tunnel: slot=%u seq=%u %s (sub=0x%x) still not ready after %.1f s: refused", slot, pkt.seq,
                     net_codec::type_name(pkt.type_hash), sub_info, static_cast<double>(now - item.not_ready_since_ns) / 1e9);
         }
-        terrain.finish(s.base, slot, pkt, ok, res);
+        terrain.finish(s.base, slot, pkt, ok, res, why);
         const uint64_t rx_n = ++s.rx_total;
         if (!ok) {
             ++s.rx_rejected;
@@ -740,6 +841,8 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
         }
         poll_drops = true;
         if (made_recipe && g_scope.accepted) records->crafted(slot, made_recipe, made_count);
+        if (cook_recipe && g_scope.accepted) records->cooked(slot, cook_recipe, cook_times, cook_double);
+        if (trade_creature && g_scope.accepted) records->traded(slot, trade_creature);
         records->collected(slot);
         bool bag_changed = false;
         // After a yes the player's game holds a later refusal's bag back until this answer's bag is there (item_requests::mark_record_pending).
@@ -778,7 +881,7 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
             else note_lost(o, "server send queue full");
         }
     }
-    for (unsigned slot = 1; slot < players::kSlots; ++slot) {
+    for (unsigned slot = 0; slot < players::kSlots; ++slot) {
         bag::Contents same;
         if (slot_dirty[slot]) actions::commit_bag(slot, slot_bags[slot], "native tunnel");
         else if (slot_waits[slot] && actions::bag_of(slot, &same)) actions::commit_bag(slot, same, "native tunnel, nothing changed");
@@ -830,13 +933,13 @@ void stop() {
     std::lock_guard<std::mutex> lk(s.mu);
     for (SeatState& seat : s.seats) seat = SeatState{};
     for (unsigned i = 0; i < players::kSlots; ++i) admission::reset_casts(i, 0);
-    drop_inbound(s, 0, "server stopped");
+    drop_inbound(s, 0xff, "server stopped");
     drop_outgoing(s, "server stopped");
     s.base = 0;
 }
 
 void seat(unsigned slot, uint64_t epoch, const std::string& uuid, bool put_down) {
-    if (slot < 1 || slot > 3 || !epoch) return;
+    if (slot >= players::kSlots || !epoch) return;
     State& s = st();
     {
         std::lock_guard<std::mutex> lk(s.mu);
@@ -849,7 +952,7 @@ void seat(unsigned slot, uint64_t epoch, const std::string& uuid, bool put_down)
 }
 
 void unseat(unsigned slot, bool departed) {
-    if (slot < 1 || slot > 3) return;
+    if (slot >= players::kSlots) return;
     State& s = st();
     tunnel_session::set_seated(slot, false);
     std::lock_guard<std::mutex> lk(s.mu);
@@ -864,13 +967,13 @@ void set_travel(bool travelling) {
     s.travelling.store(travelling, std::memory_order_release);
     if (travelling) {
         std::lock_guard<std::mutex> lk(s.mu);
-        drop_inbound(s, 0, "area travel");
+        drop_inbound(s, 0xff, "area travel");
         drop_outgoing(s, "area travel");
     }
 }
 
 bool push_incoming(unsigned slot, proto::NativeTunnel msg, std::string* why) {
-    if (slot < 1 || slot > 3) {
+    if (slot >= players::kSlots) {
         if (why) *why = "invalid visitor slot";
         return false;
     }
@@ -889,7 +992,7 @@ bool push_incoming(unsigned slot, proto::NativeTunnel msg, std::string* why) {
 }
 
 void push_refused(unsigned slot, proto::NativeTunnel msg, const std::string& why) {
-    if (slot < 1 || slot > 3 || !msg.epoch) return;
+    if (slot >= players::kSlots || !msg.epoch) return;
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
     if (s.in.size() >= kMaxIncoming) return;   // the player's own deadline answers it
@@ -915,6 +1018,7 @@ void drain_with_actions(actions::Out* actions_out, bool* has_actions, std::vecto
 void game_frame(::Ctx* c, bool stage_up) {
     State& s = st();
     if (!s.base || !L::kNetReliableSend) return;
+    admission::flush_water_casts();
     const bool want = stage_up && !s.travelling.load(std::memory_order_acquire);
     if (!want) {
         if (tunnel_session::active())

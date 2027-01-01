@@ -102,7 +102,7 @@ void add(std::vector<proto::CheckUnit>* units, unsigned slot, Domain d, uint32_t
 std::vector<unsigned> seated() {
     std::vector<unsigned> v;
     bag::Contents own;
-    for (unsigned slot = 1; slot < players::kSlots; ++slot)
+    for (unsigned slot = 0; slot < players::kSlots; ++slot)
         if (actions::bag_of(slot, &own)) v.push_back(slot);
     return v;
 }
@@ -263,7 +263,7 @@ void handle(const Report& r) {
     bool any = false;
     for (const proto::CheckDiff& d : r.report.diffs) difference(r.slot, p, d, r.report.id, &any);
     if (any) {
-        for (const unsigned from : {r.slot, 0u})   // slot 0: what the server's game sent to everyone
+        for (const unsigned from : {r.slot, ledger::kUnseated})
             for (const std::string& line : ledger::tail(from, 12)) NXLOG_I(kTag, "state-alarm-ledger check=%u %s", r.report.id, line.c_str());
     }
     if (now - p.status_s >= kStatusSeconds) {
@@ -284,7 +284,7 @@ void start(uint64_t base) {
 }
 
 void stop() {
-    for (unsigned slot = 1; slot < g_players.size(); ++slot) {
+    for (unsigned slot = 0; slot < g_players.size(); ++slot) {
         status(slot, "server stopping");
         g_players[slot] = {};
     }
@@ -305,7 +305,7 @@ void game_frame(bool stage_up) {
     }
     if (stage_up)
         for (const Report& r : in) handle(r);
-    for (unsigned slot = 1; slot < left.size(); ++slot) {
+    for (unsigned slot = 0; slot < left.size(); ++slot) {
         if (!left[slot]) continue;
         status(slot, "player left");
         g_players[slot] = {};
@@ -336,7 +336,7 @@ std::vector<Out> take() {
 }
 
 void on_report(unsigned slot, const std::string& who, proto::StateReport report) {
-    if (slot < 1 || slot >= players::kSlots) return;
+    if (slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_in.size() < 16) g_in.push_back({slot, who, std::move(report)});
 }

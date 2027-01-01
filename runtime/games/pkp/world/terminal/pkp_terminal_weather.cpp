@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Terminal client: the log of a weather the game shows before it is a visitor (recomp/games/pkp/client_rain_start_201.py, which calls it
+// Terminal client: the log of a weather the game shows before it is a visitor (recomp/games/pkp/client_rain_start.py, which calls it
 // where the game would have started the rain's work on the ground itself). Game thread.
 #include <cstdint>
 

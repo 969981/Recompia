@@ -137,6 +137,7 @@ struct G {
     // pads
     uint64_t last_rumble_ns = 0;
     uint16_t rumble_lo = 0, rumble_hi = 0;
+    uint32_t last_pad = 0;               // the pad with the last press or push, 0 none yet
     // the device's own motor (no pad took the rumble): what it plays now and when it was last told
     float motor_strength = 0.f, motor_hz = 0.f;
     uint64_t motor_sent_ns = 0;
@@ -213,13 +214,21 @@ mm::Geometry frame_geometry();
 // play_automation.cpp
 bool key_sink(const char* name, bool down);
 int key_scancode_by_name(const char* name);   // play_events.cpp: for nxrt/key_state.h
+bool photo_provider(screenshot::Photo&& photo);   // nxrt/screenshot.h photo
 bool screenshot_provider(const char* path, bool bare, void*);   // nxrt/screenshot.h: registered at start whenever there is a renderer
+void headset_fingers();   // a headset controller that points at a menu, as a finger (os_android_xr.h xr_touch); main thread, once a frame
 void test_fingers();   // the test tooling's scripted fingers (nxrt/tt.h poll_fingers) as a touch screen's events; main thread, once a frame
 
 // play_hosts.cpp
 GameHost& game_host();
 UiHost& ui_host();
 void toggle_fps_counter();
+
+// play_report.cpp ("Report a bug")
+bool report_ready();               // the launcher named a folder for reports and there is an overlay to type into
+void report_request();             // opens it at the next frame; any thread
+void report_frame();               // main thread, once a frame
+bool report_key_event(const input::Event& e);   // the report key; true: the event is taken
 
 // play_startup.cpp
 [[noreturn]] void quit_now(const char* why, int code = 0);

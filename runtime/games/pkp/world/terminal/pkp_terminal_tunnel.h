@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Clean-room terminal client: D0 native-visitor tunnel.
-// Places the client in native Link Play visitor mode (GM+0x90 = 0x5, v2 member mask, seat 1..3) once placed,
+// Places the client in native Link Play visitor mode (GM+0x90 = 0x5, v2 member mask, seat 0..3) once placed,
 // captures allowlisted outgoing WithResend messages at 0x53f300 into Kind::NativeTunnel, dispatches host
 // responses back into native visitor receivers, and enforces invariant-7 deadlines on the request queue.
 #pragma once
@@ -51,6 +51,14 @@ bool take_session_end(std::string* why);
 
 // True while this client is running in native-visitor tunnel mode.
 bool active();
+// Game thread. Whether a message of the game would be queued now, and the last one that was: the game's own senders do not say.
+struct Sent {
+    uint64_t total = 0;   // counts every queued message, never starts again
+    uint64_t epoch = 0;
+    uint32_t seq = 0;
+};
+bool can_send();
+Sent last_sent();
 // True on the game thread only while dispatching an inbound server response.
 bool dispatching();
 

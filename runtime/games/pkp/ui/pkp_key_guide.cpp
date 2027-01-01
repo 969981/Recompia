@@ -20,13 +20,13 @@ constexpr uint64_t kFillSet = M(0xfc11c0);          // entry: (widget, set id): 
 constexpr uint64_t kLayoutGuides = M(0xfc0880);     // entry: (widget): places one part per entry
 constexpr uint64_t kPartFilled = M(0xfc1d94);       // inline: a part has its icon and text (x19 part, x21 row, w20 text slot, [x29 + 0x38] widget)
 constexpr uint64_t kSetIcon = M(0xb60b54);          // (part + 0x30, slot, action, 0, 0): a part's button icon
-constexpr uint64_t kSetTable = V300(0x1218ull, 0x1048ull);          // data table: key guide sets, up to six key guide ids (u16) per row (record at [row + 8])
-constexpr uint64_t kGuideTable = V300(0x1220ull, 0x1050ull);        // data table: key guides (a row's record: record())
+constexpr uint64_t kSetTable = 0x1218ull;          // data table: key guide sets, up to six key guide ids (u16) per row (record at [row + 8])
+constexpr uint64_t kGuideTable = 0x1220ull;        // data table: key guides (a row's record: record())
 constexpr uint64_t kWidgetState = 0x90;          // i32: 1 or 2 while shown, 4 while it hides, 0 hidden
 constexpr uint64_t kWidgetEntries = 0xb0, kWidgetCount = 0xb8, kEntrySize = 0x360;
 constexpr uint64_t kWidgetSet = 0xf0;            // u8: set id while laying out a set from kFillSet; 0 for per-guide additions
 constexpr uint32_t kIconSlot = 3;
-constexpr int kMaxClients = 8;                   // title, sort, craft, save now, touch map, touch guide, prompt scale: room for one more
+constexpr int kMaxClients = 10;                  // title, sort, craft, save now, touch map, touch guide, prompt scale, two of the headset: room for one more
 constexpr int kMaxWidgets = 4;                   // one widget per player
 
 using guest::ok;
@@ -189,6 +189,14 @@ bool shows(uint64_t widget, uint32_t set) {
 }
 
 void take_set(::Ctx* c, uint64_t widget, uint32_t set) { guest::call(c, g.base + kFillSet, widget, set); }
+
+int button_of(uint16_t act) {
+    const uint64_t im = rd<uint64_t>(g.base + layout::kInputMgr);
+    if (!im || !guest::ok(im + layout::kActionButtons, 16)) return -1;
+    const uint64_t b = rd<uint64_t>(im + layout::kActionButtons), e = rd<uint64_t>(im + layout::kActionButtons + 8);
+    if (!b || e < b || act >= (e - b) / 4 || !guest::ok(b + act * 4ull, 4)) return -1;
+    return rd<uint8_t>(b + act * 4ull);
+}
 
 void set_icon(::Ctx* c, const Part& p, uint16_t action) {
     guest::call(c, g.base + kSetIcon, p.part + 0x30, kIconSlot, action, 0, 0, call_sp(c));

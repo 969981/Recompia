@@ -206,20 +206,32 @@ int spirv_limit_count(const std::vector<uint32_t>& in, const SpvCountLimit& limi
 // Compute variants (nvn_spirv_compute.cpp, game::ComputeVariant). spirv_retile: the workgroup made tx x ty when the module derives its
 // cell only as WorkgroupId * LocalSize + LocalInvocationId (x and y), with no other built-in, shared memory, barrier or subgroup
 // operation; *fx / *fy are the factors the dispatch's group counts grow by. spirv_vote_all_false: the module's one OpGroupNonUniformAll
-// becomes false (valid only where the caller knows the vote never holds for two lanes). Both: false and `out` untouched when the module
-// is not of that shape.
+// becomes false (valid only where the caller knows the vote never holds for two lanes). spirv_atomic_nonzero_guard: wraps relaxed global
+// Uniform/StorageBuffer 32-bit OpAtomicIAdd whose result is unused (or written only to a dead Function variable) in `if (val != 0)`,
+// bit-exact and avoiding redundant global atomic traffic when the addend is zero. False and `out` untouched when not of that shape.
 bool spirv_retile(const std::vector<uint32_t>& in, uint32_t tx, uint32_t ty, std::vector<uint32_t>& out, uint32_t* fx, uint32_t* fy);
 bool spirv_vote_all_false(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+bool spirv_atomic_nonzero_guard(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 
 // Uniform block reads at a computed offset (nvn_spirv_ubo_vec4.cpp). A vertex module's data[b >> 4][(b >> 2) & 3] gets its component as a
 // constant where the arithmetic proves it, and the words of one vec4 read in one block become one vec4 load: same values, fewer loads and no
 // selection at run time. `reads` gets the reads changed. False (out untouched) for another stage or a module without such a read.
 bool spirv_ubo_whole_vec4(const std::vector<uint32_t>& in, std::vector<uint32_t>& out, int* reads = nullptr);
 
+// Uniform block reads at a computed row held inside the block (nvn_spirv_ubo_bounds.cpp): in a vertex module, a row past the end of the
+// block's array gives 0 instead of whatever memory holds. `reads` gets the reads guarded. False (out untouched) for another stage or a
+// module without such a read.
+bool spirv_ubo_bounds(const std::vector<uint32_t>& in, std::vector<uint32_t>& out, int* reads = nullptr);
+
 // Two nested dispatch loops taken out (nvn_spirv_unloop.cpp): a vertex module whose two loops only pick one of three paths through three
 // local bool flags becomes plain selections, with the same values and side effects. False (out untouched) for another stage or a module
 // where any part of that is not proven.
 bool spirv_unloop_two_stage(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+
+// Vertex shader passes for Adreno (nvn_spirv_vs_gbuf.cpp): fuses branch diamonds as prep, collapses reciprocal integer division chains,
+// and widens 8/16-byte aligned uniform block reads into whole vec4 loads. Commits only when division collapse or UBO widening fires,
+// leaving diamond-only modules untouched. False (out untouched) for another stage or when neither pass fires.
+bool spirv_vs_gbuf_passes(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 
 // The translator's texelFetch and textureSize helpers without the render scale (nvn_spirv_unscaled.cpp), for draws whose texture scales are all 1:
 // the same results, and the driver drops the scale's load and the scaled paths. False (out untouched) when the module has no such helper.
@@ -238,5 +250,9 @@ bool spirv_frag_shadow_loops(const std::vector<uint32_t>& in, std::vector<uint32
 bool spirv_frag_ubo_groups(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 // All of them in order (nvn_spirv_frag_passes.cpp). They depend on the words only, so the key file's stand-in shaders get the same module.
 bool spirv_frag_passes(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+
+// A picture as large as the target, read at the place of the pixel being drawn through one scale for both sides (the lights in the lighting,
+// the depth in a decal): the pixel itself, right for a scene part of any shape (nvn_spirv_frag_part.cpp). False (out untouched): no such read.
+bool spirv_own_pixel(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 
 }  // namespace nxrt::nvn::be::gpu

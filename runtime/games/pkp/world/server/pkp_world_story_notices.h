@@ -28,6 +28,11 @@ void broke(unsigned slot, uint8_t move, uint16_t object);
 void town_event_over(unsigned slot, uint32_t event, bool whole);
 // A player's action asks for this scene, and it is not queued yet.
 bool scene_waits(uint32_t scene);
+#if NXRT_TESTTOOLS
+// Test bridge: queues a scene, or an event with the number of its callback, by the game's own call. False while the queue is full.
+bool stage_scene(::Ctx* c, uint32_t scene);
+bool stage_event(::Ctx* c, uint32_t event, uint32_t callback);
+#endif
 void game_frame(::Ctx* c, bool stage_up);
 
 }  // namespace nxrt::games::pkp::world::server::story_notices

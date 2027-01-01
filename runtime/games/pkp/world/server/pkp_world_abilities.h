@@ -18,5 +18,9 @@ void stop();
 // A line for the console.
 std::string command(const std::string& arg);
 void game_frame(::Ctx* c, bool stage_up);
+// Game thread, with a stage up: the game's own move learn, for the whole world. It sets the learned bit and fills the wheel. `event`: it also
+// queues its "learned a move" event, for the player the story has to do with (story_players).
+enum class Learn { Learned, Known, Failed };
+Learn learn(::Ctx* c, unsigned move, bool event);
 
 }  // namespace nxrt::games::pkp::world::server::abilities

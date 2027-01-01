@@ -39,8 +39,8 @@ static_assert((L::kFeatherEnoughCounted != 0) == (L::kFeatherFewCounted != 0) &&
               "all four feather bag hooks must be set together");
 constexpr std::array kSites{
     Site{L::kQuestBagCounted, 0, 31, 0x18, "quest"},
-    Site{L::kUniqueBagCounted, 0, 31, V300(0x38, 0x28), "unique request"},
-    Site{L::kUniqueSecondCounted, 0, 31, V300(0x38, 0x28), "unique request, second item"},
+    Site{L::kUniqueBagCounted, 0, 31, 0x38, "unique request"},
+    Site{L::kUniqueSecondCounted, 0, 31, 0x38, "unique request, second item"},
     Site{L::kGeneralBagCounted, 0, 31, 0x18, "ordinary request"},
     Site{L::kStoryBagCounted, 0, 31, 0x18, "story"},
     Site{L::kStoryStoreBagCounted, 0, 19, 8, "story (bag and stores)"},

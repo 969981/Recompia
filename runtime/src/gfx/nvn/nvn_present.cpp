@@ -15,12 +15,15 @@
 #include "nxrt/present_timing.h"
 #include "extras/output_pass.h"
 #include "extras/dlssg.h"
+#include "extras/framegen.h"
+#include "extras/stereo.h"
 #include "nxrt/frame_limiter.h"
 #include "nxrt/gauge.h"
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/log.h"
 #include "nvn_gpu_internal.h"
+#include "nvn_shaders_internal.h"
 
 namespace nxrt::nvn::be::gpu {
 
@@ -74,6 +77,7 @@ void present_on_render_thread(Window* w, int index, bool again) {
     Texture* t = w->textures[index].get();
     if (!t) return;
     if (!again) counters().presents.fetch_add(1, std::memory_order_relaxed);
+    if (!again && shader_files::quick_live()) shader_files::quick_present();
     ft::split_frame(counters().presents.load(std::memory_order_relaxed));
     // the freeze watchdog counts presented frames (and the test runner its frames); a frame shown again while the game waits on the player counts too
     { NXFT("present.frame_tick"); diag_frame_tick(); }
@@ -113,6 +117,15 @@ void present_on_render_thread(Window* w, int index, bool again) {
     f.cb = fi.cmd;
     f.serial = current_serial();
     VkImageView src = VK_NULL_HANDLE;
+    // frame generation: the picture's transitions and framegen::picture() go into the early command buffer (submitted ahead
+    // of fi.cmd, its end is what the generated frame waits for); the output pass after them stays in fi.cmd. Null: all in fi.cmd
+    const bool fg = extras::framegen::wanted();
+    // paused by its GPU guard (frame_pacer.h): none of frame generation's per-frame work (picture copy, early command buffer, the output
+    // pass it needs, the generated picture), real frames as with it off. FIFO and the panel at twice the cap stay: switching the panel
+    // mode at every guard step would make the display rate flicker
+    const bool fg_live = fg && !extras::framegen::paused();
+    const VkCommandBuffer early = fg_live && !again ? rend->early_cmd() : VK_NULL_HANDLE;
+    if (early) f.cb = early;
     {
         NXFT("present.transition");
         tex_transition(t, f, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -152,9 +165,18 @@ void present_on_render_thread(Window* w, int index, bool again) {
     // size: the temporal pass has rebuilt the scene at the render size, and the rest of the way should not be a plain bilinear stretch.
     const bool fsr1_out = extras::upscale_mode() == extras::UpscaleMode::Fsr1 ||
                           (extras::upscale_temporal() && (fi.extent.width > e.width || fi.extent.height > e.height));
-    if (op && (extras::dlssg::ready() || hs.scene_hdr || hs.output != extras::OutputKind::Sdr8 || fsr1_out ||
+    // frame generation (extras/framegen.h): its own copy of the real picture, HUD and all, before the output pass reads it
+    if (fg_live && !again) {
+        tex_transition(t, f, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        extras::framegen::picture(device(), f.cb, tex_image(t), tex_present_format(t), e);
+        tex_transition(t, f, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+    f.cb = fi.cmd;
+    extras::OutputParams prm;
+    const bool hud_layer = extras::stereo::active() && extras::stereo::apart();   // the 2D alone: the output pass knows no alpha
+    pp->set_hud_layer(hud_layer);
+    if (op && !hud_layer && (fg_live || extras::dlssg::ready() || hs.scene_hdr || hs.output != extras::OutputKind::Sdr8 || fsr1_out ||
                extras::upscale_mode() == extras::UpscaleMode::Nis || pic.active || cm_on)) {
-        extras::OutputParams prm;
         prm.src = src;
         prm.src_extent = VkExtent2D{e.width, e.height};
         for (int i = 0; i < 4; ++i) prm.crop[i] = crop[i];
@@ -177,9 +199,11 @@ void present_on_render_thread(Window* w, int index, bool again) {
         if (cm_on) std::copy(std::begin(cm), std::end(cm), prm.cm);
         if (extras::dlssg::ready()) extras::dlssg::prepare(device(), fi.cmd, tex_image(t), rend->format(), fi.extent, prm, again);
         op->record(fi.cmd, fi.view, rend->format(), fi.extent, prm);
+        if (fg_live) extras::framegen::generate(device(), *rend, prm, again);   // the same output pass on the generated picture
     } else {
         pp->record(fi.cmd, fi.view, fi.extent, src, VkExtent2D{e.width, e.height}, crop, keep_aspect());
     }
+    if (fg && !fg_live) extras::framegen::paused_frame(device(), *rend, fi.frame_number + 1, again);   // the guard still judges the frame
     // the frame's own submissions go first: in the present's submission ([nvn] submit_batch = frame), or on their own before it
     static thread_local std::vector<VkCommandBuffer> cmds;
     gfx::Renderer::SubmitPrefix pre;

@@ -24,7 +24,7 @@ your own, port forwarding and every detail are in the [full multiplayer page](mu
 
 There are no room codes and no addresses to type any more. Every room shows up in the game's own list.
 
-1. Everyone opens the launcher, goes to **Link Play** and picks **Internet**.
+1. Everyone opens Recompia in the launcher, switches to **Co-op**, presses **Link Play** and picks **Internet**.
 2. Everyone presses **Play**.
 3. In the game, everyone goes to the PC in their first house, then **Link Play**, then **Local connection**.
 4. The host picks **Invite Others to Visit**.
@@ -49,7 +49,7 @@ Say **no** and anyone who sees the room can visit.
 
 For players on the same Wi-Fi or home network. Nothing leaves your network.
 
-1. Everyone opens **Link Play** in the launcher and picks **Same network** (it is the default).
+1. Everyone opens Recompia in the launcher, switches to **Co-op**, presses **Link Play** and picks **Same network** (it is the default).
 2. Everyone presses **Play** and goes to the PC, **Link Play**, **Local connection** in the game.
 3. The host picks **Invite Others to Visit**; the visitors pick **Visit a Friend** and choose the host.
 
@@ -82,7 +82,7 @@ On the launcher's Link Play page, under **Same for everyone**:
 
 It is experimental and off by default. Every player in the session needs the same setting, or the host is not listed.
 
-To play the story together, use **Recompia: Co-op** (the **Co-op** tab at the top of the launcher's sidebar) instead: it is separate from Link Play and uses co-op saves of its own.
+To play the story together, make or join a [co-op world](world-servers.md) instead (**Co-op** on Recompia's page). It is separate from Link Play and has saves of its own.
 
 Changes on the Link Play page apply the next time the game starts.
 
@@ -90,9 +90,9 @@ Changes on the Link Play page apply the next time the game starts.
 
 **The host's room is not in the list**
 
-- Is everyone on the same release? Check **Settings > About** in the launcher.
+- Is everyone on the same release? The version is at the top of Recompia's page in the launcher.
 - Did everyone pick the same choice at the top of the Link Play page (**Internet** for all, or **Same network** for all)?
-- Are the two **Same for everyone** options the same for everyone?
+- Is **Visitors can build everywhere** the same for everyone?
 - Does everyone have the same gameplay mods?
 - Did the host already pick **Invite Others to Visit**? There is no room to list before that.
 - Did you change something on the Link Play page while the game was running? Close the game and start it again.

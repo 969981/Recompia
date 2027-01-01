@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher on a headset (MainActivity): the texts that say "phone" elsewhere. Machine translation -->
+    <string name="ui_tagline">ご自身のゲームのコピーを、このヘッドセットでネイティブに動くように作り直します。</string>
+    <string name="ui_welcome_body">Recompiaは、ご自身のゲームのコピーを、このヘッドセットでネイティブに動くプログラムに変換します。ゲームは、お持ちのファイルからこのヘッドセット上でビルドされます。</string>
+    <string name="ui_welcome_no_download">Recompiaがゲームデータをダウンロードすることは一切なく、ゲームファイルも含まれていません。すべてこのヘッドセットの中だけで行われます。</string>
+    <string name="ui_welcome_time">ヘッドセットでのビルドには長い時間がかかります。充電器につないだまま、涼しい場所に置いてください。</string>
+    <string name="ui_dump_found">このヘッドセットで見つかったもの</string>
+    <string name="ui_dump_in_place">今の場所のまま使います。ファイルは移動しないので、このヘッドセットの容量を %1$s 節約できます。</string>
+    <string name="ui_build_body">お持ちのファイルから、このヘッドセット上でゲームをビルドします。完了した作業は保持されるので、ビルドが止まっても続きから再開します。</string>
+    <string name="ui_build_tune_sub">fpsが約3〜5%向上します。ゲームはこのヘッドセットでのみ動作するようになります。ビルド時間は増えません。</string>
+    <string name="ui_pgo_session_body">テスト版のビルドが終わりました。次にゲームが起動し、動き方を学習するために、セーブのコピーを使って約10〜20分間自動でプレイします。ヘッドセットは充電器につないだまま、触らないでください。ゲームは自動で終了します。そのあとここに戻って、ビルドを続けてください。</string>
+    <string name="ui_build_long">ヘッドセットでは、この工程にいちばん時間がかかります。</string>
+    <string name="ui_shaders_needed">ゲームにはシェーダーキャッシュも必要です。このヘッドセットで変換するか、PCにインストールしたRecompiaからインポートしてください。</string>
+    <string name="ui_shaders_no_setup">このヘッドセットのシェーダーキャッシュにはsetup.jsonがありません。PC版からもう一度インポートするか、ここで確認してください。キャッシュ内のすべてのシェーダーを一覧と照合し、不足がなければ使用可能として記録します。</string>
+    <string name="ui_shaders_check_short">シェーダーの一覧には、ゲームのシェーダーブロック%2$d個のうち%1$d個しかなく、キャッシュは不完全です。PC版からもう一度インポートするか、このヘッドセットで変換してください。</string>
+    <string name="ui_help_6">PCでビルドしたAndroid用ゲームライブラリ（libpkpgame.so）は、ヘッドセットの Recompia/build に置きます（/sdcard/Recompia/build/libpkpgame.so）。「ビルド」のステップがそこで見つけて確認し、使用するかどうかを尋ねます。</string>
+    <string name="ui_heap_file_short">このヘッドセットでは、空きストレージの約%1$d GBをゲームの追加メモリとして使いますが、今の空きはそれより少なくなっています。ゲームはそれなしで起動し、安定性が下がることがあります。最良の結果を得るには、空き容量を増やしてください。</string>
+    <string name="ui_defaults_cautious">このヘッドセットの初期設定は控えめです。快適に動くなら、設定で解像度を上げてください。</string>
+    <string name="ui_gpu_what">Mesa TurnipなどのカスタムVulkanドライバーを使うと、Adreno GPUでゲームが正しく、多くの場合より速く描画されます。Adreno GPUでは、ヘッドセット標準のドライバーだと画面が真っ黒になることがあります。</string>
+    <string name="ui_gpu_not_adreno">カスタムドライバーはQualcomm Adreno GPU用です。このヘッドセットのGPUは異なるため、ゲームはヘッドセット標準のドライバーを使います。</string>
+    <string name="ui_gpu_recommend">このヘッドセットでは必要です。標準のドライバーではゲーム画面が真っ黒になります。対応ドライバーはMesa Turnipです。</string>
+    <string name="ui_gpu_err_arch">%1$s はこのヘッドセット用にビルドされていません（64ビットArmが必要です）。</string>
+    <string name="ui_gpu_skip_text">このヘッドセットでは、標準のドライバーだとゲーム画面が真っ黒になります。ドライバーは、あとで「設定 &gt; GPUドライバー」からインストールできます。</string>
+    <string name="ui_gpu_home_missing">カスタムGPUドライバーがありません。このヘッドセット標準のドライバーではゲーム画面が真っ黒になります。</string>
+    <string name="ui_shaders_translate">このヘッドセットで変換</string>
+    <string name="ui_gpu_fell_back">GPUドライバーを読み込めなかったため、ヘッドセット標準のドライバーが使われました: %1$s</string>
+    <string name="ui_help_title">ゲームファイルをヘッドセットに入れる方法</string>
+    <string name="ui_help_detail">ご自身のダンプをこのヘッドセットにコピー</string>
+    <string name="ui_help_2">ゲームファイルに約7.3 GB、ゲームのビルド中に2.6 GB（完了後も0.6 GB）、シェーダーに6.6 GBが必要です。ヘッドセットでシェーダーをビルドするには、開始時に12 GBの空き容量が必要です。</string>
+    <string name="ui_help_3_title">フォルダーをヘッドセットにコピーする</string>
+    <string name="ui_help_3">ヘッドセットをUSBケーブルでPCにつなぎ、ヘッドセットで「ファイル転送」を選び、フォルダーごとヘッドセットの Download フォルダーにコピーします。microSDカードやUSBメモリも使えます。バイナリモードでコピーしてください。FTPのテキストモードでコピーすると、ファイルが破損します。</string>
+    <string name="ui_help_4">Download の中、またはヘッドセットのストレージの最上位にあるフォルダーは、「ゲームファイル」の「このヘッドセットで見つかったもの」に表示されます。表示されない場合は「フォルダーを選択」を押して選んでください。ファイルは今の場所のまま読み取られ、コピーはされません。</string>
+    <string name="ui_help_5">PCにインストールしたRecompiaにはshader_cacheフォルダーがあります。ヘッドセットの Recompia/shader_cache（/sdcard/Recompia/shader_cache）に、中のcorpusフォルダーを除いてコピーしてください。Recompiaがそこで見つけて確認するので、ヘッドセットでの長いシェーダー変換を省けます。</string>
+    <string name="ui_storage_where">このヘッドセット</string>
+    <string name="ui_storage_shaders_detail">プレイに必要です。削除したあとは、このヘッドセットでもう一度変換するか、PCからインポートしてください。</string>
+    <string name="ui_confirm_shaders">シェーダーキャッシュが削除されます。ゲームを正しく表示するには、このヘッドセットで変換するか、もう一度インポートする必要があります。セーブとゲームファイルは残ります。</string>
+</resources>

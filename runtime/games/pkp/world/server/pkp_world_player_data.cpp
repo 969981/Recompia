@@ -27,12 +27,14 @@ constexpr const char* kHead = "recompia-world-player-data 2", *kOldHead = "recom
 struct Data {
     std::optional<uint16_t> pp;   // empty: this player's game never had a balance yet
     std::optional<uint16_t> held_pp, saved_pp;   // the balance that belongs to the world save on disk: the only one in the file (hold, keep)
+    std::vector<uint8_t> meal, held_meal, saved_meal;   // the meal block, the same three moments; empty: the player never reported one
 };
 struct Seat {
     std::string uuid, name, who;   // name: the join name (the game's m_PlayerName in the acting scope); who: the log label
     bool pp_seeded = false;        // true once stored/initial PP was queued for this seating
     bool send_pp = false;          // true only on join, travel resend, or refused-update correction
     bool sync_body_pp = false;     // true when the host body's PP mirror should be updated to match Data::pp
+    bool send_meal = false;        // the stored meal block goes with the next points: on join and travel only, never with a correction
 };
 
 std::mutex g_mu;
@@ -44,12 +46,28 @@ uint64_t g_writes = 0;
 
 std::string path() { return save_files::u8(save_files::save_dir() / "world-server" / "player-data.txt"); }
 
+std::string hex(const std::vector<uint8_t>& bytes) {
+    std::string s;
+    for (const uint8_t b : bytes) s += {"0123456789abcdef"[b >> 4], "0123456789abcdef"[b & 15]};
+    return s;
+}
+// The meal block from its column; empty when the text is not one.
+std::vector<uint8_t> meal_from(const std::string& text) {
+    std::vector<uint8_t> bytes(proto::kMealBytes);
+    if (text.size() != 2 * bytes.size()) return {};
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        const auto [ptr, ec] = std::from_chars(text.data() + 2 * i, text.data() + 2 * i + 2, bytes[i], 16);
+        if (ec != std::errc{} || ptr != text.data() + 2 * i + 2) return {};
+    }
+    return bytes;
+}
+
 void write_locked(double now_s, bool force, const char* why) {
     if (!g_dirty || (!force && now_s - g_flushed_s < kFlushSeconds)) return;
     std::ostringstream o;
     o << kHead << '\n';
     for (const auto& [uuid, d] : g_data)
-        if (d.saved_pp) o << uuid << '\t' << *d.saved_pp << '\n';
+        if (d.saved_pp) o << uuid << '\t' << *d.saved_pp << (d.saved_meal.empty() ? "" : "\t" + hex(d.saved_meal)) << '\n';
     std::string err;
     const std::string p = path();
     g_flushed_s = now_s;
@@ -104,6 +122,7 @@ void load() {
         const auto [ptr, ec] = std::from_chars(v[at].data(), end, pp);
         if (ec == std::errc{} && ptr == end) d.pp = d.saved_pp = pp, ++balances;
         else ++bad;
+        if (!old && v.size() > 2 && (d.meal = d.saved_meal = meal_from(v[2])).empty()) ++bad;
     }
     g_dirty = old;   // written again in today's format
     NXLOG_I(kTag, "player data: %zu players from %s, %zu with ability points%s", g_data.size(), p.c_str(), balances, bad ? ", some lines skipped" : "");
@@ -114,7 +133,7 @@ void seat(unsigned slot, const std::string& uuid, const std::string& name_, cons
     if (slot >= players::kSlots) return;
     std::lock_guard<std::mutex> lk(g_mu);
     const Data& d = g_data[uuid];
-    g_seats[slot] = {uuid, name_, who_, d.pp.has_value(), d.pp.has_value(), d.pp.has_value()};
+    g_seats[slot] = {uuid, name_, who_, d.pp.has_value(), d.pp.has_value(), d.pp.has_value(), !d.meal.empty()};
     NXLOG_I(kTag, "player data: %s seated in slot %u: ability points %s", who_.c_str(), slot, d.pp ? std::to_string(*d.pp).c_str() : "not recorded yet");
 }
 
@@ -138,6 +157,7 @@ void resend(unsigned slot) {
     if (g_seats[slot].uuid.empty() || !g_data[g_seats[slot].uuid].pp) return;
     g_seats[slot].send_pp = true;
     g_seats[slot].sync_body_pp = true;
+    g_seats[slot].send_meal = !g_data[g_seats[slot].uuid].meal.empty();
 }
 
 void sync_pp(::Ctx* c, uint64_t base, bool up) {
@@ -169,7 +189,7 @@ void sync_pp(::Ctx* c, uint64_t base, bool up) {
                 s.send_pp = true;
                 s.sync_body_pp = true;
             }
-            if (s.sync_body_pp && d.pp) mirror_pp = *d.pp;
+            if (slot && s.sync_body_pp && d.pp) mirror_pp = *d.pp;
         }
         if (!mirror_pp) continue;
         const auto body = bodies::applied_body(slot, owner);
@@ -203,6 +223,15 @@ bool update_pp(unsigned slot, int32_t pp, std::string* why) {
     return true;
 }
 
+void update_meal(unsigned slot, std::vector<uint8_t> meal) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (slot >= players::kSlots || g_seats[slot].uuid.empty() || meal.size() != proto::kMealBytes) return;
+    Data& d = g_data[g_seats[slot].uuid];
+    const unsigned had = proto::meal_moves_on(d.meal), has = proto::meal_moves_on(meal);
+    if (had != has) NXLOG_I(kTag, "player data: slot %u meal strength kept (%u on)", slot, has);
+    d.meal = std::move(meal);
+}
+
 void grant_pp(unsigned slot, uint32_t more) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (slot >= players::kSlots || g_seats[slot].uuid.empty()) return;
@@ -215,7 +244,7 @@ void grant_pp(unsigned slot, uint32_t more) {
 
 void hold() {
     std::lock_guard<std::mutex> lk(g_mu);
-    for (auto& [uuid, d] : g_data) d.held_pp = d.pp;
+    for (auto& [uuid, d] : g_data) d.held_pp = d.pp, d.held_meal = d.meal;
 }
 
 void keep(uint32_t save) {
@@ -223,7 +252,8 @@ void keep(uint32_t save) {
     size_t changed = 0;
     for (auto& [uuid, d] : g_data) {
         if (!d.held_pp) continue;
-        changed += d.saved_pp != d.held_pp;
+        changed += d.saved_pp != d.held_pp || d.saved_meal != d.held_meal;
+        d.saved_meal = std::move(d.held_meal);
         d.saved_pp = d.held_pp;
         d.held_pp.reset();
     }
@@ -236,6 +266,12 @@ void game_frame(double now_s) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_now_s = now_s;
     write_locked(now_s, false, "tried again");
+}
+
+std::optional<uint16_t> pp_for(const std::string& uuid) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    const auto it = g_data.find(uuid);
+    return it == g_data.end() ? std::nullopt : it->second.pp;
 }
 
 bool seated(unsigned slot) {
@@ -268,7 +304,13 @@ std::vector<Send> take() {
         const auto& pp = g_data[seat.uuid].pp;
         if (!pp) continue;
         seat.send_pp = false;
-        v.push_back({s, {*pp}});
+        std::vector<uint8_t> meal;
+        if (seat.send_meal) {
+            meal = g_data[seat.uuid].meal;
+            seat.send_meal = false;
+            NXLOG_I(kTag, "player data: slot %u gets its meal's strength back (%u on)", s, proto::meal_moves_on(meal));
+        }
+        v.push_back({s, {*pp, std::move(meal)}});
     }
     return v;
 }

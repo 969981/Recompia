@@ -1,6 +1,6 @@
 {
   "file": "controls.ini",
-  "section_scopes": {"meta": "file", "mouse": "player", "tweaks": "player", "pad": "player", "padmap": "player", "timing": "player", "display": "pc", "audio": "pc", "hdr": "pc", "upscale": "pc", "latency": "pc", "picture": "pc", "prompts": "player", "fps": "pc", "quit": "player", "overlay": "player", "switch": "player", "bindings.*": "player"},
+  "section_scopes": {"meta": "file", "mouse": "player", "tweaks": "player", "pad": "player", "padmap": "player", "timing": "player", "display": "pc", "audio": "pc", "hdr": "pc", "upscale": "pc", "latency": "pc", "picture": "pc", "prompts": "player", "fps": "pc", "quit": "player", "overlay": "player", "report": "player", "switch": "player", "bindings.*": "player"},
   "sections": [
     {"name": "meta", "keys": [
         {"key": "defaults_rev", "type": "int", "default": "8", "min": 0, "max": 1000, "scope": "file", "doc": "The factory-defaults revision the file was written with (the game writes it; a file without it counts as 0). An older file gets the newer factory bindings and values at the next start."},
@@ -88,7 +88,8 @@
     {"name": "upscale", "keys": [
         {"key": "mode", "type": "choice", "default": "off", "choices": ["off", "fsr1", "fsr3", "dlss", "xess", "nis", "dlaa", "nearest", "sgsr2"], "overridden_by": {"ini": "upscale.mode", "env": "NXRT_UPSCALE_MODE"}, "scope": "pc", "doc": "Upscaler; spatial is read as fsr1, and a mode this build does not have reads as off."},
         {"key": "aa", "type": "choice", "default": "off", "choices": ["off", "smaa_low", "smaa_medium", "smaa_high", "smaa_ultra"], "overridden_by": {"ini": "upscale.aa", "env": "NXRT_UPSCALE_AA"}, "scope": "pc", "doc": "Anti-aliasing of the 3D scene: SMAA on the HDR scene before the tone map (the HUD and the menus are not filtered)."},
-        {"key": "frame_generation", "type": "choice", "default": "off", "choices": ["off", "2x", "3x"], "scope": "pc", "doc": "NVIDIA DLSS Frame Generation with DLSS or DLAA (restart). 3x falls back to 2x on GPUs without multi-frame support."},
+        {"key": "frame_generation", "type": "choice", "default": "off", "choices": ["off", "2x", "3x"], "scope": "pc", "doc": "NVIDIA DLSS Frame Generation with DLSS or DLAA (restart). 3x falls back to 2x on GPUs without multi-frame support. On a phone (Experimental, restart): our frame generation, one picture between every two real frames, moved along the camera motion over the scene depth, with the HUD kept still (3x counts as 2x). Vsync (FIFO) is used while on and the panel is asked for twice the frame limit. See Frame generation on phones below."},
+        {"key": "frame_generation_smooth", "type": "bool", "default": "0", "scope": "pc", "doc": "Phones, with frame_generation on (restart): 1 (Smooth) makes the picture halfway between the last two real frames and shows it before the newer one: cleaner edges, each real frame shown about half a frame later. 0 (Fast) moves the newest real frame ahead: no added delay."},
         {"key": "quality", "type": "choice", "default": "quality", "choices": ["native", "quality", "balanced", "performance", "ultra_performance", "custom"], "overridden_by": {"ini": "upscale.quality", "env": "NXRT_UPSCALE_QUALITY"}, "scope": "pc", "doc": "The temporal modes' render scale preset."},
         {"key": "sharpness", "type": "real", "default": "0.8", "min": 0, "max": 1, "overridden_by": {"ini": "upscale.sharpness", "env": "NXRT_UPSCALE_SHARPNESS"}, "scope": "pc", "doc": "Sharpening (1 = sharpest)."},
         {"key": "skip_game_fxaa", "type": "choice", "default": "auto", "choices": ["off", "auto", "on"], "overridden_by": {"ini": "upscale.skip_game_fxaa", "env": "NXRT_UPSCALE_SKIP_GAME_FXAA"}, "scope": "pc", "doc": "The game's own FXAA before the upscale: auto skips it under a temporal upscaler (FSR 3, DLSS, DLAA, SGSR 2), on skips it in every mode (a sharper picture; without a temporal upscaler edges look more jagged), off keeps it."},
@@ -125,6 +126,9 @@
     ]},
     {"name": "overlay", "keys": [
         {"key": "pad", "type": "pad_combo", "default": "left_stick+right_stick", "scope": "player", "doc": "Pad buttons held together (left_stick+right_stick) that open and close the F1 menu; none = off. One equal to [quit] pad is ignored."}
+    ]},
+    {"name": "report", "keys": [
+        {"key": "key", "type": "key", "default": "F1", "scope": "player", "doc": "The keyboard key that opens Report a bug; none = off. When it also opens the settings, a second press goes on to them. Without a launcher that can send reports it does nothing."}
     ]}
   ],
   "retired": [

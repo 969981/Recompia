@@ -71,9 +71,9 @@ uint16_t own_player() {
     return a ? guest::rd<uint16_t>(a + L::kPlayerActorId) : 0;
 }
 
-bool player_here(unsigned slot) { return slot > 0 && slot < players::kSlots && story_players::here(slot) && players::in_slot(g_base, slot); }
+bool player_here(unsigned slot) { return slot < players::kSlots && story_players::here(slot) && players::in_slot(g_base, slot); }
 bool leads(uint16_t leader) {
-    for (unsigned slot = 1; slot < players::kSlots; ++slot)
+    for (unsigned slot = 0; slot < players::kSlots; ++slot)
         if (leader == party::actor_of_member(slot)) return player_here(slot);
     return false;
 }
@@ -305,7 +305,7 @@ int player_of(::Ctx* c, uint16_t data) {
         const uint64_t block = party::block_of(c, g_base, npc);
         if (!block || data_of(block) != data) continue;
         const uint16_t leader = guest::rd<uint16_t>(block + L::kFollowLeader);
-        for (unsigned slot = 1; slot < players::kSlots; ++slot)
+        for (unsigned slot = 0; slot < players::kSlots; ++slot)
             if (leader == party::actor_of_member(slot) && player_here(slot)) return static_cast<int>(slot);
     }
     return -1;

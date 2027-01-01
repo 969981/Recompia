@@ -118,10 +118,11 @@ bool Overlay::Impl::kb_poll() {
     kb_keys = !kb_steam_want;
     if (now_id) {
         kb_req = std::move(r);
-        for (std::string* t : {&kb_req.title, &kb_req.header, &kb_req.sub, &kb_req.guide, &kb_req.ok_text}) *t = fold_punct(*t);
+        for (std::string* t : {&kb_req.title, &kb_req.header, &kb_req.sub, &kb_req.guide, &kb_req.ok_text, &kb_req.check}) *t = fold_punct(*t);
         kb_text = utf8_to_u32(kb_req.initial);
         if (kb_req.max_len && kb_text.size() > kb_req.max_len) kb_text.resize(kb_req.max_len);
         kb_caret = kb_text.size();
+        kb_check = false;
         kb_shift = 0;
         kb_row = 1;
         kb_unit = 0;
@@ -141,7 +142,7 @@ bool Overlay::Impl::kb_finish(bool ok) {
     kb_id = 0;
     kb_open = false;
     NXLOG_I(kTag, "on-screen keyboard: question %llu %s", static_cast<unsigned long long>(id), ok ? "answered" : "cancelled");
-    services::swkbdui::answer(id, ok, ok ? u32_to_utf8(kb_text) : std::string());
+    services::swkbdui::answer(id, ok, ok ? u32_to_utf8(kb_text) : std::string(), kb_check);
     kb_steam_close();
     kb_steam_want = false;
     return true;
@@ -201,6 +202,7 @@ bool Overlay::Impl::kb_key_event(const input::Event& e) {
                 case SDL_SCANCODE_RIGHT: if (kb_caret < kb_text.size()) ++kb_caret; break;
                 case SDL_SCANCODE_HOME: kb_caret = 0; break;
                 case SDL_SCANCODE_END: kb_caret = kb_text.size(); break;
+                case SDL_SCANCODE_TAB: if (!rep && !kb_req.check.empty()) kb_check = !kb_check; break;
                 case SDL_SCANCODE_V:
                     if (e.mods & SDL_KMOD_CTRL) {
                         if (char* clip = SDL_GetClipboardText()) {
@@ -218,6 +220,14 @@ bool Overlay::Impl::kb_key_event(const input::Event& e) {
         clear_imgui_input(imgui);
     }
     return true;
+}
+
+void Overlay::Impl::cover_keyboard_text() {
+    std::lock_guard<std::mutex> lk(kb_mu);
+    if (!kb_id) return;
+    std::u32string text = kb_text;
+    for (const std::string* t : {&kb_req.title, &kb_req.header, &kb_req.sub, &kb_req.guide, &kb_req.ok_text, &kb_req.check}) text += utf8_to_u32(*t);
+    system_fonts.cover(text);
 }
 
 void Overlay::Impl::draw_keyboard(double now_s) {
@@ -263,6 +273,7 @@ void Overlay::Impl::draw_keyboard(double now_s) {
     if (!closed && (fresh & hid::btn(hid::kBtnX))) kb_shift = (kb_shift + 1) % 3;
     if (!closed && (fresh & hid::btn(hid::kBtnL)) && kb_caret > 0) --kb_caret;
     if (!closed && (fresh & hid::btn(hid::kBtnR)) && kb_caret < kb_text.size()) ++kb_caret;
+    if (!closed && (fresh & hid::btn(hid::kBtnZR)) && !kb_req.check.empty()) kb_check = !kb_check;
     if (!closed && (fresh & hid::btn(hid::kBtnPlus))) closed = kb_finish(true);
     if (!closed && (fresh & hid::btn(hid::kBtnMinus))) closed = kb_finish(false);
     if (closed) {
@@ -331,6 +342,7 @@ void Overlay::Impl::draw_keyboard(double now_s) {
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + fw - ImGui::CalcTextSize(count).x);
             ImGui::TextDisabled("%s", count);
         }
+        if (!kb_req.check.empty()) ImGui::Checkbox((kb_req.check + " (Tab / ZR)###kb_check").c_str(), &kb_check);
         ImGui::Spacing();
 
         // the keys; the pad's key has a bright frame, the mouse clicks any of them

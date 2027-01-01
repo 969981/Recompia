@@ -7,7 +7,7 @@
 //              written. A key with no actor here (the server spawned it after this client's snapshot) is made through the game's spawn
 //              path from the server's record (world/shared/pkp_world_residents.h); a despawn removes the actor through the game's
 //              removal, and a local resident the server has not had for 10 s is removed the same way. All logged.
-//   players    every other seated player is a body in a free PM slot (member k -> PM slot k; the server's own body, member 0, goes to
+//   players    every other seated player is a body in a free PM slot (member k -> PM slot k; the fourth visitor, member 0, goes to
 //              the PM slot this client's member index left free), made with the server's look and driven the same way; removed on a
 //              despawn, made again after an area load.
 //   time       the server's daytime is written with the clock held (logic off) and the time zone refreshed, so night shows; the
@@ -39,7 +39,7 @@ void game_frame(::Ctx* c, bool stage_up, bool logic_off, int member);
 void resident_gone(uint16_t chara, uint64_t actor);
 // Main thread: the own player's newest position, whether it is in the air and whether the game counts it as standing idle (false before the
 // stage is up).
-bool own_position(float pos[3], float* heading, bool* airborne, bool* idle, proto::Anim* anim, uint16_t* hand_item);
+bool own_position(float pos[3], float* heading, bool* airborne, bool* idle, proto::Anim* anim, uint16_t* hand_item, uint8_t* emote = nullptr);
 // H13: sorted alive (kind, key, actor_id) snapshot and wholesale replace for EntityState digest/resync.
 struct EntitySummary {
     proto::EntityKind kind = proto::EntityKind::Resident;

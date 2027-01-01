@@ -29,11 +29,14 @@
 #include "nxrt/host_device.h"
 #include "nxrt/input.h"
 #include "nxrt/log.h"
+#include "nxrt/vr.h"
 #include "../os/os_android_display.h"
 #include "../os/os_android_vkdriver.h"
+#include "../os/os_android_xr.h"
 
 #if defined(__ANDROID__)
 #include <android/native_window.h>
+#include <jni.h>
 #endif
 
 #if defined(__APPLE__)
@@ -67,6 +70,7 @@ struct OpenPad {
     bool steam_virtual = false;     // Steam Input's virtual pad
     bool parked = false;            // steam_hidden while a Steam virtual pad stands for it: open for its sensors, not listed, not played
     SDL_JoystickID motion_from = 0; // steam_virtual: the parked pad whose sensors it reads (0: none)
+    bool key_trigger[2] = {};       // Android: the L2 / R2 key is a trigger the mapping does not know (find_key_triggers); until its axis moves
 };
 std::vector<OpenPad> g_pads;
 Uint64 g_last_pad_event_ms = 0;   // when SDL last reported a gamepad added or removed (pad_rescan's quiet check)
@@ -91,6 +95,18 @@ float pixel_density() {
 std::atomic<void*> g_surface_seen{nullptr};       // the last non-null one
 std::atomic<uint64_t> g_surface_gen{0};
 void* window_surface_handle() {
+#if defined(__ANDROID__)
+    if (g_window && os::xr_active()) {   // in a headset: the virtual screen, which outlives the activity's surface
+        static void* const w = [] {
+            auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+            JavaVM* vm = nullptr;
+            auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+            if (!env || !activity || env->GetJavaVM(&vm) != JNI_OK) return static_cast<ANativeWindow*>(nullptr);
+            return os::xr_window(vm, env->NewGlobalRef(activity));
+        }();
+        if (w) return w;
+    }
+#endif
     return g_window ? SDL_GetPointerProperty(SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr) : nullptr;
 }
 // True while a window that had a native surface has none (between surfaceDestroyed and surfaceCreated): nothing can be presented.
@@ -99,6 +115,13 @@ bool surface_gone() { return g_surface_seen.load() && !window_surface_handle(); 
 // Client size in pixels, 0 x 0 while minimised, while the surface is gone, or without a window.
 void current_pixel_size(int* w, int* h) {
     int pw = 0, ph = 0;
+#if defined(__ANDROID__)
+    if (os::xr_active() && window_surface_handle() != SDL_GetPointerProperty(SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr)) {
+        if (w) *w = os::xr_screen().w;   // SDL knows the activity's window, not the virtual screen
+        if (h) *h = os::xr_screen().h;
+        return;
+    }
+#endif
     if (g_window && !window_flag(SDL_WINDOW_MINIMIZED) && !surface_gone() && !SDL_GetWindowSizeInPixels(g_window, &pw, &ph)) pw = ph = 0;
 #if defined(__ANDROID__)
     // SDL can report 0 x 0 when its surface event was missed at start (a surface lost and made again while the activity started): the
@@ -301,11 +324,45 @@ const char* pad_kind_name(input::PadKind k) {
     }
 }
 
+#if defined(__ANDROID__)
+// Android sends a trigger as an axis, as a key (L2, R2) or as both. SDL numbers the keys as joystick buttons 15 and 16 (SDL_sysjoystick.c,
+// keycode_to_SDL), but the mapping it makes up for a pad it does not know binds the axes only (SDL_CreateMappingForAndroidGamepad), so a pad
+// with digital triggers has none. That includes a pad on a handheld that passes it on under its own device id (#1675). Buttons 15
+// and 16 that a mapping does use (as triggers, Share, Back...) keep that meaning.
+constexpr int kTriggerKeys[2] = {15, 16};
+
+void find_key_triggers(OpenPad& op) {
+    if (SDL_GetGamepadPath(op.pad)) return;   // read by SDL's own HID drivers (Android's back end gives no path), whose buttons are numbered otherwise
+    const int buttons = SDL_GetNumJoystickButtons(SDL_GetGamepadJoystick(op.pad));
+    int n = 0;
+    SDL_GamepadBinding** binds = SDL_GetGamepadBindings(op.pad, &n);
+    if (!binds) return;
+    for (int t = 0; t < 2; ++t) {
+        op.key_trigger[t] = kTriggerKeys[t] < buttons;
+        for (int i = 0; i < n; ++i) {
+            if (binds[i]->input_type == SDL_GAMEPAD_BINDTYPE_BUTTON && binds[i]->input.button == kTriggerKeys[t]) op.key_trigger[t] = false;
+        }
+    }
+    SDL_free(binds);
+    if (op.key_trigger[0] || op.key_trigger[1]) {
+        NXLOG_I(kTag, "gamepad %u: trigger keys read next to the mapping: L2=%d R2=%d", static_cast<unsigned>(op.id), op.key_trigger[0] ? 1 : 0,
+                op.key_trigger[1] ? 1 : 0);
+    }
+}
+#endif
+
 // Opens a gamepad that SDL reports as added and fills its info entry.
 void gamepad_opened(SDL_JoystickID id, uint64_t ts) {
     for (const OpenPad& p : g_pads) {
         if (p.id == id) return;  // duplicate notification for a pad already open
     }
+#if defined(__ANDROID__)
+    // the headset's own controllers as Android lists them: the session has them (os_android_xr.cpp Pad), and a flat window gets no press of them (TouchOverlay)
+    if ((os::xr_ready() || std::getenv("NXRT_HEADSET_WINDOW")) && SDL_GetGamepadVendorForID(id) == 0x2833) {
+        NXLOG_I(kTag, "gamepad %u is the headset's own controllers: not opened", static_cast<unsigned>(id));
+        return;
+    }
+#endif
     SDL_Gamepad* pad = SDL_OpenGamepad(id);
     if (!pad) {
         NXLOG_W(kTag, "gamepad %u: open failed: %s", static_cast<unsigned>(id), SDL_GetError());
@@ -341,6 +398,9 @@ void gamepad_opened(SDL_JoystickID id, uint64_t ts) {
     read_face_labels(pad, labels);
     NXLOG_I(kTag, "gamepad %u sensors: accel=%d gyro=%d labels=%d%d%d%d", static_cast<unsigned>(id), accel_on ? 1 : 0,
             gyro_on ? 1 : 0, labels[0], labels[1], labels[2], labels[3]);
+#if defined(__ANDROID__)
+    find_key_triggers(op);
+#endif
 
     // A hidden pad starts parked: listed only if no Steam virtual pad stands for it (update_parking), so it never shows as a second pad.
     op.parked = op.steam_hidden;
@@ -1104,6 +1164,15 @@ int pump_events(bool wait, int timeout_ms) {
         translate(ev);
         have = SDL_PollEvent(&ev);
     }
+#if defined(__ANDROID__)
+    // The headset is off or its own menu is open: the game stands still here, as it does in Android's background (app_state_watch).
+    if (os::xr_away() && !g_quit) {
+        diag_set_suspended(true);
+        while (os::xr_away() && !g_quit)
+            if (SDL_WaitEventTimeout(&ev, 50)) translate(ev), ++handled;
+        diag_set_suspended(false);
+    }
+#endif
     return handled;
 }
 
@@ -1118,8 +1187,9 @@ uint64_t ticks_ns() { return SDL_GetTicksNS(); }
 // ---- gamepad polling, sensors and rumble ------------------------------------------------------------------------------
 
 bool gamepad_poll(uint32_t id, GamepadRaw* out) {
-    SDL_Gamepad* pad = find_pad(id);
-    if (!pad || !out) return false;
+    OpenPad* op = find_open(id);
+    if (!op || !out) return false;
+    SDL_Gamepad* pad = op->pad;
     static_assert(SDL_GAMEPAD_AXIS_COUNT == 6, "GamepadRaw::axes holds the six SDL axes");
     GamepadRaw s;
     for (int n = 0; n < SDL_GAMEPAD_BUTTON_COUNT && n < 32; ++n) {
@@ -1128,6 +1198,13 @@ bool gamepad_poll(uint32_t id, GamepadRaw* out) {
     for (int i = 0; i < SDL_GAMEPAD_AXIS_COUNT; ++i) {
         s.axes[i] = SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(i));
     }
+#if defined(__ANDROID__)
+    for (int t = 0; t < 2; ++t) {
+        int16_t& axis = s.axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER + t];
+        if (axis != 0) op->key_trigger[t] = false;   // an analog trigger after all: its key can come at the lightest touch, so the axis decides alone
+        if (op->key_trigger[t] && SDL_GetJoystickButton(SDL_GetGamepadJoystick(pad), kTriggerKeys[t])) axis = SDL_JOYSTICK_AXIS_MAX;
+    }
+#endif
     read_face_labels(pad, s.face_label);
     *out = s;
     return true;

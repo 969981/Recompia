@@ -11,7 +11,6 @@
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
-#include "core/pkp_port.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/terminal/pkp_terminal_tunnel_session.h"
@@ -31,13 +30,13 @@ uint64_t g_kept = 0;
 
 static_assert(proto::kMaxRosterName + 1 == L::kMemberNameBytes);
 
-// Game thread. The records of seats without a player are emptied, so a name never outlives its player. Record 0 is the server's.
+// Game thread. The records of seats without a player are emptied, so a name never outlives its player. Only identity fields change, leaving the host add-on bits intact.
 void write_records(const proto::Roster& list) {
     const uint64_t root = guest::deref(g_base + L::kSaveRoot), table = root + L::kMemberTable;
     if (!root || !guest::ok(table, L::kMemberCount * L::kMemberSize)) return;
     uint32_t lang = 0;
     guest::read(guest::deref(g_base + L::kLanguage), lang);
-    for (uint32_t m = 1; m < L::kMemberCount; ++m) {
+    for (uint32_t m = 0; m < L::kMemberCount; ++m) {
         const auto it = std::find_if(list.players.begin(), list.players.end(), [m](const proto::Roster::Player& p) { return p.member == m; });
         const proto::Roster::Player p = it == list.players.end() ? proto::Roster::Player{} : *it;
         const uint64_t rec = table + uint64_t{m} * L::kMemberSize;
@@ -138,7 +137,7 @@ int on_picture(::Ctx* c, uint64_t, void*) {
 void install(HookSet& hooks, uint64_t base) {
     g_base = base;
     hooks.add_entry(base + L::kNetSessionGuard63c, &on_several_players);
-    if (!ported(Part::Travel) || !L::kNetForEachMember) return;
+    if (!L::kNetForEachMember) return;
     hooks.add_entry(base + L::kNetForEachMember, &on_walk);
     hooks.add_entry(base + L::kMemberPicture, &on_picture);
 }
@@ -148,6 +147,17 @@ void stop() {
     g_list = {};
     g_players.store(0, std::memory_order_relaxed);
     g_shown = SIZE_MAX;
+}
+
+bool name_and_sex(uint8_t member, std::string& name, uint8_t& sex) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (const auto& p : g_list.players) {
+        if (p.member != member || p.name.empty()) continue;
+        name = p.name;
+        sex = p.sex;
+        return true;
+    }
+    return false;
 }
 
 void on_incoming(proto::Roster msg) {

@@ -5,9 +5,11 @@
 // near its start (a circle or a back-and-forth line at walking speed). It answers the server's Place like a client: its path continues
 // Commands (one per line, from a file it follows, like the server rig's console): join, leave (a clean
 // quit), drop (the connection ends without the player's goodbye: the server holds the slot), rejoin (leave + join), still, walk, quit.
-// Talk: talk chara (a talk intent for that resident); the server's Presents are logged and answered after `answerdelay s` (default 1):
-// a message with an advance, a choice list with the next index of `choose i [i ...]` (none left: 0); `answers off` stops answering
-// (the server's deadlines answer), `answers on`. Menu/travel: buy, claim, container, peek, travel <stage>, vote yes|no|none.
+// Talk: talk chara (a talk intent for that resident), doll <item> (Drifloon craft-station inspect); the server's Presents are logged and
+// answered after `answerdelay s` (default 1): a message with an advance, a choice list with the next index of `choose i [i ...]` (none
+// left: 0); `answers off` stops answering (the server's deadlines answer), `answers on`; `presentation on|off` (default off) opts in to
+// acknowledging own-talk cosmetic camera/view, pose, and informational card 0x39 Command waits via CommandDone. Menu/travel: buy, claim, container, peek,
+// travel <stage>, land <move-id> <x> <y> <z>, vote yes|no|none.
 // Legacy break/pickup/place leaf-intent commands were removed in M7 (malformed-intent fuzz probes remain).
 // For person-run and scripted tests only (the person-run test kit, PLAN 11 P8); in no release.
 //
@@ -18,12 +20,14 @@
 // "server: build runtime R, main M, sites S", or --runtime / --main / --sites give them.
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -43,7 +47,6 @@ namespace wl = nxrt::world_link;
 namespace proto = nxrt::games::pkp::world::proto;
 namespace intents = nxrt::games::pkp::world::bot::intents;
 namespace layout = nxrt::games::pkp::layout;
-using nxrt::games::pkp::V300;
 using nxrt::games::pkp::world::bot::Traveller;
 using nxrt::games::pkp::world::bot::View;
 
@@ -52,10 +55,10 @@ namespace {
 constexpr const char* kTag = "bot";
 constexpr double kHz = 20.0;
 // Looks seen in the rig's save (m_CharacterCreate records): one is picked by the name when --look is not given.
-constexpr const char* kLooks[] = {V300("01081c141e1e00000000000000000000003e15000000", "01081c141e1e003e15000000"),
-                                    V300("01080014060605000000000000000000002d15000000", "010800140606052d15000000"),
-                                    V300("00051203040a0b000000000000000000001e0d000000", "00051203040a0b1e0d000000"),
-                                    V300("01091a01021e01000000000000000000002d16000000", "01091a01021e012d16000000")};
+constexpr const char* kLooks[] = {"01081c141e1e00000000000000000000003e15000000",
+                                    "01080014060605000000000000000000002d15000000",
+                                    "00051203040a0b000000000000000000001e0d000000",
+                                    "01091a01021e01000000000000000000002d16000000"};
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -69,6 +72,38 @@ std::vector<uint8_t> unhex(const std::string& s) {
     std::vector<uint8_t> b;
     for (size_t i = 0; i + 1 < s.size(); i += 2) b.push_back(static_cast<uint8_t>(std::strtoul(s.substr(i, 2).c_str(), nullptr, 16)));
     return b;
+}
+
+bool parse_u64(const std::string& s, uint64_t* out) {
+    if (s.empty() || s[0] == '-' || s[0] == '+') return false;
+    errno = 0;
+    char* end = nullptr;
+    const unsigned long long v = std::strtoull(s.c_str(), &end, 0);
+    if (errno == ERANGE || end == s.c_str() || *end != '\0') return false;
+    *out = static_cast<uint64_t>(v);
+    return true;
+}
+
+bool parse_finite_float(const std::string& s, float* out) {
+    if (s.empty()) return false;
+    errno = 0;
+    char* end = nullptr;
+    const float v = std::strtof(s.c_str(), &end);
+    if (end == s.c_str() || *end != '\0' || !std::isfinite(v)) return false;
+    *out = v;
+    return true;
+}
+
+// Cosmetic view/camera waits (from world/server/pkp_world_talk_commands.cpp kView), player pose waits
+// (proto::kPlayerPoses), and the single informational card 0x39 (verified on real client/server to close
+// with result 0, 0 runner bytes, and no choice; the headless bot has no screen). All other cards, input
+// menus, pickers, PC screens and placement commands remain intentionally excluded.
+bool is_presentation_wait_command(uint32_t cmd) {
+    static constexpr uint32_t kCosmeticView[] = {0x06, 0x07, 0x08, 0x0a, 0x1a, 0x1b, 0x59, 0x5a, 0x5b, 0x60, 0x61,
+                                                 0x62, 0x64, 0x65, 0x6d, 0xb9, 0xd5, 0xd3, 0xd9, 0xdc, 0xdf};
+    return cmd == 0x39u ||
+           std::find(std::begin(kCosmeticView), std::end(kCosmeticView), cmd) != std::end(kCosmeticView) ||
+           std::find(std::begin(proto::kPlayerPoses), std::end(proto::kPlayerPoses), cmd) != std::end(proto::kPlayerPoses);
 }
 
 struct Args {
@@ -105,6 +140,27 @@ public:
     void dream_enter(uint32_t seed, uint16_t theme, uint8_t themed) { send_travel(travel_.dream_enter(seed, theme, themed)); }
     void dream_leave() { send_travel(travel_.dream_leave()); }
     void vote(proto::TravelVote v) { travel_.policy(v); }
+    void land(uint32_t move_id, float x, float y, float z, double t) {
+        if (!link_ || !joined_) {
+            NXLOG_W(kTag, "%s: land %u not applied: not joined", a_.name.c_str(), move_id);
+            return;
+        }
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+            NXLOG_W(kTag, "%s: land %u refused: coordinates must be finite", a_.name.c_str(), move_id);
+            return;
+        }
+        std::string why;
+        if (!travel_.land(move_id, t, &why)) {
+            NXLOG_W(kTag, "%s: land %u refused: %s", a_.name.c_str(), move_id, why.c_str());
+            return;
+        }
+        proto::Place p;
+        p.has = true;
+        p.pos[0] = x;
+        p.pos[1] = y;
+        p.pos[2] = z;
+        place(p);
+    }
     bool joined() const { return joined_; }
     bool placed() const { return have_place_; }
 
@@ -192,6 +248,8 @@ public:
         joined_ = placed_ = false;
         have_place_ = false;
         seq_ = 0;
+        due_.clear();
+        travel_.reset();
         join_s_ = now_s();
         ++joins_;
         NXLOG_I(kTag, "%s (UUID %s, look %s): join %u to %s", a_.name.c_str(), a_.uuid.c_str(), a_.look.c_str(), joins_, a_.server.c_str());
@@ -207,6 +265,8 @@ public:
         link_.reset();
         conn_ = 0;
         joined_ = false;
+        due_.clear();
+        travel_.reset();
     }
 
     void walking(bool on) {
@@ -267,12 +327,27 @@ public:
         answers_on_ = on;
         NXLOG_I(kTag, "%s: answers %s", a_.name.c_str(), on ? "on" : "off (the server's deadlines answer)");
     }
+    void presentation(bool on) {
+        presentation_on_ = on;
+        NXLOG_I(kTag, "%s: presentation %s", a_.name.c_str(), on ? "on" : "off");
+    }
 
 private:
     // P5a: a Present logged; a message or a choice list of its own talk answered after answer_delay_.
     void on_present(const proto::Present& p, double t) {
-        NXLOG_I(kTag, "%s: present %s of talk %u (seq %u, lane %u, resident %u, causer %u)%s%s", a_.name.c_str(), proto::present_name(p.type),
-                p.talk, p.seq, p.lane, p.chara, p.causer, p.why.empty() ? "" : ": ", p.why.c_str());
+        if (p.type == proto::PresentType::Command) {
+            NXLOG_I(kTag, "%s: present %s 0x%x of talk %u (seq %u, flags 0x%x, lane %u, resident %u, causer %u)%s%s", a_.name.c_str(),
+                    proto::present_name(p.type), p.command, p.talk, p.seq, p.flags, p.lane, p.chara, p.causer, p.why.empty() ? "" : ": ",
+                    p.why.c_str());
+        } else {
+            NXLOG_I(kTag, "%s: present %s of talk %u (seq %u, lane %u, resident %u, causer %u)%s%s", a_.name.c_str(), proto::present_name(p.type),
+                    p.talk, p.seq, p.lane, p.chara, p.causer, p.why.empty() ? "" : ": ", p.why.c_str());
+        }
+        if (p.type == proto::PresentType::End) {
+            due_.erase(std::remove_if(due_.begin(), due_.end(), [&](const auto& entry) { return entry.second.talk == p.talk; }),
+                       due_.end());
+            return;
+        }
         if (!answers_on_) return;
         proto::Answer a;
         a.talk = p.talk;
@@ -289,6 +364,17 @@ private:
             std::string ids;
             for (uint16_t id : p.choice_ids) ids += (ids.empty() ? "" : ", ") + std::to_string(id);
             NXLOG_I(kTag, "%s: choices %u: [%s]; picks %u", a_.name.c_str(), p.seq, ids.c_str(), a.index);
+        } else if (p.type == proto::PresentType::Command) {
+            if ((p.flags & proto::kCommandNoWait) != 0 || p.seq == 0) return;
+            if (p.talk == 0 || slot_ < 0 || p.causer != static_cast<uint8_t>(slot_)) return;
+            if (!presentation_on_) return;
+            if (p.command > 0xffffu || !is_presentation_wait_command(p.command)) {
+                NXLOG_W(kTag, "%s: unsupported waiting command 0x%x of talk %u (seq %u) not answered", a_.name.c_str(), p.command, p.talk, p.seq);
+                return;
+            }
+            a.type = proto::AnswerType::CommandDone;
+            a.index = 0;
+            a.text_id = static_cast<uint16_t>(p.command);
         } else return;
         for (const proto::TextPair& tp : p.texts)
             if (tp.raw != tp.expanded) NXLOG_I(kTag, "%s: text \"%s\" -> \"%s\"", a_.name.c_str(), tp.raw.c_str(), tp.expanded.c_str());
@@ -299,9 +385,14 @@ private:
             const proto::Answer& a = due_.front().second;
             const std::vector<uint8_t> b = proto::encode(a);
             const bool ok = link_->send(conn_, wl::Channel::Reliable, proto::frame(proto::Kind::Answer, b.data(), b.size()));
-            NXLOG_I(kTag, "%s: answer to talk %u seq %u: %s %u %s", a_.name.c_str(), a.talk, a.seq,
-                    a.type == proto::AnswerType::Choice ? "pick" : "advance", a.index,
-                    ok ? "sent" : "COULD NOT be queued");
+            if (a.type == proto::AnswerType::CommandDone) {
+                NXLOG_I(kTag, "%s: answer to talk %u seq %u: command-done 0x%x %s", a_.name.c_str(), a.talk, a.seq,
+                        static_cast<unsigned>(a.text_id), ok ? "sent" : "COULD NOT be queued");
+            } else {
+                NXLOG_I(kTag, "%s: answer to talk %u seq %u: %s %u %s", a_.name.c_str(), a.talk, a.seq,
+                        a.type == proto::AnswerType::Choice ? "pick" : "advance", a.index,
+                        ok ? "sent" : "COULD NOT be queued");
+            }
             due_.erase(due_.begin());
         }
     }
@@ -333,6 +424,8 @@ public:
             ended_ = false;
             link_.reset();
             joined_ = false;
+            due_.clear();
+            travel_.reset();
             return;
         }
         send_answers(t);
@@ -461,6 +554,7 @@ private:
                 bool began = false;
                 for (const proto::Travel& o : travel_.on_message(tr, t, &began)) send_travel(o);
                 if (began) {   // the old area: what was seen of it goes; the new area's Place restarts the walk
+                    due_.clear();
                     NXLOG_I(kTag, "%s: travel begins: %zu players, %zu ground items, %zu residents of the old area forgotten", a_.name.c_str(),
                             others_.size(), items_.size(), residents_.size());
                     others_.clear();
@@ -493,6 +587,7 @@ private:
         origin_[1] = at[1];
         origin_[2] = at[2];
         dist_ = 0;
+        last_step_ = 0;
         std::memcpy(pos_, at, sizeof pos_);
         have_place_ = true;
         placed_ = true;
@@ -573,6 +668,7 @@ private:
     std::vector<std::pair<double, proto::Answer>> due_;     // P5a: answers waiting for their time
     double answer_delay_ = 1.0;
     bool answers_on_ = true;
+    bool presentation_on_ = false;
     Traveller travel_;                                       // P7
     std::vector<uint16_t> residents_;                        // the residents of the last entity state (the report's evidence)
 
@@ -627,6 +723,15 @@ bool intent_command(Bot& bot, const std::string& line) {
         bot.send_intent(intents::talk(static_cast<uint16_t>(at(0))));
         return true;
     }
+    if (verb == "doll") {
+        uint64_t item = 0;
+        if (w.size() != 1 || !parse_u64(w[0], &item) || item == 0 || item > 0xffffu) {
+            NXLOG_W(kTag, "doll not sent: expected one nonzero uint16 item id");
+            return true;
+        }
+        bot.send_intent(intents::doll(static_cast<uint16_t>(item)));
+        return true;
+    }
     if (verb == "choose") {
         std::vector<uint8_t> picks;
         for (size_t i = 0; i < w.size(); ++i) picks.push_back(static_cast<uint8_t>(at(i)));
@@ -639,6 +744,14 @@ bool intent_command(Bot& bot, const std::string& line) {
     }
     if (verb == "answers" && !w.empty()) {
         bot.answers(w[0] != "off");
+        return true;
+    }
+    if (verb == "presentation") {
+        if (w.size() != 1 || (w[0] != "on" && w[0] != "off")) {
+            NXLOG_W(kTag, "presentation: expected 'on' or 'off'");
+            return true;
+        }
+        bot.presentation(w[0] == "on");
         return true;
     }
     // P6a: buy <entry> <count> [flag]; claim <id>; container <kind> <type> <id> <bag slot> <count>: that many of the bag slot's stack into
@@ -760,6 +873,19 @@ int main(int argc, char** argv) {
             } else if (c == "still") bot.walking(false);
             else if (c == "walk") bot.walking(true);
             else if (c.rfind("travel ", 0) == 0) bot.travel(static_cast<uint8_t>(std::strtoul(c.c_str() + 7, nullptr, 0)));
+            else if (c == "land" || c.rfind("land ", 0) == 0) {
+                std::istringstream is(c);
+                std::string verb, sid, sx, sy, sz, extra;
+                uint64_t move_id = 0;
+                float x = 0, y = 0, z = 0;
+                if (!(is >> verb >> sid >> sx >> sy >> sz) || (is >> extra) || !parse_u64(sid, &move_id) || move_id == 0 ||
+                    move_id > 0xffffffffu || !parse_finite_float(sx, &x) || !parse_finite_float(sy, &y) || !parse_finite_float(sz, &z)) {
+                    NXLOG_W(kTag, "%s: land refused: expected 'land <move-id> <x> <y> <z>' with nonzero uint32 id and finite coordinates",
+                            a.name.c_str());
+                } else {
+                    bot.land(static_cast<uint32_t>(move_id), x, y, z, t);
+                }
+            }
             else if (c == "dream leave") bot.dream_leave();
             else if (c.rfind("dream ", 0) == 0) {
                 unsigned seed = 0, theme = 0, themed = 0;

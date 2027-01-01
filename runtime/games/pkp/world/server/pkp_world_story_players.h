@@ -7,6 +7,7 @@
 // wait while the player is busy. The save keeps that place, so it goes on when a player is here, also after a restart.
 // Game thread only, but for seat.
 #pragma once
+#include <functional>
 #include <string>
 
 #include "core/pkp_hook_set.h"
@@ -21,6 +22,8 @@ void involved(unsigned slot, const char* how);
 int owner(std::string* how);
 // The player the story had to do with last, -1 when there is none or they are not here.
 int starter(std::string* how);
+// Runs f once for every player here, each time with that player as the one the game takes for "the player", standing where they stand.
+void for_everyone(const std::function<void(unsigned slot)>& f);
 // How often the story asked for players so far, for the log.
 std::string asked();
 // This seat's player is in the world and gets what the server sends.
@@ -30,6 +33,8 @@ bool here(unsigned slot);
 // Its body is there from the join on. The story's questions find it from its first moment in the world that counts until it leaves the seat,
 // also on the way to another place.
 void seat(unsigned slot, bool seated, bool in_world, bool choosing, double now_s);
+// Main thread: the same position report carries the camera ray, when available.
+void camera(unsigned slot, const float eye[3], const float dir[3], bool present);
 // Main thread: the liquid this seat's player holds, by their own game, 0 none.
 void holds(unsigned slot, uint16_t item);
 inline constexpr double kSettleSeconds = 3.0;

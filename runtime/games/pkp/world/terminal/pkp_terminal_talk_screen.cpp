@@ -18,15 +18,18 @@
 #include "nxrt/log.h"
 #include "ui/pkp_screens.h"
 #include "world/client/pkp_world_apply.h"
+#include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_container.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
+#include "world/terminal/pkp_terminal_choice_marker.h"
 #include "world/terminal/pkp_terminal_item_requests.h"
 #include "world/terminal/pkp_terminal_keyboard.h"
 #include "world/terminal/pkp_terminal_pc.h"
 #include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_town_name.h"
+#include "world/terminal/pkp_terminal_wall.h"
 
 namespace nxrt::games::pkp::world::terminal::talk_screen {
 namespace {
@@ -37,7 +40,8 @@ static_assert(proto::kRunnerImage == L::kRunnerSize, "a command carries one whol
 
 constexpr size_t kPatchGap = 8;               // changed bytes closer than this go as one piece
 constexpr uint32_t kIdle = 0xffffffffu;       // the state words of a runner that runs nothing
-constexpr uint32_t kFadeOut = 0x1b, kDexCard = 0x25;
+constexpr uint32_t kFadeOut = 0x1b, kDexCard = 0x25, kStatusPanel = 0x3a;
+constexpr double kOwnFirstSeconds = 0.25;     // an own event that waits starts within a frame or two, or it cannot start yet
 constexpr uint32_t kSceneActorFrom = 1024;    // actor codes from here on name a part in the scene, those below it a creature
 
 // What a command puts on the screen and how the game takes it away again.
@@ -51,14 +55,15 @@ struct Screen {
     bool playing = false;   // it works only while its event plays, and this game's runner is idle
     void (*let_go)(::Ctx*) = nullptr;   // like after, for what one call of the game cannot tell
     bool once = false;   // only the step it came at: the server runs the others
+    bool figure = false;   // it shows a figure too: the game takes that away with a call of its own after `abort`
 };
 constexpr Screen kScreens[] = {
     {0x05, true, false, L::kTipPopupClose, 0, "a tip"},
-    {0x25, true, false, L::kInfoCardClose, 0, "a card"},
+    {0x25, true, false, L::kInfoCardClose, 0, "a card", false, nullptr, false, true},
     {0x26, true, false, 0, 0, "a card"},
     {0x2a, true, false, 0, 0, "a card"},
     {0x39, true, false, L::kInfoCardClose, 0, "a card"},
-    {0x3a, false, false, 0, L::kStatusPanelClose, "the creature's status panel"},
+    {kStatusPanel, false, false, 0, L::kStatusPanelClose, "the creature's status panel"},
     {proto::kOpensStorage, true, true, L::kBagUiClose, 0, "a creature's storage", false, &item_requests::drop_box_edit},
     {0x42, true, true, L::kBagUiClose, 0, "the bag picker"},
     {0x43, true, true, 0, 0, "the number picker for a creature's work", true},
@@ -72,9 +77,11 @@ constexpr Screen kScreens[] = {
     {0x71, true, true, 0, 0, "the number picker"},
     {proto::kNamesTown, true, false, 0, 0, "the keyboard for the town's name"},
     {proto::kPointsAt, true, false, 0, 0, "the card of what a creature points at"},
+    {proto::kOpensRotomCd, true, true, L::kRotomCdClose, 0, "Rotom's CD menu", false, &item_requests::drop_box_edit},
+    {0xa8, true, false, 0, 0, "the credits screen"},
     {0x8a, false, false, 0, L::kMaterialsDropClose, "the materials panel"},
     {0x97, true, false, 0, 0, "a card"},
-    {0xca, true, false, L::kInfoCardClose, 0, "a card"},
+    {0xca, true, false, L::kInfoCardClose, 0, "a card", false, nullptr, false, true},
     {0xcf, true, true, 0, 0, "the number picker"},
     {0xd1, true, false, 0, 0, "a list to pick from"},   // from here on 3.0.0 only
     {0xd2, true, false, 0, 0, "a page"},
@@ -84,13 +91,14 @@ constexpr Screen kScreens[] = {
     {0x06, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x07, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x08, false, false, 0, L::kEventCamRestore, "the event camera"},
-    {0x0a, false, false, 0, L::kEventCamRestore, "the event camera"},
+    {proto::kCameraTo, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x59, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x5a, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x5b, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x60, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x61, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x62, false, false, 0, L::kEventCamRestore, "the event camera"},
+    {0x63, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x64, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0xb9, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0xdf, false, false, 0, L::kEventCamRestore, "the event camera"},   // looks itself whether its creature is here
@@ -113,6 +121,7 @@ struct Run {
     std::optional<std::array<int16_t, proto::kPlaceArgs>> place;   // proto::kPointsAt: what the server's creature points at
     std::optional<uint32_t> held;   // proto::kAsksSwaps: how many of the item all players hold
     std::string typed;              // proto::kNamesTown
+    bool kept_waiting = false;      // an event of this game's own waits for the runner
 };
 
 uint64_t g_base = 0;
@@ -141,7 +150,7 @@ std::optional<proto::Present> g_lit;     // its event has the scene's light on: 
 std::optional<proto::Present> g_lit_preset;   // its event set a scene light preset (0x84): 0x85 clears it
 std::vector<uint32_t> g_effects;         // the visual effects its event shows here, as the game notes them
 std::vector<uint16_t> g_world_sounds;    // the sound handles command 0xa2 started here
-std::vector<proto::Present> g_actor_resets;   // face, emote and look-flag clears to run if an event ends before its own clear
+std::vector<proto::Present> g_actor_resets;   // face, emote, look-flag and held-item clears to run if an event ends before its own clear
 struct Pose {
     proto::Present p;
     double since = 0, sign_s = 0, came_s = 0;   // since: when it could begin
@@ -153,6 +162,8 @@ uint32_t g_own_wait = 0, g_own_card = 0;   // the card's number while this game 
 double g_own_seen_s = 0, g_own_sign_s = 0;
 uint32_t g_behind = 0;                    // the command that waits behind another event of this game's own
 double g_behind_sign_s = 0;
+uint64_t g_own_first = 0;                 // the event of this game's own that waits while the runner is free (its queue node)
+double g_own_first_s = 0;                 // since then
 bool g_after_player = false;             // the command before was one the player answers: its screen may still be closing
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -203,9 +214,10 @@ void load(uint64_t r, const proto::Present& p) {
     guest::wr<uint64_t>(r + p.track + L::kTrackRunner, r);
     guest::wr<uint64_t>(r + p.track + L::kTrackScript, 0);
     guest::wr<uint32_t>(r + p.track + L::kTrackCommandIndex, 0);
-    guest::wr<uint64_t>(r + L::kRunnerActorArray, 0);
+    guest::wr<uint64_t>(r + L::kRunnerActorArray, r + L::kRunnerActorStore);   // no actors, and never a read from address 0
     guest::wr<uint32_t>(r + L::kRunnerActorCount, 0);
     guest::wr<uint64_t>(r + L::kRunnerObject, 0);
+    choice_marker::keep(r);
 }
 
 // The command and a script of just this command on the stack at `sp`, made again for every call. The command's address.
@@ -234,6 +246,17 @@ bool target_found(::Ctx* c, uint64_t track, int32_t code, uint64_t sp, uint16_t*
     if (!pm || !found || !guest::call_n<2>(c, g_base + L::kActorFind, {pm, id}, sp)) return false;
     if (actor) *actor = found;
     return true;
+}
+
+// Closes the running command's screen before its own end, with the calls its handler makes when a scene is cancelled. A figure left behind
+// would still be stepped while the next area loads, over ground that is not there yet: the game crashes.
+void close_screen(::Ctx* c) {
+    const Screen& s = *g_run->screen;
+    if (s.abort) guest::call(c, g_base + s.abort, 0);
+    if (!s.figure) return;
+    const uint64_t shown = guest::deref(g_base + L::kPreviewModelMgr);
+    if (shown) guest::call(c, g_base + L::kPreviewModelUnload, shown);
+    NXLOG_I(kTag, "talk screen: command 0x%x (%u): the figure of %s %s", g_run->p.command, g_run->p.seq, s.what, shown ? "is asked to go" : "has no owner here");
 }
 
 // The runner as it was. The player is held by the talk itself (pkp_terminal_talk.cpp), so nothing of the body is kept here.
@@ -306,18 +329,36 @@ void hand_over_photo(::Ctx* c, uint64_t r, proto::Answer* a) {
     NXLOG_I(kTag, "talk screen: photo index %d -> number %u (%zu bytes) sent for contest judging", idx, num, a->photo_row.size());
 }
 
+// The picker shows this player's bag, which the game may sort while it is up, on opening too ([pkp] inventory_autosort). A sort in a talk
+// never reaches the server, whose bag is back by now: the picked place is where the same item lies there.
+uint32_t place_there(uint32_t place) {
+    std::vector<proto::BagSlot> seen = client::apply::take_edited_bag(), server;
+    if (seen.empty() && !bag::read_online(g_base, &seen)) return place;
+    if (!client::apply::server_bag(&server) || place >= seen.size() || place >= server.size()) return place;
+    const proto::BagSlot& picked = seen[place];
+    if (!picked.count || server[place] == picked) return place;
+    const auto same = std::find(server.begin(), server.end(), picked);
+    const int at = same != server.end() ? static_cast<int>(same - server.begin()) : bag::find(server, picked.item);
+    NXLOG_I(kTag, "talk screen: the bag was sorted here: item 0x%x x%u at place %u lies at place %d of the server's bag", picked.item, picked.count, place, at);
+    return at < 0 ? L::kNoItemSlot : static_cast<uint32_t>(at);
+}
+
 void finish(::Ctx* c, uint64_t r, uint64_t result) {
     proto::Answer a = answer_to(c, g_run->p);
     a.index = static_cast<uint8_t>(result);
     a.text = std::move(g_run->typed);
     a.patches = changes(r);
-    if (g_run->p.command == proto::kOpensStorage) hand_over_storage(c, r, &a);
+    if (g_run->p.command == proto::kOpensStorage || g_run->p.command == proto::kOpensRotomCd) hand_over_storage(c, r, &a);
     if (g_run->p.command == proto::kPicksPhoto) hand_over_photo(c, r, &a);
     std::string line;
     const uint64_t body = players::in_slot(g_base, 0);
     for (const L::UiBodyField& f : L::kUiBodyFields) {
         if (f.command != g_run->p.command || !body || !guest::ok(body + f.at, f.size)) continue;
-        const uint32_t v = f.size == 1 ? guest::rd<uint8_t>(body + f.at) : f.size == 2 ? guest::rd<uint16_t>(body + f.at) : guest::rd<uint32_t>(body + f.at);
+        uint32_t v = f.size == 1 ? guest::rd<uint8_t>(body + f.at) : f.size == 2 ? guest::rd<uint16_t>(body + f.at) : guest::rd<uint32_t>(body + f.at);
+        if (f.at == L::kShowItemSlot) {
+            v = place_there(v);
+            guest::wr<uint16_t>(body + f.at, static_cast<uint16_t>(v));
+        }
         a.fields.push_back({f.at, f.size, v});
         line += ", " + std::to_string(v);
     }
@@ -425,6 +466,17 @@ bool own_card(::Ctx* c, uint64_t r, bool plays) {
     return true;
 }
 
+// An event of this game's own waits and the runner is free: it goes first, as in the game, where the queue starts it before anything else
+// can use the runner. One that cannot start yet is waited for once, not at every command.
+bool own_first() {
+    const uint64_t q = guest::deref(g_base + L::kEventQueue);
+    const uint64_t node = q && guest::rd<uint32_t>(q + L::kQueuePending) ? guest::rd<uint64_t>(q + L::kQueuePendingList) : 0;
+    const double now = now_s();
+    if (node != g_own_first) g_own_first_s = now;
+    g_own_first = node;
+    return node && now - g_own_first_s < kOwnFirstSeconds;
+}
+
 // The game here still plays another event than the command's, a new Pokédex entry before a scene for one: the command comes after it, as in the
 // game, where one event follows the other. The server hears that it is not forgotten.
 bool behind_own(uint64_t r, const proto::Present& p, double waited) {
@@ -441,6 +493,12 @@ bool behind_own(uint64_t r, const proto::Present& p, double waited) {
     return true;
 }
 
+// What `s` leaves on the screen is taken away at the talk's end.
+void leaves(const Screen& s) {
+    const auto same = [&s](const Screen* x) { return x->after == s.after && x->let_go == s.let_go; };
+    if ((s.after || s.let_go) && std::none_of(g_left.begin(), g_left.end(), same)) g_left.push_back(&s);
+}
+
 // The first command of the queue into the runner. False while it has to wait.
 bool begin(::Ctx* c) {
     const proto::Present& p = g_queue.front();
@@ -451,10 +509,12 @@ bool begin(::Ctx* c) {
     const double waited = now_s() - g_front_since;
     const bool plays = now < L::kRunnerIdleFrom || next < L::kRunnerIdleFrom;
     if (!bad && own_card(c, r, plays)) return false;
+    if (plays) g_own_first = 0;   // another may wait behind it
     if (!bad && plays) {   // the game plays an event of its own here
         if (waited < kSettleSeconds || behind_own(r, p, waited)) return false;
         bad = "this game plays an event of its own";
     }
+    if (!bad && own_first()) return false;
     if (!bad && s.bag && !bag_settled()) {
         if (waited < kSettleSeconds) return false;
         bad = "the bag here still differs from the server's, so a picked place could mean another item";
@@ -469,6 +529,7 @@ bool begin(::Ctx* c) {
         g_queue.pop_front();
         return false;
     }
+    client::apply::take_edited_bag();   // an earlier one
     Run run;
     run.p = std::move(g_queue.front());
     g_queue.pop_front();
@@ -481,8 +542,7 @@ bool begin(::Ctx* c) {
     run.kept = runner_bytes(r);
     load(r, run.p);
     run.began = runner_bytes(r);
-    const auto same = [&s](const Screen* x) { return x->after == s.after && x->let_go == s.let_go; };
-    if ((s.after || s.let_go) && std::none_of(g_left.begin(), g_left.end(), same)) g_left.push_back(&s);
+    leaves(s);
     if (run.p.command == kFadeOut) g_left_black = true;
     NXLOG_I(kTag, "talk screen: command 0x%x (%u) of talk %u: %s, %u arguments, creature 0x%x%s", run.p.command, run.p.seq, run.p.talk, s.what, run.p.argc,
             guest::rd<uint16_t>(r + L::kRunnerSubject), s.bag ? (waited > 0.1 ? ", after the bag settled" : ", the bag is the server's") : "");
@@ -552,9 +612,21 @@ void step(::Ctx* c) {
     if (now_at - g_run->seen_s > limit) {
         NXLOG_W(kTag, "talk screen: command 0x%x (%u), %s, is not done after %.0f s: given up", p.command, p.seq, g_run->screen->what, limit);
         proto::Answer a = answer_to(c, p);
-        if (p.command == proto::kOpensStorage) hand_over_storage(c, r, &a);
-        if (g_run->screen->abort) guest::call(c, g_base + g_run->screen->abort, 0);
+        if (p.command == proto::kOpensStorage || p.command == proto::kOpensRotomCd) hand_over_storage(c, r, &a);
+        close_screen(c);
         put_back();
+        answer(a);
+        return;
+    }
+    // Must not happen: something started an event past queue_step(). Starting one clears the tracks and names its own event.
+    if (guest::rd<uint64_t>(r + p.track + L::kTrackRunner) != r || guest::rd<uint16_t>(r + L::kRunnerEvent) != event_of(p)) {
+        NXLOG_E(kTag, "talk screen: command 0x%x (%u) LOST THE RUNNER after %llu frames: event %u runs in it (states %u/%u): the command ends, the "
+                      "event keeps it", p.command, p.seq, static_cast<unsigned long long>(g_run->frames), guest::rd<uint16_t>(r + L::kRunnerEvent),
+                guest::rd<uint32_t>(r + L::kRunnerNow), guest::rd<uint32_t>(r + L::kRunnerNext));
+        const proto::Answer a = answer_to(c, p);
+        close_screen(c);
+        keyboard::close();
+        g_run.reset();   // not put_back(): that would write over the event
         answer(a);
         return;
     }
@@ -584,8 +656,11 @@ void step(::Ctx* c) {
                 g_run->place ? (*g_run->place)[1] : -1, g_run->place ? (*g_run->place)[2] : -1,
                 !g_run->place ? ": the server sent no place" : place ? "" : ": the creature is not here, no card");
     const pc::State pc_before = p.command == 0x4d && !g_run->frames ? pc::state() : pc::State{};
+    std::optional<wall::OwnerScope> owner;   // the status panel marks what it shows as seen in this game's copy of the creature's comfort
+    if (p.command == kStatusPanel) owner.emplace();
     keyboard::take_calls(p.command == proto::kNamesTown);
     const uint64_t result = guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, command}, sp) & 0xff;
+    owner.reset();
     keyboard::take_calls(false);
     if (place) std::memcpy(reinterpret_cast<void*>(place), own.data(), residents::kPlaceBytes);
     if (g_run->screen->playing) {
@@ -598,6 +673,14 @@ void step(::Ctx* c) {
     if (at != g_run->step) NXLOG_I(kTag, "talk screen: command 0x%x (%u) step %u, returned %llu", p.command, p.seq, at, static_cast<unsigned long long>(result));
     g_run->step = at;
     if (g_run->frames == 1 && g_run->screen->after == L::kEventCamRestore) log_camera(p);
+    // The credits' names came over a black picture although their movie ran to its end (#1659).
+    if (L::kMovieManager && p.command == 0xa8 && (g_run->frames == 1 || g_run->frames == 60 || g_run->frames % 600 == 0)) {
+        const uint64_t movie = guest::deref(g_base + L::kMovieManager);
+        const bool there = movie && guest::ok(movie, L::kMovieState + 4);
+        NXLOG_I(kTag, "talk screen: credits (%u) frame %llu: faded out %d, fade runs %d, movie on %d state %d", p.seq,
+                static_cast<unsigned long long>(g_run->frames), int(guest::call(c, g_base + L::kFadeIsOut, 0) & 1), int(guest::call(c, g_base + L::kFadeBusy, 0) & 1),
+                there ? guest::rd<uint8_t>(movie + L::kMovieOn) : -1, there ? int(guest::rd<uint32_t>(movie + L::kMovieState)) : -1);
+    }
     if (g_run->frames == 1 && p.command == 0x4d) {
         const auto arg = [&](size_t i) -> uint32_t {
             if ((i + 1) * 8 > p.args.size()) return 0;
@@ -648,7 +731,11 @@ uint64_t call_once(::Ctx* c, uint64_t r, const proto::Present& p, std::optional<
             if (const uint16_t s = guest::rd<uint16_t>(track + L::kTrackWorldSoundAt + i * 2); s <= L::kSoundHandleMax) g_world_sounds.push_back(s);
         }
     }
-    if (on) std::memcpy(on->image.data() + p.track, reinterpret_cast<const void*>(track), proto::kTrackBytes);
+    if (on) {
+        std::memcpy(on->image.data() + p.track, reinterpret_cast<const void*>(track), proto::kTrackBytes);
+        if (p.command == proto::kMarksChoice)
+            std::memcpy(on->image.data() + L::kRunnerPlace, reinterpret_cast<const void*>(r + L::kRunnerPlace), L::kRunnerPlaceLit + 4 - L::kRunnerPlace);
+    }
     if (creature && *creature >= 1 && *creature <= L::kCueActorCodeMax)
         NXLOG_I(kTag, "talk screen: command 0x%x names creature %d: %s", p.command, *creature, target_found(c, track, *creature, sp, actor) ? "it is here" : "it is NOT here");
     if (L::kRunnerSounds) std::memcpy(g_sounds.data(), reinterpret_cast<const void*>(r + L::kRunnerSounds), sizeof g_sounds);
@@ -774,6 +861,8 @@ void see(::Ctx* c, const proto::Present& p) {
     if (p.command == proto::kShowsEmote && p.args.size() >= 8) keep_actor_reset(p, proto::kClearsEmote, first, true);
     if (p.command == proto::kClearsEmote && p.args.size() >= 8) keep_actor_reset(p, proto::kClearsEmote, first, false);
     if (p.command == proto::kLookFlag && p.args.size() >= 8) keep_actor_reset(p, proto::kLookFlag, first, static_cast<int32_t>(number_at(p, 1)) > 0, true);
+    if (p.command == proto::kHoldsItem && p.args.size() >= 8) keep_actor_reset(p, proto::kDropsHeld, first, true);
+    if (p.command == proto::kDropsHeld && p.args.size() >= 8) keep_actor_reset(p, proto::kDropsHeld, first, false);
     if (p.command == proto::kSceneLight) {
         g_lit.reset();
         if (first && p.args.size() >= 8) {
@@ -791,6 +880,16 @@ void see(::Ctx* c, const proto::Present& p) {
     g_seen_event = event_of(p);
     NXLOG_I(kTag, "talk screen: command 0x%x of talk %u, event %u: run at once, first argument 0x%x, returned %llu%s", p.command, p.talk, g_seen_event,
             first, static_cast<unsigned long long>(result), result == 1 ? " (it wants more calls and gets none)" : "");
+    if (p.command == proto::kHoldsItem || p.command == proto::kDropsHeld) {
+        if (const uint64_t own = players::in_slot(g_base, 0)) {
+            const uint64_t comp = own + L::kActorOffModelPostB;
+            const unsigned ready = (L::kHeldReady && guest::ok(comp + L::kHeldReady, 1)) ? guest::rd<uint8_t>(comp + L::kHeldReady) : 0xffu;
+            const unsigned mode = guest::ok(own + L::kPlayerPickupStateOff, 1) ? guest::rd<uint8_t>(own + L::kPlayerPickupStateOff) : 0xffu;
+            const proto::Held h = anim::held(own);
+            NXLOG_I(kTag, "talk screen: held diag (cmd 0x%x, arg0=0x%x, chara=%u): own motion=%u action=%u mode=%u ready=%u held=(kind %u slot %u id %u)",
+                    p.command, first, p.chara, anim::motion_index(c, g_base, own), anim::action(own), mode, ready, h.kind, h.slot, h.id);
+        }
+    }
 }
 
 // What the game itself puts back when an event ends: who faded away is seen again, the script's sound mix is let go, its light goes off and
@@ -899,6 +998,22 @@ void step_poses(::Ctx* c) {
     std::erase_if(g_poses, [](const Pose& pose) { return !pose.p.talk; });
 }
 
+bool plays_own(uint64_t r) {
+    return r && (guest::rd<uint32_t>(r + L::kRunnerNow) < L::kRunnerIdleFrom || guest::rd<uint32_t>(r + L::kRunnerNext) < L::kRunnerIdleFrom);
+}
+
+uint64_t mark_once(::Ctx* c, uint64_t r, proto::Present& p) { return call_once(c, r, p, {}, &p); }
+
+void end_marker(::Ctx* c, bool stage_up, const char* why) {
+    const uint64_t r = runner();
+    for (const uint32_t e : choice_marker::end(c, r, plays_own(r), stage_up, &mark_once, why)) g_effects.push_back(e);
+}
+
+void forget_marker(::Ctx* c, bool stage_up, const char* why) {
+    end_marker(c, stage_up, why);
+    choice_marker::forget(runner(), plays_own(runner()));
+}
+
 // The talk is over: nothing of it stays on the screen.
 void over(::Ctx* c, bool stage_up, const char* why) {
     g_after_player = g_no_poses = false;
@@ -907,14 +1022,27 @@ void over(::Ctx* c, bool stage_up, const char* why) {
     if (g_run) {
         const Screen& s = *g_run->screen;
         NXLOG_I(kTag, "talk screen: the talk ended (%s) under command 0x%x: %s closed", why, g_run->p.command, s.what);
-        if (s.abort) guest::call(c, g_base + s.abort, 0);
+        close_screen(c);
         put_back();
     }
+    forget_marker(c, stage_up, why);
     unsee_talk(c, stage_up, why);
     g_queue.clear();
     for (const Screen* s : g_left) {
         if (s->let_go) s->let_go(c);
         if (s->after) guest::call(c, g_base + s->after, 0);
+        if (s->after == L::kEventCamRestore) {
+            const uint64_t cm = guest::deref(guest::deref(g_base + L::kGotCameraMgr));
+            const int idx = (cm && guest::ok(cm + 0xd08, 1)) ? static_cast<int>(static_cast<int8_t>(guest::rd<uint8_t>(cm + 0xd08))) : -1;
+            const uint64_t cam = (cm && idx >= 0 && idx < 16 && guest::ok(cm + 0xc98 + uint64_t(idx) * 8, 8))
+                                     ? guest::rd<uint64_t>(cm + 0xc98 + uint64_t(idx) * 8) : 0;
+            const uint64_t vt = (cam && guest::ok(cam, 8)) ? guest::rd<uint64_t>(cam) : 0;
+            const uint64_t ls = guest::deref(g_base + L::kLaneStates);
+            const int busy = (ls && guest::ok(ls + L::kLaneStateBusy, 1)) ? int(guest::rd<uint8_t>(ls + L::kLaneStateBusy)) : -1;
+            const uint32_t mode = (ls && guest::ok(ls + L::kLaneStateMode, 4)) ? guest::rd<uint32_t>(ls + L::kLaneStateMode) : 0xffffffffu;
+            NXLOG_I(kTag, "talk screen: camera after restore (%s): cm idx=%d vt=+0x%llx lane_busy=%d lane_mode=%u",
+                    why, idx, static_cast<unsigned long long>(vt >= g_base ? vt - g_base : 0), busy, mode);
+        }
         NXLOG_I(kTag, "talk screen: the talk is over (%s): %s %s", why, s->what, s->after ? "taken away" : "let go");
     }
     g_left.clear();
@@ -931,10 +1059,12 @@ void install(HookSet& hooks, uint64_t base) {
     g_base = base;
     if (L::kSwapsCounted) hooks.add_mid(base + L::kSwapsCounted, &on_swaps_counted);
     keyboard::install(hooks, base);
+    choice_marker::install(hooks, base);
 }
 
 void stop() {
     if (g_run) put_back();
+    choice_marker::stop();
     g_base = 0;
     g_queue.clear();
     g_left.clear();
@@ -971,6 +1101,30 @@ void clear() {
     g_clear = true;
 }
 
+bool holds_runner() { return g_run.has_value(); }
+
+void queue_step(::Ctx* c, uint64_t queue) {
+    const uint64_t r = g_run ? runner() : 0;
+    if (!r) {
+        guest::call(c, g_base + L::kQueueStep, queue);
+        return;
+    }
+    if (const uint32_t n = guest::rd<uint32_t>(queue + L::kQueuePending); n && !g_run->kept_waiting) {
+        g_run->kept_waiting = true;
+        const uint64_t node = guest::rd<uint64_t>(queue + L::kQueuePendingList), rec = node ? guest::rd<uint64_t>(node + L::kQueueNodeRec) : 0;
+        NXLOG_I(kTag, "talk screen: %u of this game's own events wait for command 0x%x (%u) to end, the first is event %u kind %u", n,
+                g_run->p.command, g_run->p.seq, rec ? guest::rd<uint16_t>(rec + L::kQueueRecId) : 0,
+                rec ? guest::rd<uint32_t>(rec + L::kQueueRecKind) : 0);
+    }
+    // The queue's own test for a busy runner reads these two words. Everything else the step does goes on as always.
+    const uint32_t now = guest::rd<uint32_t>(r + L::kRunnerNow), next = guest::rd<uint32_t>(r + L::kRunnerNext);
+    guest::wr<uint32_t>(r + L::kRunnerNow, L::kRunnerScript);
+    guest::wr<uint32_t>(r + L::kRunnerNext, L::kRunnerScript);
+    guest::call(c, g_base + L::kQueueStep, queue);
+    guest::wr<uint32_t>(r + L::kRunnerNow, now);
+    guest::wr<uint32_t>(r + L::kRunnerNext, next);
+}
+
 void game_frame(::Ctx* c, bool stage_up) {
     if (!g_base) return;
     std::vector<proto::Present> in;
@@ -980,7 +1134,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         in.swap(g_in);
         gone = std::exchange(g_clear, false);
     }
-    const auto any = [] { return g_run || !g_queue.empty() || !g_poses.empty() || g_no_poses || !g_left.empty() || g_left_black || !g_seen.empty(); };
+    const auto any = [] { return g_run || choice_marker::active() || !g_queue.empty() || !g_poses.empty() || g_no_poses || !g_left.empty() || g_left_black || !g_seen.empty(); };
     if (gone && any()) over(c, stage_up, "the connection is gone");
     for (proto::Present& p : in) {
         if (p.type == proto::PresentType::End) {
@@ -992,6 +1146,13 @@ void game_frame(::Ctx* c, bool stage_up) {
             continue;
         }
         if (!g_seen.empty() && event_of(p) != g_seen_event) unsee_event(c, stage_up, "the talk's next event runs");
+        if (choice_marker::other_event(event_of(p))) forget_marker(c, stage_up, "the talk's next event runs");
+        if (choice_marker::ends_before(p)) end_marker(c, stage_up, "its script goes on");
+        if (p.command == proto::kMarksChoice) {
+            leaves(screen_of(proto::kCameraTo));
+            choice_marker::begin(std::move(p));
+            continue;
+        }
         if (p.flags & proto::kCommandAtOnce) {
             if (stage_up) see(c, p);
             else NXLOG_W(kTag, "talk screen: command 0x%x of talk %u is not seen or heard here: no area is up", p.command, p.talk);
@@ -1010,6 +1171,8 @@ void game_frame(::Ctx* c, bool stage_up) {
         return;
     }
     if (!g_poses.empty()) step_poses(c);
+    if (!g_run)
+        for (const uint32_t e : choice_marker::frame(c, runner(), plays_own(runner()), &mark_once)) g_effects.push_back(e);
     if (!g_run && !g_queue.empty()) {
         if (!begin(c)) return;
         g_front_since = now_s();

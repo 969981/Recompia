@@ -27,11 +27,12 @@ constexpr uint64_t kCopyParams = M(0x247d40);                                  /
 constexpr uint64_t kReplayViewports = M(0x18fcf38);                            // mid: render-thread pass replay, before SetViewports
 constexpr uint64_t kSetViewport = M(0x18fb34c), kSetViewports = M(0x18fb4f4);     // mid: the command context's SetViewport (x1 rect) / SetViewports (w1 n, x2 rects)
 constexpr uint64_t kRecordViewports = M(0x19066c0);                            // entry: records viewports into the pass state (x0 ctx + 0x10, w1 n, x2 rects)
+constexpr uint64_t kCopyByRect = M(0x12334e4), kCopyByUv = M(0x12386b8);    // return addresses: two scene copies recording their viewport
 constexpr uint64_t kCreateTarget = M(0x18dcab0);                               // entry: KTGL 2D render-target create (w1 width, w2 height, w4 format)
 constexpr double kGameMaxFps = 60.0;                                        // the frame logic's design rate (event hold)
 constexpr uint64_t kFrameMultiplier = layout::kFrameStep;                   // mid: s0 multiplier, s8 frame time
 constexpr uint64_t kTweenStep[4] = {M(0xf45c28), M(0xf45c90), M(0xf45cdc), M(0xf45d28)};   // mid: general tween step (fadd s0, s0, s1): x19 tween, x10 counter, s0 multiplier, s1 0.5
-constexpr uint64_t kSyncPeriod = M(0x958bdc);                                  // mid: x22 the Sync wait's frame period in ticks (frequency / 60)
+constexpr uint64_t kSyncPeriod = layout::kSyncPeriod;                       // mid: x22 the Sync wait's frame period in ticks
 constexpr uint64_t kFixedStepRate = M(0x958cf8);                               // mid: s0 60.0, x28 now, x25 previous frame tick, d8 tick frequency
 constexpr uint64_t kCamFollowRate = M(0x803a0);                                // entry: follow camera target lerp factor (s0 curve t, x1 camera, s1 dt)
 constexpr uint64_t kCamAirStep = M(0x80a28);                                   // inline: airborne target Y catch-up step (s3 fraction, [sp] saved dt)
@@ -40,7 +41,6 @@ constexpr uint64_t kCamStick = M(0x8d6b0);                                     /
 constexpr uint64_t kCamField = M(0x8d650);                                     // mid: x19 camera, the update past its scene check, before the turn gate
 constexpr uint64_t kFollowGate = M(0x266868);                                  // mid: w0 bit 0 = run the follow placement (0x783c0) this frame
 constexpr uint64_t kViewsGlobal = M(0x36e3dc8);                                // object whose byte +562 says two views (split screen)
-constexpr uint64_t kMovementThreshold201 = 0x24999c;  // 2.0.1a only, w8 minimum elapsed time before the comparison
 using layout::kSaveRoot;
 constexpr int kFullLevel = 30;
 constexpr int kTableW = 1920, kTableH = 1080;
@@ -191,7 +191,6 @@ int hook_text_writer_style(::Ctx* c, uint64_t, void*);
 int hook_frame_multiplier(::Ctx* c, uint64_t, void*);
 int hook_tween_step(::Ctx* c, uint64_t, void*);
 int hook_sync_period(::Ctx* c, uint64_t, void*);
-int hook_movement_threshold(::Ctx* c, uint64_t, void*);
 int hook_fixed_step_rate(::Ctx* c, uint64_t, void*);
 int hook_cam_follow_rate(::Ctx* c, uint64_t, void*);
 void hook_cam_air_step(::Ctx* c, uint64_t, void*);

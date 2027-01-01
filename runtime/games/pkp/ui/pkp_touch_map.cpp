@@ -23,6 +23,7 @@
 #include <mutex>
 
 #include "nxrt/log.h"
+#include "nxrt/vr.h"
 
 namespace nxrt::games::pkp::touch_map {
 
@@ -220,7 +221,7 @@ OwnBox own_box(const std::vector<Pane>& panes, const std::vector<Layout>& layout
 }
 
 bool unmapped_screen(const Screen& sc) {
-    return touch_mode::visuals() && sc.kind == Kind::Other &&
+    return touch_mode::drags() && sc.kind == Kind::Other &&
            std::find(std::begin(layout::kClsNoOutside), std::end(layout::kClsNoOutside), sc.cls) == std::end(layout::kClsNoOutside);
 }
 bool settled(const Screen& sc) {
@@ -486,6 +487,7 @@ Where at(float u, float v, float aspect) {
     }
     if (!current) {
         if (sc.kind == Kind::None) recall_at(px, py, &w);
+        w.text = sc.kind == Kind::Talk && sc.choices <= 0 && vr::headset();
         return w;
     }
     // The talk window with no choice box shown: no panel, no entry (Nothing). It is a text waiting for A only while its advance arrow
@@ -493,6 +495,7 @@ Where at(float u, float v, float aspect) {
     // question, a travel question), and a question box never draws the arrow, so no A can pick its default choice.
     if (sc.kind == Kind::Talk && sc.choices <= 0) {
         w.dialog = std::any_of(panes.begin(), panes.end(), [](const Pane& p) { return head_is(p.name, layout::kHeadTalkArrow); });
+        w.text = !w.dialog && vr::headset();
         return w;
     }
     // The first scan after the stack changed can still show the screen before (the new one draws a frame later): the bag and the main

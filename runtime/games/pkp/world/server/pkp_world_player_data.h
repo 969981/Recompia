@@ -8,6 +8,7 @@
 // Threads: seat / unseat on the main thread (the session layer knows the UUIDs); everything else on the game thread.
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,10 +34,12 @@ void rename(unsigned slot, const std::string& name, const std::string& who);   /
 void resend(unsigned slot);
 
 // Game thread: gives a new player the game's initial PP, queues join PP once,
-// and keeps the host body's PP record mirrored to the stored balance.
+// and mirrors the balance on remote bodies. The server body's row is scoped to the action.
 void sync_pp(::Ctx* c, uint64_t base, bool up);
 // Main thread: stores the balance the player's game reports. One that does not fit the stored u16 is refused and the stored one sent back.
 bool update_pp(unsigned slot, int32_t pp, std::string* why);
+// Main thread: the meal block the player's game reports (proto::kMealBytes), stored with its points and given back at a join or travel.
+void update_meal(unsigned slot, std::vector<uint8_t> meal);
 // Game thread: ability points the server's game gave this player, added to the stored balance and sent to the player.
 void grant_pp(unsigned slot, uint32_t more);
 // Game thread: the game took its copy for a world save, the points as they are now are that save's. Main thread: the save is on disk, they
@@ -45,6 +48,7 @@ void hold();
 void keep(uint32_t save);
 void game_frame(double now_s);
 bool seated(unsigned slot);
+std::optional<uint16_t> pp_for(const std::string& uuid);
 std::string who(unsigned slot);
 std::string name(unsigned slot);   // the seated player's join name, empty for nobody (who() is a log label, never shown in game)
 std::string uuid(unsigned slot);   // the seated player's UUID (32 hex digits), empty for nobody

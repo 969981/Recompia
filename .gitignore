@@ -22,8 +22,8 @@ pkp.ini
 pipeline_keys.bin
 # tool output
 node_modules/
-# the save editor build (launcher/scripts/build-pokohex.sh)
-launcher/public/pokohex/
+# the launcher has its own repository, Dittobyte/launcher: a copy an older checkout put here never goes into git
+/launcher/
 target/
 bin/
 obj/
@@ -40,3 +40,11 @@ __pycache__/
 # (tools/shaders/scripts/setup_ryujinx.ps1 stages the projects it needs) and a local .NET SDK
 /refs/
 tools/.dotnet/
+
+# AI instruction files: kept locally, never in the repository
+/PROJECT.md
+/AGENTS.md
+/GEMINI.md
+/CLAUDE.md
+/.claude/
+/.github/copilot-instructions.md

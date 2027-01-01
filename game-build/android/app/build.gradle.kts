@@ -144,6 +144,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-service:2.9.4")
     implementation("androidx.navigation:navigation-compose:2.9.5")
     implementation("androidx.documentfile:documentfile:1.1.0")
+    implementation("org.khronos.openxr:openxr_loader_for_android:1.1.65")   // the headset session; same version as runtime/cmake/android_openxr.cmake
     // .nup game packages hold zstd-compressed files (build/Nup.kt): zstd-jni's decoder (BSD-2-Clause, zstd BSD-3-Clause); 1.5.7-12 is the newest that builds against compileSdk 36 (later ones ask for 37)
     implementation("com.github.luben:zstd-jni:1.5.7-12@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")

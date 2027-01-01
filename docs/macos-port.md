@@ -650,7 +650,7 @@ cmake -S game-build -B build/rtb -G Ninja -DCMAKE_BUILD_TYPE=Release -DPKP_RT_DL
 cmake --build build/rtb -j 6
 ```
 
-The release is a zip (`launcher/scripts/make-mac.sh`): `Recompia-<version>/` with the launcher, `tools/` (the lifter,
+The release is a zip (`game-build/scripts/make-mac.sh`): `Recompia-<version>/` with the launcher, `tools/` (the lifter,
 the SDK sources, the shader harness, MoltenVK) and `libpkp_rt.dylib`, plus the Gatekeeper note. The package carries no game code and
 no Python: Set up fetches python-build-standalone and the lz4 and capstone wheels into `tools/macos` at the first run, the
 way the Linux package does, and compiles with the Apple clang of the Command Line Tools. The game folder (`pkp`, `pkp.ini`,
@@ -659,7 +659,7 @@ way the Linux package does, and compiles with the Apple clang of the Command Lin
 
 Only two files in that bundle need macOS: the launcher (Tauri's bundler) and `libpkp_rt.dylib` (it links the SDK's
 frameworks). Everything else — the lifter, the SDK sources, the shader harness as a self-contained `osx-arm64` publish,
-MoltenVK and the prompt icons — is staged on a Linux runner by `launcher/scripts/make-payload.sh`, so the macOS runner only
+MoltenVK and the prompt icons — is staged on a Linux runner by `game-build/scripts/make-payload.sh`, so the macOS runner only
 compiles and signs (`macos-payload` -> `macos` in `release.yml`).
 
 That writes `libpkp_rt.dylib` (the runtime and the game module) and `pkp` (`src/pkp_stub.cpp` plus the lifted modules,

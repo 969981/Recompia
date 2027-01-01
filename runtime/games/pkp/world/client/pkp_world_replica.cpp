@@ -45,10 +45,12 @@ struct Ent {
     uint16_t key = 0, actor_id = 0;
     std::vector<uint8_t> look;
     std::deque<Sample> s;
+    bool hidden_wait = false, motion_hidden = false, talks = false;   // residents: of the newest state
     proto::Activity activity;   // residents: of the newest state
     uint8_t photo_pose = 0;     // the same
     uint16_t photo_partner = 0;   // the same
-    uint16_t thought = 0;         // the same
+    uint8_t work_pose = 0;        // the same
+    proto::TalkOffers offers;     // the same
     bool spawned = false;   // a spawn came (a state alone also makes the entry, counted as unspawned)
 };
 struct Pose {
@@ -58,10 +60,12 @@ struct Pose {
     float pos[3];
     float heading;
     bool have;
+    bool hidden_wait, motion_hidden, talks;
     proto::Activity activity;
     uint8_t photo_pose;
     uint16_t photo_partner;
-    uint16_t thought;
+    uint8_t work_pose;
+    proto::TalkOffers offers;
     proto::Anim anim;   // of the older sample around the pose's time (the pose and its animation keep the same delay)
 };
 
@@ -81,6 +85,7 @@ float g_own[3] = {}, g_own_head = 0;
 bool g_own_ok = false, g_own_air = false, g_own_idle = false;
 proto::Anim g_own_anim;                  // g_mu
 uint16_t g_own_hand = 0;                 // g_mu: the liquid it holds
+uint8_t g_own_emote = 0;                 // g_mu: active emote id
 constexpr double kLateRowSeconds = 2.0;  // rows for a despawned player that come this soon after its despawn are dropped
 std::map<uint32_t, double> g_despawned_s;   // g_mu: player entity id -> when its despawn came
 uint64_t g_rx_late_rows = 0;                // g_mu
@@ -139,9 +144,13 @@ bool pose_at(const Ent& e, double t, Pose* p) {
     p->key = e.key;
     p->actor_id = e.actor_id;
     p->activity = e.activity;
+    p->hidden_wait = e.hidden_wait;
+    p->motion_hidden = e.motion_hidden;
+    p->talks = e.talks;
     p->photo_pose = e.photo_pose;
     p->photo_partner = e.photo_partner;
-    p->thought = e.thought;
+    p->work_pose = e.work_pose;
+    p->offers = e.offers;
     p->have = !e.s.empty();
     if (!p->have) return false;
     const Sample* a = &e.s.front();
@@ -238,6 +247,16 @@ void set_photo_pose(::Ctx* c, uint16_t chara, uint64_t actor, uint8_t want, uint
         NXLOG_I(kTag, "replica: creature %u photo pose %u -> %u (change #%u)", chara, here, want, changes);
 }
 
+// The same for what it does at the machine it makes items with.
+void set_work_pose(::Ctx* c, uint16_t chara, uint64_t actor, uint8_t want) {
+    const uint64_t at = residents::work_pose(c, actor);
+    const uint8_t here = at ? guest::rd<uint8_t>(at) : want;
+    if (here == want) return;
+    guest::wr<uint8_t>(at, want);
+    static uint32_t changes = 0;   // game thread
+    if (++changes <= 200 || changes % 50 == 0) NXLOG_I(kTag, "replica: creature %u at its machine: %u -> %u (change #%u)", chara, here, want, changes);
+}
+
 void apply_time(::Ctx* c, const proto::WorldTime& t) {
     const uint64_t r = root();
     const uint64_t env = guest::deref(g_base + L::kEnvironment);
@@ -276,6 +295,9 @@ int pm_slot_for(int k, int member) {
 }
 
 void drive_players(::Ctx* c, const std::vector<Pose>& poses, const std::map<uint16_t, std::vector<uint8_t>>& looks, int member, double t) {
+    // Stage loading initially gives the local body member 0. Wait for its assigned ID before spawning another member 0.
+    const uint64_t own = players::in_slot(g_base, 0);
+    if (!own || member < 0 || players::member_index(own) != static_cast<unsigned>(member)) return;
     std::array<bool, players::kSlots> want{};
     for (const Pose& p : poses) {
         if (p.kind != proto::EntityKind::Player || !p.have) continue;
@@ -694,9 +716,13 @@ void on_state(const proto::EntityState& st, double now) {
         s.anim = r.anim;
         e.s.push_back(s);
         e.activity = r.activity;
+        e.hidden_wait = !(r.flags & proto::kEntityVisible);
+        e.motion_hidden = (r.flags & proto::kEntityMotionHidden) != 0;
+        e.talks = (r.flags & proto::kEntityTalks) != 0;
         e.photo_pose = r.photo_pose;
         e.photo_partner = r.photo_partner;
-        e.thought = r.thought;
+        e.work_pose = r.work_pose;
+        e.offers = r.offers;
         while (e.s.size() > kKeep) e.s.pop_front();
     }
 }
@@ -722,7 +748,7 @@ void on_time(const proto::WorldTime& t) {
     g_time_new = true;
 }
 
-bool own_position(float pos[3], float* heading, bool* airborne, bool* idle, proto::Anim* anim, uint16_t* hand_item) {
+bool own_position(float pos[3], float* heading, bool* airborne, bool* idle, proto::Anim* anim, uint16_t* hand_item, uint8_t* emote) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_own_ok) return false;
     std::memcpy(pos, g_own, sizeof g_own);
@@ -731,6 +757,7 @@ bool own_position(float pos[3], float* heading, bool* airborne, bool* idle, prot
     *idle = g_own_idle;
     *anim = g_own_anim;
     *hand_item = g_own_hand;
+    if (emote) *emote = g_own_emote;
     return true;
 }
 
@@ -787,6 +814,11 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         if (!(a.carried == g_own_logged.carried))
             NXLOG_I(kTag, "replica: own player shows block %u object %u item %u (action %u)", a.carried.block, a.carried.part, a.carried.item,
                     a.action);
+        if (!(a.held == g_own_logged.held))
+            NXLOG_I(kTag, "replica: own player holds kind %u slot %u id %u (action %u)", a.held.kind, a.held.slot, a.held.id, a.action);
+        static unsigned water_changes = 0;   // game thread
+        if (a.water != g_own_logged.water && (++water_changes <= 200 || water_changes % 50 == 0))
+            NXLOG_I(kTag, "replica: own player is %s water (change %u)", a.water ? "in" : "out of", water_changes);
         g_own_logged = a;
         log_own_idle(own);
         std::lock_guard<std::mutex> lk(g_mu);
@@ -797,6 +829,9 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         g_own_anim = a;
         const players::Hand hand = players::hand(own);
         g_own_hand = hand.ok && hand.state == L::kHandHolds ? hand.item : 0;
+        const uint8_t em = players::emote(c, g_base, own);
+        if (em != g_own_emote) NXLOG_I(kTag, "replica: own player emote %u -> %u (action %u)", g_own_emote, em, a.action);
+        g_own_emote = em;
         g_own_ok = true;
     }
     if (!logic_off) return;   // the game's own logic still places this stage (the settle): nothing is driven yet
@@ -858,8 +893,18 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
             }
         }
         set_activity(p.key, p.activity);
+        // A new local actor can start hidden even after the server's resident has left its wait.
+        // Let the game's fade update just this reason, including on an actor replaced after joining.
+        if constexpr (L::kBodyFades != 0) {
+            const bool hidden = (guest::rd<uint32_t>(a + L::kBodyFades) & (1u << L::kResidentWaitFade)) != 0;
+            if (hidden != p.hidden_wait) {
+                guest::call_nf<3, 1>(c, g_base + L::kActorFadeSet, {a, L::kResidentWaitFade, p.hidden_wait}, {0.25f});
+                NXLOG_I(kTag, "replica: resident %u hidden wait %u -> %u from server", p.key, unsigned(hidden), unsigned(p.hidden_wait));
+            }
+        }
         set_photo_pose(c, p.key, a, p.photo_pose, p.photo_partner);
-        thoughts::creature(c, g_base, p.key, a, p.thought);
+        set_work_pose(c, p.key, a, p.work_pose);
+        thoughts::creature(c, g_base, p.key, a, p.offers);
         set_resident(c, a, p.pos, p.heading);
         float rstep[3] = {};
         if (auto pit = g_res_last_pos.find(p.key); pit != g_res_last_pos.end()) {
@@ -872,7 +917,8 @@ void game_frame(::Ctx* c, bool up, bool logic_off, int member) {
         }
         g_res_last_pos[p.key] = {p.pos[0], p.pos[1], p.pos[2]};
         players::set_step(c, g_base, a, rstep);
-        remote_anim::resident(c, p.key, a, p.anim, t);
+        remote_anim::resident_fade(c, p.key, a, p.motion_hidden, p.talks, t);
+        remote_anim::resident(c, p.key, a, p.anim, p.talks, t);
         ++bound;
         ++g_driven;
     }

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher on a headset (MainActivity): the texts that say "phone" elsewhere. Machine translation -->
+    <string name="ui_tagline">Deine eigene Kopie des Spiels, neu gebaut, um nativ auf diesem Headset zu laufen.</string>
+    <string name="ui_welcome_body">Recompia macht aus deiner eigenen Kopie des Spiels ein Programm, das nativ auf diesem Headset läuft. Das Spiel wird hier, auf diesem Headset, aus deinen Dateien gebaut.</string>
+    <string name="ui_welcome_no_download">Recompia lädt niemals Spieldaten herunter und enthält keine Spieldateien. Alles bleibt auf diesem Headset.</string>
+    <string name="ui_welcome_time">Das Bauen dauert auf einem Headset lange. Lass es am Ladegerät und an einem kühlen Ort.</string>
+    <string name="ui_dump_found">Auf diesem Headset gefunden</string>
+    <string name="ui_dump_in_place">Direkt verwendet: Die Dateien bleiben, wo sie sind. Das spart %1$s auf diesem Headset.</string>
+    <string name="ui_build_body">Das Spiel wird auf diesem Headset aus deinen Dateien gebaut. Fertige Arbeit bleibt erhalten: Wenn der Build anhält, geht es dort weiter, wo er aufgehört hat.</string>
+    <string name="ui_build_tune_sub">Etwa 3 bis 5 Prozent mehr fps. Das Spiel läuft dann nur auf diesem Headset. Keine zusätzliche Build-Zeit.</string>
+    <string name="ui_pgo_session_body">Die Testversion ist gebaut. Als Nächstes startet das Spiel und spielt etwa 10 bis 20 Minuten lang von selbst, auf einer Kopie deines Spielstands, um zu lernen, wie das Spiel läuft. Lass das Headset am Ladegerät und rühr es nicht an: Das Spiel schließt sich von selbst. Komm dann hierher zurück und setz den Build fort.</string>
+    <string name="ui_build_long">Dieser Schritt dauert auf einem Headset am längsten.</string>
+    <string name="ui_shaders_needed">Das Spiel braucht auch seinen Shader-Cache: Übersetze ihn auf diesem Headset oder importiere ihn aus einer Recompia-Installation auf einem PC.</string>
+    <string name="ui_heat_warm">Headset ist warm: Bauen kann langsamer werden</string>
+    <string name="ui_heat_hot">Headset drosselt: Lass es abkühlen</string>
+    <string name="ui_plug_in">Schließ das Headset ans Ladegerät an: Ein Build braucht viel Strom.</string>
+    <string name="ui_shaders_no_setup">Dem Shader-Cache auf diesem Headset fehlt seine setup.json. Importiere ihn erneut aus der PC-Installation oder prüfe ihn hier: Jeder Shader darin wird mit seiner Liste verglichen, und der Cache wird als bereit markiert, wenn nichts fehlt.</string>
+    <string name="ui_shaders_check_short">Die Shader-Liste enthält %1$d der %2$d Shader-Blöcke des Spiels: Der Cache ist unvollständig. Importiere ihn erneut aus der PC-Installation oder übersetze auf diesem Headset.</string>
+    <string name="ui_help_6">Eine auf einem PC gebaute Android-Spielbibliothek (libpkpgame.so) kommt auf dem Headset nach Recompia/build (/sdcard/Recompia/build/libpkpgame.so): Der Schritt Bauen findet sie dort, prüft sie und bietet an, sie zu verwenden.</string>
+    <string name="ui_heap_file_short">Dieses Headset nutzt etwa %1$d GB freien Speicher als zusätzlichen Arbeitsspeicher für das Spiel, und derzeit ist weniger frei. Das Spiel startet ohne ihn und kann weniger stabil sein: Gib für beste Ergebnisse etwas Speicher frei.</string>
+    <string name="ui_defaults_cautious">Die Standardwerte sind für dieses Headset vorsichtig gewählt; erhöhe die Auflösung in den Einstellungen, wenn es gut läuft.</string>
+    <string name="ui_gpu_what">Mit einem eigenen Vulkan-Treiber wie Mesa Turnip wird das Spiel auf Adreno-GPUs korrekt und oft schneller dargestellt, wo der Treiber des Headsets ein schwarzes Bild zeigen kann.</string>
+    <string name="ui_gpu_not_adreno">Eigene Treiber sind für Qualcomm-Adreno-GPUs. Dieses Headset hat eine andere GPU, daher verwendet das Spiel den Treiber des Headsets.</string>
+    <string name="ui_gpu_recommend">Auf diesem Headset nötig: Mit dem Treiber des Headsets zeigt das Spiel ein schwarzes Bild. Mesa Turnip ist der unterstützte Treiber.</string>
+    <string name="ui_gpu_err_arch">%1$s ist nicht für dieses Headset gebaut (64-Bit-Arm nötig).</string>
+    <string name="ui_gpu_skip_text">Auf diesem Headset zeigt das Spiel mit dem Treiber des Headsets ein schwarzes Bild. Ein Treiber kann später unter Einstellungen &gt; GPU-Treiber installiert werden.</string>
+    <string name="ui_gpu_home_missing">Kein eigener GPU-Treiber: Mit dem Treiber dieses Headsets zeigt das Spiel ein schwarzes Bild.</string>
+    <string name="ui_shaders_translate">Auf diesem Headset übersetzen</string>
+    <string name="ui_gpu_fell_back">Der GPU-Treiber konnte nicht geladen werden, daher hat das Spiel den Treiber des Headsets verwendet: %1$s</string>
+    <string name="ui_help_title">So kommen deine Spieldateien auf das Headset</string>
+    <string name="ui_help_detail">Deinen eigenen Dump auf dieses Headset kopieren</string>
+    <string name="ui_help_2">Etwa 7,3 GB für die Spieldateien, 2,6 GB, während das Spiel gebaut wird (0,6 GB bleiben), und 6,6 GB für die Shader. Um die Shader auf dem Headset zu bauen, müssen am Anfang 12 GB frei sein.</string>
+    <string name="ui_help_3_title">Kopiere den Ordner auf das Headset</string>
+    <string name="ui_help_3">Verbinde das Headset per USB-Kabel mit dem PC, wähle am Headset Dateiübertragung und kopiere den ganzen Ordner in den Ordner Download des Headsets. Eine microSD-Karte oder ein USB-Stick geht auch. Kopiere im Binärmodus: Eine FTP-Kopie im Textmodus beschädigt die Dateien.</string>
+    <string name="ui_help_4">Unter Spieldateien wird ein Ordner in Download oder auf der obersten Ebene des Headset-Speichers bei Auf diesem Headset gefunden aufgeführt. Andernfalls drück auf Ordner auswählen und wähle ihn. Die Dateien werden dort gelesen, wo sie liegen; es wird nichts kopiert.</string>
+    <string name="ui_help_5">Eine Recompia-Installation auf einem PC hat einen Ordner shader_cache. Kopiere ihn nach Recompia/shader_cache auf dem Headset (/sdcard/Recompia/shader_cache, ohne seinen Ordner corpus): Recompia findet ihn dort und prüft ihn, das erspart die lange Shader-Übersetzung auf dem Headset.</string>
+    <string name="ui_storage_where">Dieses Headset</string>
+    <string name="ui_storage_shaders_detail">Zum Spielen nötig. Nach dem Löschen übersetze ihn erneut auf diesem Headset oder importiere ihn von einem PC.</string>
+    <string name="ui_confirm_shaders">Der Shader-Cache wird gelöscht. Er muss auf diesem Headset übersetzt oder erneut importiert werden, bevor das Spiel richtig aussieht. Spielstände und Spieldateien bleiben.</string>
+</resources>

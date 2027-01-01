@@ -31,6 +31,7 @@ Built pick_up_part(int x, int y, int z, uint16_t part);
 Built pickup(uint16_t net, uint32_t item);
 Built drop(uint8_t bar, uint8_t count);
 Built talk(uint16_t chara);
+Built doll(uint16_t item);
 // P6a: Buy {screen player, entry, count, flag}, Claim {id}.
 Built menu(proto::IntentType t, std::array<uint32_t, 4> args);
 // P6a: `count` of bag slot `bag_slot` into the container's first slot. False (with *why) when the bag record does not hold them.

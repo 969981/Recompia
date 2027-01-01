@@ -44,6 +44,7 @@ struct ProgLayout {
     bool c0_graphics = false;                   // a graphics stage reads c[0]: its bank holds the draw's base instance (nvn_driver_bank.h)
     // Asked once per program by the render thread, at its first draw into a colour target (-1: not asked).
     mutable int8_t fs_tonemap = -1;             // the fragment shader is the tone-map shader (extras::hdr_is_tonemap)
+    mutable int8_t fs_glass = -1;               // the fragment shader draws window glass (game::Render::glass_fs)
     mutable int8_t fs_stretch = -1;             // the fragment shader is a scene stretch shader of the game (extras::is_scene_stretch)
 };
 
@@ -85,7 +86,8 @@ struct GraphicsKey {
     uint8_t fb_loop = 0;                        // a colour attachment is in ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT (the draw samples it): built whole with
                                                 // COLOR_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT, never linked from parts (was the pad byte: the key file layout is the same)
     uint8_t unscaled = 0;                       // the fragment shader runs without the texture scales (unscaled_fragment; was a pad byte)
-    uint8_t pad_[6] = {};                       // explicit, always zero: the compiler's padding before `tess` (same offsets, so the key file layout is unchanged);
+    uint8_t no_shadow_blur = 0;                 // the fragment shader skips spirv_shadow_blur when shadow_map_scale <= 1.0 and render_scale <= 1.0 on Adreno (was a pad byte)
+    uint8_t pad_[5] = {};                       // explicit, always zero: the compiler's padding before `tess` (same offsets, so the key file layout is unchanged);
                                                 // with it the struct has no padding bytes and hash() / operator== (word / memcmp) see only defined values
     // Tessellation control and evaluation stages (null: none). Last, so that the prewarm key file keeps its record layout (it records the bytes
     // before these and never a tessellated key). A key with them has topology PATCH_LIST and patch_control_points = the NVN patch size.
@@ -101,6 +103,10 @@ bool texture_scales_are_one();
 bool unscaled_shaders();
 // GraphicsKey::unscaled for a key with this fragment stage.
 bool unscaled_fragment(bool has_fragment, bool no_out, bool dual_src);
+// Whether fragment shaders skip spirv_shadow_blur now: shadow_map_scale <= 1.0 and render_scale <= 1.0 on Adreno (no sampled texture is scaled above 1.0).
+bool no_shadow_blur_shaders();
+// GraphicsKey::no_shadow_blur for a key with this fragment stage.
+bool no_shadow_blur_fragment(bool has_fragment);
 
 // The pipeline for a key, created on first use (logged; counters). Null on failure (the draw is skipped).
 VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout);
@@ -191,7 +197,12 @@ uint64_t draws_skipped_async();              // draws skipped while their pipeli
 uint32_t xfb_stride(const ShaderInfo* vs);
 
 // Persistent buffers every draw may bind: the driver constants (c[0]) image and a shader's constant data (c[1]).
-VkBuffer constant_data_buffer(const ShaderInfo* s, VkDeviceSize* range);
+// `whole`: where the constant data holds a fade's pattern (fade_table), a copy with the pattern levelled, so that a fading thing is whole or gone.
+VkBuffer constant_data_buffer(const ShaderInfo* s, VkDeviceSize* range, bool whole = false);
+// Byte offset of the 4x4 pattern a shader leaves out pixels by (16 floats, an even ladder from 0 to 1 in any order), or -1.
+int fade_table(const uint8_t* data, size_t size);
+// The level of those copies: a thing the game has faded to it or below is gone, above it is whole. Render thread.
+void fade_level(float level);
 VkBuffer driver_constants_buffer(VkDeviceSize* range);
 
 // ---- pipeline libraries (nvn_gpl.cpp, VK_EXT_graphics_pipeline_library) ------------------------------------------------------

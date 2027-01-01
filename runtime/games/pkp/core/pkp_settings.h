@@ -55,6 +55,7 @@ enum class Key : uint8_t {
     LodDistance,
     QualityProbe,
     GameTaa,
+    PhotoGallery,
     // gameplay and menus
     LinkInteractEverywhere,
     UuidRepair,
@@ -96,6 +97,7 @@ enum class Key : uint8_t {
     WorldV2Saves,
     WorldPauseWhenEmpty,
     DevTeleport,
+    FlatResolution,
     Count
 };
 

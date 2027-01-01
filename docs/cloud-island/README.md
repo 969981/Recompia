@@ -45,7 +45,7 @@ game cannot present one, so for each game run the launcher starts a small gatewa
 the server's certificate against the CA the portal handed out at sign-in. Signing in is optional: signed out the game plays as before
 with only Cloud Islands unavailable.
 
-All of it sits behind one launcher switch, **Settings > Game > Online > Cloud Islands** (marked Experimental; launcher.json
+All of it sits behind one launcher switch, **Launcher settings > Account > Cloud Islands** (marked Experimental; launcher.json
 `cloud_islands`), off by default. Off, the launcher is as it was without Cloud Islands: no account chip, no sign-in screen, no
 gateway, and the game is not pointed at a server (a `cloud_server` left in pkp.ini is overridden with an empty one for the run).
 Switching it off keeps the sign-in (the device folder). Switching it on opens the sign-in screen at once (Skip or Back returns to
@@ -110,15 +110,14 @@ ports and `cloud_ca` = that file.
 
 ## The game executable needs 131 more entries
 
-`main-extra-entries-2.0.1a.txt` lists 131 function entries in main's online code (0x1730000 to 0x1770000) that the lifter does not
-find: 74 are only stored as 64-bit words, 57 are only reached through a computed address. This branch has them in
-`extra_entries['main']` (`recomp/games/pkp/config.py`), and `recomp/nxrecomp/env.py` gives an extra entry in main a real extent (up to
+131 function entries in main's online code (0x1870000 to 0x18b0000) are not found by the lifter: 74 are only stored as 64-bit words,
+57 are only reached through a computed address. They are in `extra_entries['main']` (`recomp/games/pkp/config.py`), and `recomp/nxrecomp/env.py` gives an extra entry in main a real extent (up to
 the next known start) instead of 4 bytes. A game built before this change must be rebuilt.
 Other computed targets in that range are jump-table labels and must not become entries.
 
 ## Version-specific parts still in the runtime
 
-`network_cloud.cpp` runs `nn::os::detail::DispatchFiberContext` (sdk+0x14f648, the same sdk in 2.0.1a and 3.0.0) on host fibers, from
+`network_cloud.cpp` runs `nn::os::detail::DispatchFiberContext` (sdk+0x14f648) on host fibers, from
 the entry hook in `recomp/games/pkp/sdk.sites`. A game built before that site was added must be rebuilt.
 
 ## Testing with two copies of one save

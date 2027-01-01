@@ -6,7 +6,7 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your own dump of the game for Nintendo Switch 2, version 3.0.0 (2.0.1a also works), as one decrypted .nup file.",
+      "label": "Your own dump of the game for Nintendo Switch 2, version 3.0.0, as one decrypted .nup file.",
       "formats": [{ "type": "file", "extensions": ["nup"] }],
       "check": { "nup_build_id": "24b7f2793553d9d274609fdd0db4b90f032c50db" }
     },
@@ -25,7 +25,7 @@
     "done": ["{install}/build/done.json", "{install}/shader_cache/spirv/results.tsv"],
     "keeps_copy": true
   },
-  "start": { "program": ["Recompia.exe", "Recompia.AppImage", "Recompia", "PokopiaLauncher.exe", "PokopiaLauncher.AppImage", "PokopiaLauncher"] },
+  "start": { "program": ["Recompia.exe", "Recompia.AppImage", "Recompia", "PokopiaLauncher.exe", "PokopiaLauncher.AppImage", "PokopiaLauncher"], "opens": "launcher" },
   "saves": ["{install}/save"],
   "folders": {
     "game": [{ "path": "{install}/nup_dump" }, { "path": "{install}" }],

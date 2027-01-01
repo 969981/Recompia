@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher on a headset (MainActivity): the texts that say "phone" elsewhere. Machine translation -->
+    <string name="ui_tagline">Votre propre copie du jeu, recompilée pour s\'exécuter nativement sur ce casque.</string>
+    <string name="ui_welcome_body">Recompia transforme votre propre copie du jeu en un programme qui s\'exécute nativement sur ce casque. Le jeu est compilé ici, sur ce casque, à partir de vos fichiers.</string>
+    <string name="ui_welcome_no_download">Recompia ne télécharge jamais de données du jeu et ne contient aucun fichier du jeu. Tout reste sur ce casque.</string>
+    <string name="ui_welcome_time">La compilation prend beaucoup de temps sur un casque. Laissez-le branché, dans un endroit frais.</string>
+    <string name="ui_dump_found">Trouvés sur ce casque</string>
+    <string name="ui_dump_in_place">Utilisés sur place : les fichiers restent où ils sont, ce qui économise %1$s sur ce casque.</string>
+    <string name="ui_build_body">Le jeu est compilé sur ce casque à partir de vos fichiers. Le travail terminé est conservé : si la compilation s\'arrête, elle reprend là où elle en était.</string>
+    <string name="ui_build_tune_sub">Environ 3 à 5 pour cent de fps en plus. Le jeu ne fonctionne alors que sur ce casque. Aucun temps de compilation supplémentaire.</string>
+    <string name="ui_pgo_session_body">La version de test est compilée. Le jeu va maintenant démarrer et jouer tout seul pendant environ 10 à 20 minutes, sur une copie de votre sauvegarde, pour apprendre comment il s\'exécute. Laissez le casque en charge et n\'y touchez pas : le jeu se ferme tout seul. Revenez ensuite ici et continuez la compilation.</string>
+    <string name="ui_build_long">Cette étape est la plus longue sur un casque.</string>
+    <string name="ui_shaders_needed">Le jeu a aussi besoin de son cache de shaders : traduisez-le sur ce casque, ou importez-le depuis une installation de Recompia sur un PC.</string>
+    <string name="ui_heat_warm">Casque chaud : la compilation peut ralentir</string>
+    <string name="ui_heat_hot">Casque ralenti : laissez-le refroidir</string>
+    <string name="ui_plug_in">Branchez le casque : une compilation consomme beaucoup d\'énergie.</string>
+    <string name="ui_shaders_no_setup">Il manque au cache de shaders de ce casque son fichier setup.json. Importez-le de nouveau depuis l\'installation PC, ou vérifiez-le ici : chaque shader est comparé à sa liste, et le cache est marqué comme prêt si rien ne manque.</string>
+    <string name="ui_shaders_check_short">La liste des shaders contient %1$d des %2$d blocs de shaders du jeu : le cache est incomplet. Importez-le de nouveau depuis l\'installation PC, ou traduisez les shaders sur ce casque.</string>
+    <string name="ui_help_6">Une bibliothèque du jeu pour Android compilée sur un PC (libpkpgame.so) se place dans Recompia/build sur le casque (/sdcard/Recompia/build/libpkpgame.so) : l\'étape Compilation l\'y trouve, la vérifie et propose de l\'utiliser.</string>
+    <string name="ui_heap_file_short">Ce casque utilise environ %1$d Go de stockage libre comme mémoire supplémentaire pour le jeu, et il en reste moins que cela actuellement. Le jeu démarre sans cette mémoire et peut être moins stable : libérez de l\'espace pour de meilleurs résultats.</string>
+    <string name="ui_defaults_cautious">Les réglages par défaut sont prudents pour ce casque ; augmentez la résolution dans Paramètres si le jeu tourne bien.</string>
+    <string name="ui_gpu_what">Un pilote Vulkan personnalisé comme Mesa Turnip permet au jeu de s\'afficher correctement, et souvent plus vite, sur les GPU Adreno, là où le pilote du casque peut donner une image noire.</string>
+    <string name="ui_gpu_not_adreno">Les pilotes personnalisés sont destinés aux GPU Qualcomm Adreno. Ce casque a un autre GPU : le jeu utilise donc le pilote du casque.</string>
+    <string name="ui_gpu_recommend">Nécessaire sur ce casque : le jeu affiche une image noire avec le pilote du casque. Mesa Turnip est le pilote pris en charge.</string>
+    <string name="ui_gpu_err_arch">%1$s n\'est pas compilé pour ce casque (Arm 64 bits requis).</string>
+    <string name="ui_gpu_skip_text">Sur ce casque, le jeu affiche une image noire avec le pilote du casque. Un pilote peut être installé plus tard dans Paramètres &gt; Pilote GPU.</string>
+    <string name="ui_gpu_home_missing">Aucun pilote GPU personnalisé : le jeu affiche une image noire avec le pilote de ce casque.</string>
+    <string name="ui_shaders_translate">Traduire sur ce casque</string>
+    <string name="ui_gpu_fell_back">Le pilote GPU n\'a pas pu être chargé, le jeu a donc utilisé le pilote du casque : %1$s</string>
+    <string name="ui_help_title">Comment mettre vos fichiers du jeu sur le casque</string>
+    <string name="ui_help_detail">Copier votre propre dump sur ce casque</string>
+    <string name="ui_help_2">Environ 7,3 Go pour les fichiers du jeu, 2,6 Go pendant la compilation du jeu (0,6 Go restent occupés) et 6,6 Go pour les shaders. Préparer les shaders sur le casque nécessite 12 Go libres au départ.</string>
+    <string name="ui_help_3_title">Copiez le dossier sur le casque</string>
+    <string name="ui_help_3">Reliez le casque au PC avec un câble USB, choisissez Transfert de fichiers sur le casque, puis copiez le dossier entier dans le dossier Download du casque. Une carte microSD ou une clé USB fonctionne aussi. Copiez en mode binaire : une copie FTP en mode texte abîme les fichiers.</string>
+    <string name="ui_help_4">Dans Fichiers du jeu, un dossier placé dans Download ou à la racine du stockage du casque est listé sous Trouvés sur ce casque. Sinon, appuyez sur Choisir un dossier et sélectionnez-le. Les fichiers sont lus là où ils se trouvent ; rien n\'est copié.</string>
+    <string name="ui_help_5">Une installation de Recompia sur un PC a un dossier shader_cache. Copiez-le dans Recompia/shader_cache sur le casque (/sdcard/Recompia/shader_cache, sans son dossier corpus) : Recompia l\'y trouve et le vérifie, ce qui évite la longue traduction des shaders sur le casque.</string>
+    <string name="ui_storage_where">Ce casque</string>
+    <string name="ui_storage_shaders_detail">Nécessaire pour jouer. Après suppression, retraduisez-le sur ce casque ou importez-le depuis un PC.</string>
+    <string name="ui_confirm_shaders">Le cache de shaders est supprimé. Il doit être traduit sur ce casque ou importé de nouveau pour que le jeu s\'affiche correctement. Les sauvegardes et les fichiers du jeu restent.</string>
+</resources>

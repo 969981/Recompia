@@ -103,6 +103,7 @@ public:
 
     // The Renderer overlay hook: builds and draws the menu on top of the frame (no-op while hidden, unless the counter is on).
     void draw(const FrameInfo& f);
+    void draw_again(const FrameInfo& f);   // the draw data of the last draw() into another image (a generated frame)
     void install_on_renderer();              // renderer->set_overlay_hook(draw)
 
     uint64_t frames_drawn() const;

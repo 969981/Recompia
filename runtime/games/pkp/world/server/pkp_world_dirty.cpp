@@ -46,7 +46,7 @@ Corrections g_corrections;
 std::map<uint32_t, proto::CellRow> g_sent;   // cell word -> the last row sent for it (the replay)
 // game thread
 bool g_was_up = false;
-uint64_t g_dropped = 0, g_rows = 0, g_same = 0, g_unloaded = 0, g_frames_with_rows = 0;
+uint64_t g_dropped = 0, g_island_dropped = 0, g_rows = 0, g_same = 0, g_unloaded = 0, g_frames_with_rows = 0;
 uint64_t g_frame = 0;
 
 // #1268: the sweep. Not every cell writer of the game goes through the mark or the cell writer (field grass 0x03 turning to dry field
@@ -262,11 +262,14 @@ void stop() {
     g_base = 0;
 }
 
-void game_frame(::Ctx* c, bool stage_up) {
+void game_frame(::Ctx* c, bool stage_up, bool building_island) {
     if (!g_base) return;
     ++g_frame;
+    // A Dream Island is made after its stage came up, about a million cells. The save asked on arrival is copied after the last of them.
+    const char* down = stage_up && building_island ? "a Dream Island is being made" : "the stage went down";
+    if (building_island) stage_up = false;
     if (!stage_up && g_was_up) {
-        NXLOG_I(kTag, "dirty: sweep: the stage went down after %llu chunk sweeps: %llu cells changed with no game mark [%s]",
+        NXLOG_I(kTag, "dirty: sweep: %s after %llu chunk sweeps: %llu cells changed with no game mark [%s]", down,
                 static_cast<unsigned long long>(g_sweeps), static_cast<unsigned long long>(g_unmarked), unmarked_line().c_str());
         sweep_reset();
         g_unmarked = g_unmarked_logged = g_sweeps = 0;
@@ -286,10 +289,14 @@ void game_frame(::Ctx* c, bool stage_up) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!stage_up) {
             g_dropped += g_marked.size();
+            if (building_island) {
+                g_island_dropped += g_marked.size();
+                g_recent.clear();   // the sweep starts with new copies afterwards
+            }
             g_marked.clear();
             g_marked_set.clear();
             if (g_was_up && (!g_sent.empty() || !g_out.rows.empty()))   // P7: an area move; the old area's cells are in its STGDAT now
-                NXLOG_I(kTag, "dirty: the stage went down: the replay of %zu cells and %zu unsent rows of the old area dropped", g_sent.size(),
+                NXLOG_I(kTag, "dirty: %s: the replay of %zu cells and %zu unsent rows of the old area dropped", down, g_sent.size(),
                         g_out.rows.size());
             g_sent.clear();
             g_revisions.clear();
@@ -308,8 +315,9 @@ void game_frame(::Ctx* c, bool stage_up) {
     }
     if (!g_was_up) {
         g_was_up = true;
-        NXLOG_I(kTag, "dirty: a stage is up: %llu marks before it dropped (the stage's own load); marks by kind so far: %s",
-                static_cast<unsigned long long>(g_dropped), kinds_line().c_str());
+        NXLOG_I(kTag, "dirty: a stage is up: %llu marks before it dropped so far (stage loads), %llu of them while this Dream Island was made; marks by kind so far: %s",
+                static_cast<unsigned long long>(g_dropped), static_cast<unsigned long long>(g_island_dropped), kinds_line().c_str());
+        g_island_dropped = 0;
     }
     if (work.empty() && requested.empty()) return;
     auto read_row = [&](uint32_t w, proto::CellRow& r) {
@@ -378,9 +386,16 @@ void game_frame(::Ctx* c, bool stage_up) {
             NXLOG_I(kTag, "cell state (%d,%d,%d) upper=%02x previous_sent=%s current=%s", r.x(), r.y(), r.z(), r.bytes[12],
                     have_previous ? fields(previous.data()).c_str() : "unknown", fields(r.bytes.data()).c_str());
         }
-        if (!r.object.empty() && rows.size() < 64)
-            NXLOG_I(kTag, "object state (%d,%d,%d) type 0x%x: %zu bytes, starts %02x", r.x(), r.y(), r.z(), r.object[0] | (r.object[1] << 8),
-                    r.object.size() - 2, r.object[2]);
+        if (!r.object.empty() && rows.size() < 64) {
+            constexpr char hex[] = "0123456789abcdef";
+            std::string head;
+            for (size_t i = 2; i < r.object.size() && i < 18; ++i) {
+                head += hex[r.object[i] >> 4];
+                head += hex[r.object[i] & 15];
+            }
+            NXLOG_I(kTag, "object state (%d,%d,%d) type 0x%x: %zu bytes, head=%s", r.x(), r.y(), r.z(), r.object[0] | (r.object[1] << 8),
+                    r.object.size() - 2, head.c_str());
+        }
         rows.push_back(std::move(r));
     }
     Corrections corrections;

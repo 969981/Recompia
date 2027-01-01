@@ -37,6 +37,8 @@ std::vector<proto::Present> take();
 bool waiting(Wait* w);
 // The player's game closed its window by itself, as a command of its screen does first (pkp_world_talk_screen.h).
 void closed_by_player();
+// Closes an open message window before a screen command (e.g. 0x86 Rotom CD menu) that does not close it itself.
+void close_before_screen();
 // The answer to the wait; false with *why when it answers nothing that waits.
 bool answer(const proto::Answer& a, std::string* why);
 // The calls answered per window function, for the talk's last line.

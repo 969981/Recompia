@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// World server: the log of the challenges this world itself is recorded in (recomp/games/pkp/server_challenge_players_201.py, which calls
+// World server: the log of the challenges this world itself is recorded in (recomp/games/pkp/server_challenge_players.py, which calls
 // it right before the game's own code writes the record). Any thread.
 #include <atomic>
 #include <cstdint>

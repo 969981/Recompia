@@ -146,7 +146,7 @@ void Server::world_deltas() {
     tunnel::drain_with_actions(&a, &has_actions, &tout);
     for (const tunnel::Outgoing& o : tout) {
         auto send_to = [&](int idx) {
-            if (idx < 1 || idx > kMaxVisitors) return;
+            if (idx < 0 || idx >= static_cast<int>(slots_.size())) return;
             Slot& dst = slots_[idx];
             if (dst.state != Slot::Connected) return;
             ledger::Event le;
@@ -184,7 +184,7 @@ void Server::world_deltas() {
             ledger::answered(le, o.accepted < 0 ? std::nullopt : std::optional<bool>(o.accepted != 0));
         };
         if (o.target_slot == 0xff) {
-            for (int idx = 1; idx <= kMaxVisitors; ++idx) send_to(idx);
+            for (int idx = 0; idx < static_cast<int>(slots_.size()); ++idx) send_to(idx);
         } else {
             send_to(static_cast<int>(o.target_slot));
         }
@@ -201,7 +201,7 @@ void Server::world_deltas() {
     // Corrections never count as unsaved world changes or enter replay.
     for (const auto& [seat, batch] : corrections) {
         const auto [idx, epoch] = seat;
-        if (!idx || idx >= slots_.size()) continue;
+        if (idx >= slots_.size()) continue;
         Slot& dst = slots_[idx];
         if (dst.state != Slot::Connected || !dst.streaming || dst.awaiting || dst.absent ||
             !dst.placed || !epoch || dst.ability.epoch != epoch) continue;
@@ -210,7 +210,7 @@ void Server::world_deltas() {
     }
     auto send_event = [&](int slot, const proto::GameEvent& ev) {
         const std::vector<uint8_t> body = proto::encode(ev);
-        for (int idx = 1; idx <= kMaxVisitors; ++idx) {
+        for (int idx = 0; idx < static_cast<int>(slots_.size()); ++idx) {
             Slot& dst = slots_[idx];
             if ((slot >= 0 && slot != idx) || dst.state != Slot::Connected || !dst.streaming) continue;
             if (!send_reliable(dst, proto::Kind::GameEvent, body))
@@ -228,7 +228,7 @@ void Server::world_deltas() {
     }
     // Coalesce bag changes per slot to the latest authoritative commit in this drain so rapid back-to-back
     // pickups never transmit an intermediate bag record after a later tunnel response.
-    std::array<const actions::BagChange*, kPlayerSlots> latest_bag{};
+    std::vector<const actions::BagChange*> latest_bag(a.bags.empty() ? 0 : slots_.size());
     size_t away = 0, bags = 0;
     for (const actions::SaveMark& m : a.saves) {   // the bags as they were when the game took its copy, before later changes
         for (; away < m.away; ++away) records::set_bag(a.away[away].uuid, a.away[away].bag, a.away[away].why);
@@ -251,7 +251,7 @@ void Server::world_deltas() {
         }
         latest_bag[b.slot] = &b;
     }
-    for (unsigned slot = 0; slot < slots_.size(); ++slot) {
+    for (size_t slot = 0; slot < latest_bag.size(); ++slot) {
         const actions::BagChange* b = latest_bag[slot];
         if (!b) continue;
         Slot& s = slots_[slot];
@@ -299,6 +299,7 @@ void Server::game_deltas() {
         send_reliable(slots_[a.slot], proto::Kind::IntentAnswer, proto::encode(a.msg));
     }
     for (const state_check::Out& o : checks) {
+        if (o.slot >= slots_.size()) continue;
         Slot& s = slots_[o.slot];
         if (s.state == Slot::Connected && s.streaming && s.placed && !s.awaiting && !s.absent)
             send_reliable(s, proto::Kind::StateCheck, proto::encode(o.check));

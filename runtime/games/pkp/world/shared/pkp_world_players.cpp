@@ -30,6 +30,17 @@ void warp(::Ctx* c, uint64_t base, uint64_t ch, const float* pos, bool reset_pla
     guest::call_n<8>(c, base + L::kWarpPlayer, {ch, sp + 0x10, 0, 1, 1, reset_plan ? 1u : 0u, 0, 0}, sp);
 }
 
+// Before a body is deleted at the frame step. The creatures' path searches still run then and ask every body; the game deletes a player only
+// after it has stopped them. A second stop in the same frame, the game's own, finds the thread idle and goes straight on.
+void stop_path_searches(::Ctx* c, uint64_t base, unsigned pm_slot) {
+    if constexpr (L::kPathSearchStop == 0) return;
+    const uint64_t searches = guest::deref(base + L::kPathSearches);
+    if (!searches) return;
+    const unsigned left = guest::ok(searches + L::kPathSearchesLeft, 2) ? guest::rd<uint16_t>(searches + L::kPathSearchesLeft) : 0;
+    guest::call(c, base + L::kPathSearchStop, searches);
+    NXLOG_I(kTag, "players: path searches stopped before the body in PM slot %u goes (%u were not done)", pm_slot, left);
+}
+
 constexpr float kLeftBehind = 100.f;      // a stride is ~8 units a frame
 constexpr float kLeftBehindUp = 300.f;    // the middle of a body is up to ~100 above its feet
 // The last warp of each actor. It shows in the body only at the body's next physics step, and a body still loading has none: the same
@@ -199,6 +210,11 @@ void warp_to(::Ctx* c, uint64_t base, uint64_t player, const float pos[3]) {
     warp(c, base, player, p);
 }
 
+void warp_creature(::Ctx* c, uint64_t base, uint64_t actor, const float pos[3]) {
+    const float p[4] = {pos[0], pos[1], pos[2], 1.f};
+    warp(c, base, actor, p, false);
+}
+
 void set_heading(::Ctx* c, uint64_t player, float heading) {
     if (!live(player)) return;
     guest::call_nf<1, 1>(c, guest::rd<uint64_t>(guest::rd<uint64_t>(player) + L::kActorSetHeading), {player}, {heading}, nullptr, guest::scratch(c));
@@ -226,6 +242,23 @@ void set_standing_idle(uint64_t player, bool idle) {
     if (live(player) && guest::ok(player + L::kPlayerIdleFlag, 1)) guest::wr<uint8_t>(player + L::kPlayerIdleFlag, idle ? 1 : 0);
 }
 
+uint8_t emote(uint64_t player) {
+    if constexpr (L::kPlayerEmote == 0) return 0;
+    return live(player) && guest::ok(player + L::kPlayerEmote, 1) ? guest::rd<uint8_t>(player + L::kPlayerEmote) : 0;
+}
+
+uint8_t emote(::Ctx* c, uint64_t base, uint64_t player) {
+    if constexpr (L::kPlayerGetEmote == 0) return 0;
+    if (!c || !base || !live(player)) return 0;
+    return static_cast<uint8_t>(guest::call(c, base + L::kPlayerGetEmote, player) & 0xffu);
+}
+
+void set_emote(uint64_t player, uint8_t id) {
+    if constexpr (L::kPlayerEmote != 0) {
+        if (live(player) && guest::ok(player + L::kPlayerEmote, 1)) guest::wr<uint8_t>(player + L::kPlayerEmote, id);
+    }
+}
+
 std::vector<uint8_t> look(uint64_t base, uint64_t player) {
     const uint64_t r = guest::deref(base + L::kSaveRoot);
     if (!live(player) || !guest::ok(r, L::kLookRecords + kSlots * L::kLookRecordSize)) return {};
@@ -243,10 +276,10 @@ bool dressed(const std::vector<uint8_t>& lk) {
 
 std::vector<uint8_t> look_from_201(const std::vector<uint8_t>& old) {
     std::vector<uint8_t> now(L::kLookBytes);
-    if (old.size() != L::kLookBytes201 || now.size() == old.size()) return {};
+    if (old.size() != L::kLookBytesOld || now.size() == old.size()) return {};
     // The game's reader takes every value by its name and leaves the places and stains 2.0.1a does not know at 0.
-    std::copy_n(old.begin(), L::kLookColors201, now.begin());
-    std::copy(old.begin() + L::kLookColors201, old.end(), now.begin() + L::kLookColors);
+    std::copy_n(old.begin(), L::kLookColorsOld, now.begin());
+    std::copy(old.begin() + L::kLookColorsOld, old.end(), now.begin() + L::kLookColors);
     // Two of the old hats are worn on the face now: the first moves there, the second is a hat with a face piece and stays a hat too.
     constexpr uint8_t kHatToFace = 7, kHatWithFace = 0x20;
     if (now[L::kLookHat] == kHatToFace) {
@@ -281,6 +314,7 @@ void remove(::Ctx* c, uint64_t base, unsigned pm_slot) {
         return;
     }
     const uint16_t id = guest::rd<uint16_t>(ch + L::kPlayerActorId);
+    stop_path_searches(c, base, pm_slot);
     guest::call(c, base + L::kDeletePlayer, m, pm_slot);
     NXLOG_I(kTag, "players: PM slot %u (id 0x%x) removed; slot now 0x%llx, id count %d", pm_slot, id,
             static_cast<unsigned long long>(guest::deref(m + L::kManagerPlayer + 8 * pm_slot)), guest::rd<int32_t>(m + L::kManagerIdCount));
@@ -296,6 +330,7 @@ bool remake_own(::Ctx* c, uint64_t base, unsigned member) {
     float p[4] = {};
     position(old, p);
     const unsigned was = member_index(old);
+    stop_path_searches(c, base, 0);
     guest::call(c, base + L::kDeletePlayer, m, 0);
     const uint64_t ch = guest::call(c, base + L::kSpawnPlayer, m, 0, member, 1, 0);
     if (!live(ch)) {

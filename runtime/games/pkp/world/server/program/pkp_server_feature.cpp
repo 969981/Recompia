@@ -14,7 +14,6 @@
 #include "core/pkp_hook_set.h"
 #include "core/pkp_language.h"
 #include "core/pkp_layout.h"
-#include "core/pkp_port.h"
 #include "core/pkp_save_files.h"
 #include "core/pkp_settings.h"
 #include "nxrt/log.h"
@@ -68,6 +67,7 @@
 #include "world/server/pkp_world_story_items.h"
 #include "world/server/pkp_world_story_players.h"
 #include "world/server/pkp_world_snapshot.h"
+#include "world/server/pkp_world_spot_return.h"
 #include "world/server/pkp_world_state_check.h"
 #include "world/server/pkp_world_strength.h"
 #include "world/server/pkp_world_tick.h"
@@ -83,6 +83,7 @@
 #include "world/shared/pkp_world_befriended.h"
 #include "world/shared/pkp_world_creature_store.h"
 #include "world/shared/pkp_world_ledger.h"
+#include "world/shared/pkp_world_map_walk.h"
 #include "world/shared/pkp_world_msg_policy.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
@@ -138,6 +139,7 @@ void install(const FeatureInstall& in) {
     const world::server::server_config::Values scfg = world::server::server_config::load();
     world::server::Config c;
     c.port = static_cast<uint16_t>(settings::get_int(settings::Key::WorldPort));
+    c.experimental_four_players = scfg.experimental_four_players;
     c.max_players = static_cast<int>(settings::get_int(settings::Key::WorldMaxPlayers));
     c.password = settings::get_str(settings::Key::WorldPassword);
     c.autosave_minutes = static_cast<int>(settings::get_int(settings::Key::WorldAutosaveMinutes));
@@ -168,6 +170,7 @@ void install(const FeatureInstall& in) {
     world::server::world_import::start(in.base, settings::get_str(settings::Key::WorldImportUuid));
     world::server::bodies::start(in.base);
     world::server::entities::start(in.base);
+    world::server::tick::install(in.hooks, in.base);
     world::server::tick::start(in.base);
     world::server::pause::install(in.hooks, in.base, settings::get_bool(settings::Key::WorldPauseWhenEmpty));
     world::server::actions::start(in.base);
@@ -179,47 +182,45 @@ void install(const FeatureInstall& in) {
     world::msg_policy::configure(scfg.closed_messages);
     world::msg_policy::report("server");
     world::server::tunnel::install(in.hooks, in.base);
-    if (ported(Part::Items)) world::server::items_sync::install(in.hooks, in.base);
-    if (ported(Part::Follow)) world::server::party_sync::start(in.base);
-    if (ported(Part::Shop)) world::server::stand_sync::start(in.base);
-    if (ported(Part::Talks)) world::server::bubble_sync::start(in.base);
-    if (ported(Part::Habitats)) world::server::habitat_sync::install(in.hooks, in.base);
-    if (ported(Part::Buildings)) {
-        world::server::building::start(in.base);
-        world::server::building::install(in.hooks, in.base);
-    }
+    world::server::items_sync::install(in.hooks, in.base);
+    world::server::party_sync::start(in.base);
+    world::server::stand_sync::start(in.base);
+    world::server::bubble_sync::start(in.base);
+    world::server::habitat_sync::install(in.hooks, in.base);
+    world::server::building::start(in.base);
+    world::server::building::install(in.hooks, in.base);
     world::server::regions::start(in.base);
     world::server::state_check::start(in.base);
-    if (ported(Part::Quests)) world::server::requests::start(in.base);
-    if (ported(Part::Items)) world::server::shared_bags::install(in.hooks, in.base);
-    if (ported(Part::Items)) world::server::item_search::install(in.hooks, in.base);   // needs the bags above
-    if (ported(Part::Items)) world::server::item_records::install(in.hooks, in.base);
+    world::server::requests::start(in.base);
+    world::server::spot_return::start(in.base);
+    world::server::shared_bags::install(in.hooks, in.base);
+    world::server::item_search::install(in.hooks, in.base);   // needs the bags above
+    world::server::item_records::install(in.hooks, in.base);
     for (const world::server::records::Record* r : world::server::records::all())
-        if (ported(Part::Items) && r->has_bag) world::server::shared_bags::offline(r->uuid, r->bag);
+        if (r->has_bag) world::server::shared_bags::offline(r->uuid, r->bag);
     world::server::story_players::install(in.hooks, in.base);
-    if (ported(Part::Talks)) world::server::story_gate::install(in.hooks, in.base);
-    if (ported(Part::Talks)) world::server::story_notices::install(in.hooks, in.base);
-    if (ported(Part::Talks)) world::server::story_items::install(in.hooks, in.base);
-    if (ported(Part::Talks)) world::server::story_drop::install(in.hooks, in.base);
-    if (ported(Part::Talks)) world::server::story_hints::install(in.hooks, in.base);
-    if (ported(Part::Talks)) world::server::story_moves::install(in.hooks, in.base);
-    if (ported(Part::Shop)) world::server::pc_lesson::install(in.hooks, in.base);
-    if (ported(Part::Quests)) world::server::request_watch::install(in.hooks, in.base);   // before the talks: both watch the script, and the talks' hook takes it over
-    if (ported(Part::Talks)) world::server::talks::install(in.hooks, in.base);
+    world::server::story_gate::install(in.hooks, in.base);
+    world::server::story_notices::install(in.hooks, in.base);
+    world::server::story_items::install(in.hooks, in.base);
+    world::server::story_drop::install(in.hooks, in.base);
+    world::server::story_hints::install(in.hooks, in.base);
+    world::server::story_moves::install(in.hooks, in.base);
+    world::server::pc_lesson::install(in.hooks, in.base);
+    world::server::request_watch::install(in.hooks, in.base);   // before the talks: both watch the script, and the talks' hook takes it over
+    world::server::talks::install(in.hooks, in.base);
     world::server::dirty::install(in.hooks, in.base);
-    if (ported(Part::Talks)) world::server::moments::install(in.hooks, in.base);
-    if (ported(Part::Habitats)) world::server::friends::install(in.hooks, in.base);
-    if (ported(Part::Follow)) world::server::followers::install(in.hooks, in.base);
-    if (ported(Part::Travel)) world::server::passcode::install(in.hooks, in.base);
-    if (ported(Part::Talks)) world::server::event_watch::start(in.base);
-    if (ported(Part::Travel)) world::server::travel::install(in.hooks, in.base);
-    else world::trip::install(in.hooks, in.base, "server");   // the loading of the area itself
+    world::server::moments::install(in.hooks, in.base);
+    world::server::friends::install(in.hooks, in.base);
+    world::server::followers::install(in.hooks, in.base);
+    world::server::passcode::install(in.hooks, in.base);
+    world::server::event_watch::start(in.base);
+    world::server::travel::install(in.hooks, in.base);
     world::server::domain_writers::install(in.hooks, in.base);
     world::server::part_source::install(in.hooks, in.base);
-    if (ported(Part::Weather)) world::server::weather::start(in.base);
+    world::server::weather::start(in.base);
     world::server::abilities::start(in.base);   // the console only: it uses the game's own setters and is needed for test worlds, so it is part of the base
     world::title::install(in.hooks, in.base, "server");
-    if (ported(Part::Habitats)) world::befriended::install(in.hooks, in.base, "server");
+    world::befriended::install(in.hooks, in.base, "server");
     world::creature_store::install(in.hooks, in.base, "server");
 }
 
@@ -306,46 +307,48 @@ void game_frame(::Ctx* c) {
         world::server::player_data::hold();
     }
     world::server::world_import::game_frame(up);   // before the seats: a new player starts with what is left in the world's own bag
-    if (ported(Part::Abilities)) world::server::strength::game_frame(c, s.base, up, world::server::tunnel::active());   // before bodies: fenced seats keep theirs
+    world::server::strength::game_frame(c, s.base, up, world::server::tunnel::active());   // before bodies: fenced seats keep theirs
     world::server::bodies::game_frame(c, up);
     world::server::player_data::sync_pp(c, s.base, up);
-    if (ported(Part::Talks)) world::server::story_actors::game_frame(c, s.base, up);   // before entities: no player sees what goes here
-    if (ported(Part::Talks)) world::server::story_reader::game_frame(c, s.base, up);
+    world::server::story_actors::game_frame(c, s.base, up);   // before entities: no player sees what goes here
+    world::server::story_reader::game_frame(c, s.base, up);
     world::server::entities::game_frame(c, up);
     world::server::tick::game_frame(up);
     world::server::pause::game_frame(c, up);
     world::server::actions::game_frame(c, up);
     world::server::carry::game_frame(c, up);
-    if (ported(Part::Talks)) world::server::talks::game_frame(c, up);
-    if (ported(Part::Talks)) world::server::story_gate::game_frame(c, up);
-    if (ported(Part::Talks)) world::server::story_hints::game_frame(up);
-    if (ported(Part::Shop)) world::server::pc_lesson::game_frame(c, up);
+    world::server::talks::game_frame(c, up);
+    world::server::story_gate::game_frame(c, up);
+    world::server::story_hints::game_frame(up);
+    world::server::pc_lesson::game_frame(c, up);
     world::server::executor::game_frame(c, up);
-    if (ported(Part::Abilities)) world::server::ability_credit::game_frame(c, s.base, up);
-    if (ported(Part::Quests)) world::server::photo_count::game_frame(c, s.base, up);
+    world::server::ability_credit::game_frame(c, s.base, up);
+    world::server::photo_count::game_frame(c, s.base, up);
     world::server::tunnel::game_frame(c, up);
-    if (ported(Part::Talks)) world::server::story_notices::game_frame(c, up);
-    if (ported(Part::Items)) world::server::items_sync::game_frame(c, up);
-    if (ported(Part::Habitats)) world::server::habitat_sync::game_frame(c, up);
-    world::server::dirty::game_frame(c, up);
+    world::server::story_notices::game_frame(c, up);
+    world::server::items_sync::game_frame(c, up);
+    world::server::habitat_sync::game_frame(c, up);
+    world::server::spot_return::game_frame(c, up);
+    world::server::dirty::game_frame(c, up, world::server::travel::building_island());
     world::server::regions::game_frame(up);
-    if (ported(Part::Items)) world::server::menu_ops::game_frame(up);
+    world::server::menu_ops::game_frame(up);
     world::server::state_check::game_frame(up);
-    if (ported(Part::Quests)) world::server::requests::game_frame(up);
-    if (ported(Part::Buildings)) world::server::building::game_frame(c, up);
-    if (ported(Part::Follow)) world::server::followers::game_frame(c, up);
-    if (ported(Part::Follow)) world::server::party_sync::game_frame(c, up);
-    if (ported(Part::Shop)) world::server::stand_sync::game_frame(c, up);
-    if (ported(Part::Talks)) world::server::bubble_sync::game_frame(c, up);
-    if (ported(Part::Travel)) world::server::passcode::game_frame(c, up);
-    if (ported(Part::Talks)) world::server::event_watch::game_frame(c, up);
-    if (ported(Part::Weather)) world::server::weather::game_frame(c, up);
+    world::server::requests::game_frame(up);
+    world::server::building::game_frame(c, up);
+    world::server::followers::game_frame(c, up);
+    world::server::party_sync::game_frame(c, up);
+    world::server::stand_sync::game_frame(c, up);
+    world::server::bubble_sync::game_frame(c, up);
+    world::server::passcode::game_frame(c, up);
+    world::server::event_watch::game_frame(c, up);
+    world::server::weather::game_frame(c, up);
     world::server::abilities::game_frame(c, up);
-    world::server::domain_writers::game_frame(up, now_s());
+    world::server::domain_writers::game_frame(c, up, now_s());
     world::server::player_data::game_frame(now_s());
-    if (ported(Part::Travel)) world::server::travel::game_frame(c, up);
-    if (ported(Part::Quests)) world::server::request_watch::game_frame(up, now_s());
+    world::server::travel::game_frame(c, up);
+    world::server::request_watch::game_frame(up, now_s());
     world::server::mode_stack::game_frame(s.base);
+    world::map_walk::game_frame(c, s.base, up);   // before the save
     world::server::snapshot::game_frame(c, tick);
 }
 
@@ -394,6 +397,7 @@ void remove() {
         world::server::story_moves::stop();
         world::server::pc_lesson::stop();
         world::server::request_watch::stop();
+        world::server::spot_return::stop();
         world::server::travel::stop();
         world::server::domain_writers::stop();
         world::server::weather::stop();

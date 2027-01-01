@@ -27,8 +27,10 @@ bool plain_bag_open(uint64_t base);          // player 1 has a plain Bag (no con
 bool trade_open(uint64_t base);              // player 1 trades at a creature's stand, also while the Bag or a dialog is over it
 uint64_t drop_screen(uint64_t base);         // the screen of the story's materials drop, open or not, else 0
 uint64_t drop_panel(uint64_t base);          // the same while it is open
-bool box_panel_open(uint64_t base);          // any screen that moves items between the bag and a box, a kit or the drop
+bool box_panel_open(uint64_t base);          // any screen that moves items between the bag and a box, a kit, the drop or a fuel machine
 uint64_t kit_panel(uint64_t base);           // a building kit's screen while the player chooses in it or it waits for the host, else 0
+uint64_t fuel_panel(uint64_t base);          // a generator / fuel machine's child widget (class 0x37) while screen 0x4c is open, else 0
+uint64_t rotom_cd_panel(uint64_t base);      // Rotom's CD menu (class 0x138) while it is on the stack (also under the Bag sub-screen), else 0
 bool box_open(uint64_t base);                // the same with a box beside it (chest, PC box, kit): the Bag screen's container panel is up
 
 }  // namespace nxrt::games::pkp::screens

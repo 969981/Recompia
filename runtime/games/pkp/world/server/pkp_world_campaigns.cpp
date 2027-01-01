@@ -60,6 +60,21 @@ void game_second(::Ctx* c, uint64_t base) {
     const uint32_t active = guest::rd<uint16_t>(manager + L::kCampaignActive);
     const uint8_t area = guest::rd<uint8_t>(gs + L::kStateStage);
     const bool all = g_all || date != g_date;
+    // A campaign can release the counter without an area change.
+    {
+        static bool last_skip = false, last_open = false;
+        static uint32_t last_look = 0;
+        const uint32_t look = guest::rd<uint8_t>(manager + L::kCampaignLook);
+        const uint64_t sp = guest::scratch(c, 0x400);
+        const bool skip_search = guest::call_n<1>(c, base + L::kCampaignSkipCenterSearch, {manager}, sp) & 1;
+        const bool indoor_open = guest::call_n<4>(c, base + L::kCampaignAreaOpen, {manager, area, 0, 1}, sp) & 1;
+        if (all || skip_search != last_skip || indoor_open != last_open || look != last_look)
+            NXLOG_I(kTag, "events: area %u, active 0x%x, shop skip Center search %d, indoor area open %d, Center looks like event %u",
+                    area, active, skip_search, indoor_open, look);
+        last_look = look;
+        last_skip = skip_search;
+        last_open = indoor_open;
+    }
     g_all = false;
     g_date = date;
     if (all)

@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
@@ -79,6 +80,7 @@ const char* why_refused(::Ctx* c, const proto::CellRow& r) {
 std::map<uint16_t, uint64_t> g_net_entry;   // server net slot -> client entry
 bool g_have_bag = false;
 bag::Contents g_server_bag;
+std::vector<proto::BagSlot> g_edited_bag;   // take_edited_bag()
 uint32_t g_server_version = 0;
 uint64_t g_cells_done = 0, g_cells_same = 0, g_cells_missing = 0;
 uint64_t g_record_applies = 0;
@@ -121,8 +123,14 @@ void apply_object(::Ctx* c, const proto::CellRow& r) {
     if (r.object.size() < 3) return;
     const bool ok = cells::apply_object(c, g_base, r.word, r.object);
     if (!ok) g_object_waits[r.word] = {r.object, 0};
-    NXLOG_I(kTag, "apply: object state (%d,%d,%d) type 0x%x: %zu bytes, starts %02x, %s", r.x(), r.y(), r.z(), r.object[0] | (r.object[1] << 8),
-            r.object.size() - 2, r.object[2], ok ? "read by the object" : "no such object here yet: waiting for it");
+    constexpr char hex[] = "0123456789abcdef";
+    std::string head;
+    for (size_t i = 2; i < r.object.size() && i < 18; ++i) {
+        head += hex[r.object[i] >> 4];
+        head += hex[r.object[i] & 15];
+    }
+    NXLOG_I(kTag, "apply: object state (%d,%d,%d) type 0x%x: %zu bytes, head=%s, %s", r.x(), r.y(), r.z(), r.object[0] | (r.object[1] << 8),
+            r.object.size() - 2, head.c_str(), ok ? "read by the object" : "no such object here yet: waiting for it");
 }
 
 // again: rows the game refused before. False when it refused one of them once more (or its cell is not loaded).
@@ -606,9 +614,14 @@ void set_online_bag(bool on) { g_online_bag = on; }
 void hold_online_bag(bool on) { g_hold_online = on; }
 bool online_bag_held() { return g_hold_online; }
 
+std::vector<proto::BagSlot> take_edited_bag() { return std::exchange(g_edited_bag, {}); }
+
 bool restore_online_bag(::Ctx* c, const char* why) {
     if (!g_base || !g_have_bag || g_server_bag.slots.size() != proto::kBagSlots) return false;
+    std::vector<proto::BagSlot> live;
+    const bool differs = bag::read_online(g_base, &live) && live != g_server_bag.slots;
     if (!bag::write_online(g_base, g_server_bag.slots)) return false;
+    if (differs) g_edited_bag = std::move(live);
     g_bag_online_deferred = false;
     if (c) guest::call(c, g_base + L::kItemBarRefresh, 0, 0, 0, 0, 0, guest::scratch(c, 0x200));
     NXLOG_I(kTag, "apply: restored online bag (%s): %d stacks", why ? why : "restore", bag::used(g_server_bag.slots));

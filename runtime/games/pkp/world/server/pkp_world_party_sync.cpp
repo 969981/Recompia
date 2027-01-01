@@ -10,6 +10,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_tunnel.h"
 #include "world/shared/pkp_world_party.h"
 
@@ -100,23 +101,25 @@ void game_frame(::Ctx* c, bool stage_up) {
     g_was_active = true;
     Seats now;
     std::map<uint16_t, unsigned> asked;
-    for (unsigned slot = 1; slot < now.size(); ++slot) now[slot] = following(c, slot, &asked);
+    for (unsigned slot = 0; slot < now.size(); ++slot)
+        if (bodies::ready(slot)) now[slot] = following(c, slot, &asked);
     if (first) g_asked.clear();
     log_refused(c, now, asked);
     g_asked.swap(asked);
 
     std::lock_guard<std::mutex> lk(g_mu);
     if (first) g_out.clear();
-    for (unsigned slot = 1; slot < now.size(); ++slot) {
+    for (unsigned slot = 0; slot < now.size(); ++slot) {
         if (!first && now[slot] == g_sent[slot]) continue;
         if (!first) NXLOG_I(kTag, "party: slot %u is followed by %s (was: %s)", slot, text_of(now[slot]).c_str(), text_of(g_sent[slot]).c_str());
         g_out.push_back({-1, event_of(slot, now[slot])});
     }
-    for (unsigned to = 1; to < g_snapshot.size(); ++to) {
+    for (unsigned to = 0; to < g_snapshot.size(); ++to) {
         if (!g_snapshot[to]) continue;
-        for (unsigned slot = 1; slot < now.size(); ++slot) g_out.push_back({static_cast<int>(to), event_of(slot, now[slot])});
-        NXLOG_I(kTag, "party: every seat's followers to slot %u: 1 %s, 2 %s, 3 %s", to, text_of(now[1]).c_str(), text_of(now[2]).c_str(),
-                text_of(now[3]).c_str());
+        for (unsigned slot = 0; slot < now.size(); ++slot) {
+            g_out.push_back({static_cast<int>(to), event_of(slot, now[slot])});
+            NXLOG_I(kTag, "party: followers of slot %u to slot %u: %s", slot, to, text_of(now[slot]).c_str());
+        }
     }
     g_snapshot.fill(false);
     g_sent = std::move(now);

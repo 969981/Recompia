@@ -12,6 +12,7 @@
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
 #include "world/shared/pkp_world_container.h"
+#include "world/shared/pkp_world_shop_log.h"
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_tunnel.h"
 #include "world/terminal/pkp_terminal_wall.h"
@@ -37,6 +38,7 @@ struct Claim {
 uint64_t g_base = 0;
 bool g_solo_only_said = false;   // game thread, as the next one
 bool g_shop_open_said = false;
+bool g_shop_visible = false;
 Buy g_buy;
 Buy g_late;   // the last buy the shop gave up at the deadline; the server may still do it
 struct Stamp {
@@ -172,7 +174,7 @@ int on_claim(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
-uint32_t ask_stamp(proto::StampAction action) {
+uint32_t ask_stamp(proto::StampAction action, uint32_t place = 0) {
     std::array<uint8_t, L::kStampCurrentSize> card{};
     guest::read(guest::deref(g_base + L::kSaveRoot) + L::kStampCurrent, card.data(), card.size());
     proto::Intent in;
@@ -180,10 +182,11 @@ uint32_t ask_stamp(proto::StampAction action) {
     in.menu[0] = static_cast<uint32_t>(action);
     in.menu[1] = card[0] | card[1] << 8 | card[2] << 16 | uint32_t{card[3]} << 24;
     in.menu[2] = card[4];
+    in.menu[3] = place;
     const uint32_t seq = input::queue_intent(in);
-    NXLOG_I(kTag, "menu: stamp card: %s %u asked of the server, card here %u %u %u %u %u",
+    NXLOG_I(kTag, "menu: stamp card: %s %u asked of the server, card here %u %u %u %u %u (place %u)",
             action == proto::StampAction::Press ? "a stamp" : action == proto::StampAction::Exchange ? "the exchange" : "a new card", seq, card[0], card[1],
-            card[2], card[3], card[4]);
+            card[2], card[3], card[4], place);
     return seq;
 }
 
@@ -194,7 +197,8 @@ void release_stamp(::Ctx* c, uint32_t result) {
 
 // kStampPress(rally, place): the screen shows that it waits before it calls this, and goes on when kStampAnswer was called.
 int on_stamp(::Ctx* c, uint64_t, void*) {
-    if (tunnel::active() && !g_stamp.seq) g_stamp = {ask_stamp(proto::StampAction::Press), qpc::now_ns()};
+    const uint32_t place = static_cast<uint32_t>(c->x[1]);
+    if (tunnel::active() && !g_stamp.seq) g_stamp = {ask_stamp(proto::StampAction::Press, place), qpc::now_ns()};
     else if (!g_stamp.seq) release_stamp(c, L::kStampFailed);
     return 1;
 }
@@ -284,6 +288,14 @@ void apply(::Ctx* c, const proto::IntentAnswer& a) {
     }
     if (a.type == proto::IntentType::Buy && a.seq == g_late.seq) return late_buy(a);
     if (a.type == proto::IntentType::TakeOut && a.seq == g_take.seq) return answer_take_out(c, a);
+    if (a.type == proto::IntentType::RotomCd) {
+        NXLOG_I(kTag, "menu: rotom-cd %u %s: %s", a.seq, a.ok ? "done" : "refused", a.why.c_str());
+        return;
+    }
+    if (a.type == proto::IntentType::StageClear) {
+        NXLOG_I(kTag, "menu: stage-clear %u %s: %s", a.seq, a.ok ? "done" : "refused", a.why.c_str());
+        return;
+    }
     if (a.type == proto::IntentType::Stamp) {
         const bool pressed = g_stamp.seq && a.seq == g_stamp.seq;
         NXLOG_I(kTag, "menu: stamp card: %u %s%s: %s", a.seq, a.ok ? "done" : "refused", pressed ? "" : " (no screen waits for it)", a.why.c_str());
@@ -324,6 +336,24 @@ void game_frame(::Ctx* c, bool stage_up) {
     }
     for (const proto::IntentAnswer& a : now) apply(c, a);
     forget_late_buy();
+    const bool visible = stage_up && open_screen(L::kClassShop);
+    if (visible && !g_shop_visible) {
+        const uint64_t root = guest::deref(g_base + L::kSaveRoot);
+        shop_log::Lineup shop;
+        uint32_t day = 0;
+        if (shop.read(g_base, root) && guest::read(root + L::kElapsedDays, day)) {
+            // The game's own question for the list, asked once per opening: a listed entry it leaves out is lost on this side.
+            uint32_t shown = 0;
+            for (size_t i = 0; i < shop.entries.size(); ++i) {
+                const uint16_t entry = shop.entries[i];
+                if (entry && entry <= L::kShopEntryMax && guest::call_n<2>(c, g_base + L::kShopRowShown, {entry, 0}) & 1) shown |= 1u << i;
+            }
+            char t[32];
+            std::snprintf(t, sizeof t, " shown mask 0x%x", shown);
+            shop.log("visitor", day, t);
+        }
+    }
+    g_shop_visible = visible;
     for (Claim& p : g_claims) {   // a late answer still counts: it carries the state on the server
         if (p.late || waited(p.since_ns) <= kAnswerSeconds) continue;
         p.late = true;
@@ -357,6 +387,7 @@ void stop() {
     g_buy = {};
     g_late = {};
     g_shop_open_said = false;
+    g_shop_visible = false;
     g_stamp = {};
     g_new_card_ns = 0;
     g_claims.clear();
@@ -410,8 +441,58 @@ bool take_out(::Ctx* c, proto::TakeOut button) {
     return false;
 }
 
+bool rotom_cd(const ::Ctx* c, uint32_t op) {
+    if (!tunnel::active() || op < 1 || op > 2) return false;
+    const uint64_t part = c->x[0];
+    const uint32_t slot = static_cast<uint32_t>(c->x[1]) & 0xffu;
+    if (!part || !guest::ok(part, 16) || slot >= 4) return false;
+    const uint16_t actor_id = guest::rd<uint16_t>(part + 8);
+    if (!actor_id) return false;
+    uint32_t payload = 0;
+    if (op == 1) {
+        const uint64_t src = c->x[2];
+        if (!src || !guest::ok(src, 4)) return false;
+        payload = guest::rd<uint32_t>(src);
+    } else if (op == 2) {
+        payload = (static_cast<uint32_t>(c->x[2]) & 0xffffu) | ((static_cast<uint32_t>(c->x[3]) & 1u) << 16);
+    }
+    proto::Intent in;
+    in.type = proto::IntentType::RotomCd;
+    in.menu[0] = op | (slot << 8) | (uint32_t{actor_id} << 16);
+    in.menu[1] = payload;
+    const uint32_t seq = input::queue_intent(in);
+    NXLOG_I(kTag, "menu: rotom-cd %u asked of the server (op=%u actor=0x%x slot=%u payload=0x%x)", seq, op, actor_id, slot, payload);
+    return true;
+}
+
+bool stage_clear(uint64_t obj) {
+    if (!tunnel::active() || !obj || !guest::ok(obj + L::kStageClearFlags, 2)) return false;
+    const uint16_t flags = guest::rd<uint16_t>(obj + L::kStageClearFlags);
+    if ((flags & 0x60u) != 0x20u) return true;   // nothing to clear yet; skip native body on client
+    const int16_t x = guest::rd<int16_t>(obj + L::kStageCell);
+    const int16_t y = guest::rd<int16_t>(obj + L::kStageCell + 2);
+    const int16_t z = guest::rd<int16_t>(obj + L::kStageCell + 4);
+    guest::wr<uint16_t>(obj + L::kStageClearFlags, static_cast<uint16_t>(flags | 0x40u));
+    proto::Intent in;
+    in.type = proto::IntentType::StageClear;
+    in.menu[0] = static_cast<uint32_t>(int32_t{x});
+    in.menu[1] = static_cast<uint32_t>(int32_t{y});
+    in.menu[2] = static_cast<uint32_t>(int32_t{z});
+    const uint32_t seq = input::queue_intent(in);
+    NXLOG_I(kTag, "menu: stage-clear %u asked of the server at (%d,%d,%d)", seq, int(x), int(y), int(z));
+    return true;
+}
+
 }  // namespace nxrt::games::pkp::world::terminal::menu
 
 extern "C" bool pkp_take_out(Ctx* c, uint32_t button) {
     return nxrt::games::pkp::world::terminal::menu::take_out(c, static_cast<nxrt::games::pkp::world::proto::TakeOut>(button));
+}
+
+extern "C" bool pkp_client_rotom_cd(const Ctx* c, uint32_t op) {
+    return nxrt::games::pkp::world::terminal::menu::rotom_cd(c, op);
+}
+
+extern "C" bool pkp_client_stage_clear(Ctx*, uint64_t obj) {
+    return nxrt::games::pkp::world::terminal::menu::stage_clear(obj);
 }

@@ -119,17 +119,6 @@ void start_part(::Ctx* c) {
     c->x[0] = guest::call_n<4>(c, s.base + kStart, args);
 }
 
-// Puts `to` in the slot when it holds `from`. The page may be read-only.
-bool swap_slot(uint64_t slot, uint64_t from, uint64_t to) {
-    if (!ok(slot, 8) || rd<uint64_t>(slot) != from) return false;
-    const uint64_t page = slot & ~(mem::kPage - 1);
-    const bool read_only = !(mem::vm_query(slot).perm & 2u);
-    if (read_only && !mem::protect(page, mem::kPage, mem::Prot::RW)) return false;
-    wr<uint64_t>(slot, to);
-    if (read_only) mem::protect(page, mem::kPage, mem::Prot::R);
-    return true;
-}
-
 int hook_graphics_init(::Ctx*, uint64_t, void*) {
     State& s = st();
     if (s.tried.exchange(true)) return 0;
@@ -139,7 +128,7 @@ int hook_graphics_init(::Ctx*, uint64_t, void*) {
         return 0;
     }
     s.thunk = hle_register("pkp_effect_part_start", &start_part);
-    s.on = s.thunk && swap_slot(s.base + kStartSlot, start, s.thunk);
+    s.on = s.thunk && guest::swap_slot(s.base + kStartSlot, start, s.thunk);
     if (s.on) NXLOG_I(kTag, "effect targets: a part that is started again keeps its targets");
     else NXLOG_W(kTag, "effect targets: off: main+0x%llx could not be set", static_cast<unsigned long long>(kStartSlot));
     return 0;
@@ -153,7 +142,7 @@ void install(const FeatureInstall& in) {
 
 void remove() {
     State& s = st();
-    if (s.on.exchange(false)) swap_slot(s.base + kStartSlot, s.thunk, s.base + kStart);
+    if (s.on.exchange(false)) guest::swap_slot(s.base + kStartSlot, s.thunk, s.base + kStart);
     s.tried = false;
 }
 

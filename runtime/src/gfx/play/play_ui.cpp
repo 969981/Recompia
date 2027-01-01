@@ -119,6 +119,11 @@ void draw_settings_page(UiHost& host) {
     ImGui::SameLine();
     if (ImGui::Button("Quit game")) host.request_quit_prompt();
     tip("Asks before closing the game. Unsaved settings changes are lost; the game's own save is not touched - save in the game first.");
+    if (host.can_report()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Report a bug")) host.request_report();
+        tip("Type one line about what went wrong; the launcher sends it with the logs. Nothing is sent before you press Send.");
+    }
     ImGui::TextDisabled("Controller: D-pad or left stick move, A choose, B back, + close.");
     ImGui::Separator();
 

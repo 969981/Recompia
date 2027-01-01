@@ -52,7 +52,7 @@ body:
     id: channel
     attributes:
       label: Update channel
-      description: Settings > About in the launcher. Testing builds come from the testing branch; please say which one you were on.
+      description: At the top of Recompia's page in the launcher. Testing builds come from the testing branch; please say which one you were on.
       options:
         - Stable
         - Testing
@@ -79,5 +79,5 @@ body:
       options:
         - label: I searched the open and closed issues and this is not already reported.
           required: true
-        - label: My game dump is version 3.0.0 or 2.0.1a.
+        - label: My game dump is version 3.0.0.
           required: true

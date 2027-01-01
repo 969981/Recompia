@@ -44,7 +44,15 @@ uint32_t pack_picture(::Ctx* c, uint64_t base, uint32_t row) {
     if (row != 0 || !tables::manager(base)) return 0;
     const uint64_t root = guest::deref(base + L::kSaveRoot);
     if (!root || !guest::ok(root + L::kLookRecords + L::kLookPayload, L::kLookBytes)) return 0;
-    return static_cast<uint32_t>(guest::call(c, base + L::kMakeMemberPicture, 0));
+    const uint32_t packed = static_cast<uint32_t>(guest::call(c, base + L::kMakeMemberPicture, 0));
+    if (!packed) return 0;
+    // A colour this player never chose is 0 in the look. The body then wears the default one, but the portrait would fall back to the default head.
+    const uint64_t colors = root + L::kLookRecords + L::kLookPayload + L::kLookColors;   // hair, skin
+    const bool hair = !guest::rd<uint8_t>(colors) && !(packed >> 8 & 0xff), skin = !guest::rd<uint8_t>(colors + 1) && !(packed & 0xff);
+    const uint32_t shown = packed | (skin ? L::kPictureDefaultColor : 0) | (hair ? L::kPictureDefaultColor << 8 : 0);
+    if (shown != packed)
+        NXLOG_I(kTag, "terminal: the portrait has the default skin %d, hair colour %d (1 = never chosen): 0x%08x -> 0x%08x", skin, hair, packed, shown);
+    return shown;
 }
 
 void queue(proto::Character m) {
@@ -118,6 +126,14 @@ void begin(uint8_t flags) {
 }
 
 bool choosing() { return g_new.load(std::memory_order_relaxed); }
+
+// Without this the cancelled editor would pass for a chosen look.
+void interrupted() {
+    if (!g_choosing) return;
+    g_choosing = false;
+    g_ask_look.store(true, std::memory_order_relaxed);
+    NXLOG_I(kTag, "terminal: the new player's look editor is cancelled for a trip: asked again after it");
+}
 
 bool may_write(uint64_t off) {
     const uint32_t own = g_own_look.load(std::memory_order_relaxed);

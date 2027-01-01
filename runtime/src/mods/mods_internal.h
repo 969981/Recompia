@@ -30,8 +30,10 @@ struct Built {
 struct Host {
     MtLoader* L = nullptr;
     bool off = false;   // [mods] off: this start runs without mods (no loader at all)
-    bool visitor = false;   // StartOptions::visitor
-    std::vector<std::pair<std::string, std::string>> visitor_held;   // StartOptions::held
+    std::vector<std::string> shared;   // active mods with shared settings
+    std::vector<std::string> visitors_only;   // active mods with personal settings, required on every visitor
+    std::vector<std::pair<std::string, uint64_t>> visitor_points;   // exclusive callbacks checked before code starts
+    std::vector<std::string> required;   // dedicated server: visitor-only id@version entries
     // [mods] locked / locked_settings: the mods (ids) and settings (`id:key`) the launcher keeps on; a mod list shows them locked.
     std::vector<std::string> locked, locked_settings;
     // Strings the core keeps pointers to (MtOptions, MtBackend): they live as long as the process.
@@ -60,6 +62,6 @@ bool take_skip(uint64_t site);
 
 // Loads a newer ABI-compatible shared Modtopia library described by `<modtopia_dir>/runtime.json`, keeping the built-in static core
 // if absent, incompatible, older, or incomplete.
-bool load_dynamic(const std::string& modtopia_dir);
+bool load_dynamic(const std::string& modtopia_dir, bool need_config_account);
 
 }  // namespace nxrt::mods::detail

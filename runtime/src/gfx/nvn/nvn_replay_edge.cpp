@@ -104,6 +104,15 @@ void edge_guard_after_pass() {
         if (!slot) slot = &g_parts[g_parts_next++ % 64];
         *slot = {Ref<Texture>::share(P.color[0].tex), W, H, pw, ph};
     }
+    if (float ax = 1.0f, ay = 1.0f; g_headset && P.draws > 0 && !e.other && (extras::scene_fraction(&ax, &ay), std::fabs(ax - ay) > 0.01f)) {   // A pass that does not keep to the part
+        const float W = static_cast<float>(P.extent.width), H = static_cast<float>(P.extent.height);
+        static uint32_t seen[12], n = 0;
+        const uint32_t key = P.extent.width << 16 ^ static_cast<uint32_t>(e.w) << 4 ^ static_cast<uint32_t>(e.h);
+        if (n < 12 && std::fabs(e.h - ay * H) <= 2.5f && std::fabs(e.w - ax * W) > 2.5f && std::find(seen, seen + n, key) == seen + n) {
+            seen[n++] = key;
+            NXLOG_I(kTag, "scene part: a pass drew %.0fx%.0f of its %ux%u target, the part is %.0fx%.0f", e.w, e.h, P.extent.width, P.extent.height, ax * W, ay * H);
+        }
+    }
     if (!edge_guard_on() || P.draws == 0 || e.other || P.ncolor == 0) return;
     // the published fraction, and the one before it: the frame being replayed can still be one drawn at the previous size
     static float cur_x = 1.0f, cur_y = 1.0f, prev_x = 1.0f, prev_y = 1.0f;

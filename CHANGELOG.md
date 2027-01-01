@@ -1,5 +1,444 @@
 # Changelog
 
+## 0.28.12
+
+**Update:** update the server and all co-op players together, then choose **Set up** once for co-op. Solo needs only **Update**. Shaders and saves are kept.
+
+### Co-op
+
+- Cleaning mud in Bleak Beach counts toward Lapras's quest (#1764).
+- Pokémon notice when you transform with Mimic in front of them, so Zorua's mimic request progresses (#1765).
+- Every player can ask Pokémon to model on a Snapshot Stage during the first Trendy Pic quest and clear items off the stage.
+
+## 0.28.11
+
+**Game version 2.0.1a is no longer supported.** From this version on, Recompia needs game version 3.0.0. If you stay on 2.0.1a, do not update: 0.28.10 is the last version for it. If you move on, update your game to 3.0.0 first. Your saves and co-op worlds from 2.0.1a open on 3.0.0.
+
+**Update:** choose **Set up** once after the update, also for solo. Shaders and saves are kept.
+
+- **Report a bug** (F1): the empty line now says what helps ("In a few words: what happened, and where?"), and **Send** needs more than a letter or two.
+- **Set up** (Windows): it now notices when a new version changes how the game is translated. Before, it could keep the old game code.
+- **Linux on Apple silicon** (and any other PC with 16 KB memory pages): characters, menus and textures no longer break into wrong shapes and colors about half a minute after the start.
+
+### Co-op
+
+**Update:** update the server and all players together. **Set up** prepares co-op too.
+
+- Everyone can change the map, pick things up and use abilities outside the starting area as soon as the story opens it. Before, this stayed locked until a player left and came back, or until the server restarted (#1739, #1723).
+- All Pokémon of a large area exist in every player's game, not just 25 of them (#1749).
+- Looking at what a Pokémon sells no longer stops the game for about five seconds, and a talk no longer gets stuck when a friend uses the PC. Version 0.28.10 caused this (#1742, #1740, #1705).
+- Water Gun fills a bath and a water basin (#1737).
+- Smearguru gives the recipe for its signature jam and offers to go under water. The change for this in 0.28.10 was not enough (#1699).
+- Sleeping Pokémon close their eyes, and Pokémon open them again after they speak (#1712, #1714, #1689).
+- Pokémon show particles and play sounds when they copy your emote or show a feeling in a talk (#1721, #1706).
+- Pokémon cry again when they talk (#1743).
+- You can ask a Pokémon to move in while you stand inside the house (#1718).
+- Pokémon that follow you wait outside when you warp home into a house. Version 0.28.10 caused this (#1719).
+- The Dowsing Machine works with a Search Pokémon that follows you (#1750).
+- You can replace a stamp on a full stamp card (#1746).
+- Rotom's CDs stay where you put them, and what starts at mood 100 starts for every player in the area (#1738).
+- Balloon art changes its shape (#1724).
+- Both Pokémon on a seesaw move with it (#1754).
+- The message that the environment level has increased appears for everyone (#1720).
+- A tip you have read does not come back (#1741).
+- In a talk, the game sees when you roll, surf or are in disguise. This is a part of the quest with Graveler and Machoke (#1736).
+- Pokémon that want to bring you a thank-you gift look for the nearest player at every step (#1711).
+
+### Play in VR on Meta Quest 3
+
+Put on the headset and step into the game. It is the same Android app as on a phone: no PC and no streaming.
+
+![Building by hand, and the controllers with a face.](https://raw.githubusercontent.com/Dittobyte/Recompia/main/docs/images/vr/quest3-preview.webp)
+
+**[Watch the video (one minute)](https://github.com/Dittobyte/Recompia/blob/main/docs/images/vr/quest3.mp4)**
+
+**To start:** copy the APK to the headset, prepare the game as on a phone and press **Play**. The app asks how you want to play; **Settings > Headset** changes it later. While you play, hold both sticks for half a second for the next view, or hold the **menu button** for all views, all buttons and the settings.
+
+**Ways to play**
+
+- **Big screen**: the game on a large screen with real depth.
+- **Stage**: the world as a miniature in front of you. Lean in, grab it with both grips to move, turn or resize it, or fly over it.
+- **Behind the character**: you stand in the world, a few steps behind your character.
+- **First person** (experimental): you see through your character's eyes.
+- **Table** (experimental): a piece of the world on the real table in your room.
+- **Flat window**: the game as a normal app window of 1920 × 1080, without VR. The scene is drawn at 65% and scaled up, which you can change under **Flat window** in Settings. Connect a Bluetooth controller for it. The headset's own controllers only point there: the left stick walks, the right one turns the camera, and you tap the on-screen buttons. The app says so when you press **Play** without a controller.
+
+**With the controllers**
+
+- **Build by hand:** lift your index finger off the trigger to point, squeeze the right grip to take a block, press **A** to place it. Keep **A** held and move the beam to place a row. This needs the move that breaks blocks.
+- **Point at menus**, the bag and dialogs, and pull the trigger to choose. All buttons of a gamepad are there too.
+- **The controllers in your hands have a face.** They look around, react to what you do and doze off when you put them down. The face is read from your own game files. **Controllers with a face** in Settings turns it off.
+
+**Comfort:** turning in steps, darker edges while you move, a left-handed layout, a **Picture** setting from Smoother to Sharper, and **Power** to save battery.
+
+**Good to know**
+
+- The game runs at about 20 to 37 frames a second, depending on view and place, measured with the headset's GPU set to a fixed high speed. Looking around stays smooth, because the headset turns the picture with your head.
+- **Still not:** a perfect picture beside near things. Their edges can look warped where one eye sees past them.
+- **Still not:** building by hand during story scenes or in someone else's world.
+- **Still not:** pointing everywhere in a new game. Choose the language and your look with the left stick and **A**.
+- **Still not:** other headsets. Only Meta Quest 3 was tested.
+- The app asks a headset for hand tracking. Your hands are not read; without the permission the headset can put a message over the game when the controllers sleep.
+- Phones and PCs without a headset play as before.
+
+### Android
+
+- Adreno phones: less GPU work for shadows, lighting and terrain, with the same picture. The first session after the update can stutter a little while shaders are prepared again.
+
+## 0.28.10
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- Buying from Alcremie and other sellers no longer stops in the middle of the talk. Version 0.28.9 caused this (#1705).
+- The Pokédex marks the right Pokémon as befriended. Version 0.28.9 marked wrong ones. The server takes the mark away again from Pokémon you have not seen yet (#1709, #1701).
+- Eevee's quest ends after the last of its friends is found, also in worlds where it was stuck (#1713).
+- Magnet Rise breaks and picks up blocks again (#1704).
+- Smearguru's step about going under water can be completed in co-op (#1699).
+- Pokémon that follow you home from a Dream Island arrive next to you, so they no longer lose their way and leave you (#1707).
+- Pokémon notice the player who is nearest to them. This is a part of what they need to bring you a thank-you gift (#1711). Please say in the issue whether the gifts come now.
+- The orange bubble over a Pokémon you have not met yet stays until you talk to it (#1710).
+- Pokémon and your character make their gestures in talks (#1706).
+- Pokémon near you copy your emotes. The change for this in 0.28.9 did not work (#1700).
+- The eyes of sleeping Pokémon close, and those of Pokémon that are awake open and blink (#1712, #1714, #1689).
+- The server log says what a player who joins is waiting for (#1708).
+
+### Android
+
+- **ZL** and **ZR** work on controllers whose triggers are plain buttons, such as a Pro Controller connected to an AYN Thor (#1675).
+- The end of a game log now says how the game ended, for example that Android closed it because of low memory (#1680). The Logs page also lists the logs of earlier starts.
+- Some tablets and phones with a Mali GPU, 12 GB of memory and a large swap file now get the smaller textures and shadows other 12 GB Mali phones already had, which save memory (#1680). Your own shadow choice in Settings stays.
+
+## 0.28.9
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- The glow and the sound of a buried item are gone once it is dug out, also those left over in worlds you already have (#1695).
+- **Link Play** on the PC is greyed out in co-op, so nobody gets stuck on its screen any more (#1694).
+- You can put fuel in a generator and turn it on (#1690).
+- Rotom's CD menu plays the CD you choose for everyone, and the old dialogue no longer stays on the screen (#1691).
+- Water Gun wets planted seeds, and every player can take them out again (#1696).
+- Traces of Pokémon appear on the ground. In a world you already have, they start with the next day in the game (#1693).
+- The scene and the music start when you meet a legendary Pokémon (#1673).
+- Scenes that take you to another place do so again, together with the Pokémon that follow you (#1673, #1682).
+- A Pokémon with a new request shows its speech bubble at once, not only after a restart. This is what stopped Tangrowth's home quest (#1678).
+- Your character's animation plays when an important request is completed (#1684).
+- Pokémon show what they hold, such as the berry they eat (#1683).
+- Pokémon near you copy your emotes (#1687).
+- Pokémon that follow you come indoors with you (#1676).
+- The Pokédex shows a Pokémon you befriended as befriended, also where that was missing before (#1679).
+- Trading with a seller no longer has long waits (#1688).
+- More sleeping Pokémon close their eyes (#1689).
+- A mod you switched off no longer counts as one the other players need when it shares a place in the game with another mod (#1685).
+- The co-op logs say more about riding a handcar with others (#1692).
+
+### Android
+
+- Fixed the notification "Recompia is running" coming back and staying after you swiped the game away from the recent apps.
+
+## 0.28.8
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- The preview of a building kit shows the building again, for the player who looks at it (#1635).
+- An item you pick for a Pokémon is the one it gets, also with **Sort the bag when it opens** switched on (#1645).
+- The first answer in a talk no longer has another text printed over it (#1639).
+- Pokémon answer in your own language again when the server uses another one.
+- Co-op players are now told what a Pokémon does at a machine, which its progress bar may need (#1535). Please say in the issue whether the bar fills now.
+
+## 0.28.7
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- Scenes no longer stand still for half a minute each when many Pokémon live in the area, as happened near the end of the Team Initiation challenge (#1654). The same fault cut the scenes before Rocket Blastoff short, so please check that scene again (#1657).
+- **Return Home** on the phone takes you back to Drifloon while you are on a Dream Island, as in single-player (#1655).
+- You see what other players hold in their hands (#1661).
+- Pokémon close their eyes when they sleep and open them when they wake up (#1640, #1664).
+- Friendship hearts and other timed bubbles over a Pokémon go away again (#1662).
+- Added logs for the credits: the missing effects (#1659) and the camera that stays in place afterwards (#1660).
+
+## 0.28.6
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- Asking a Pokémon "How's your comfort level?" shows its comfort panel again, for the player who asks (#1651).
+- Rain softens hard rock around the players, so the walls of Onix's cave can be broken after the rain (#1607). If it is still raining there, stand in the cave for about ten seconds. Rain also wets the ground around you again.
+- A finished demolition or moving kit goes away for the player who chooses **Put in bag** (#1650).
+- On Linux, the server closes after **Stop** (#1648), and a harmless warning no longer closes the game of a player.
+- Added logs for the wrong accessory (#1645) and for Pokémon that float before they land (#1646).
+
+**Known:** near the end of the Team Initiation challenge, several scenes in a row stand still for about half a minute each before they go on. Please wait and do not leave (#1654).
+
+## 0.28.5
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- Drifloon dolls work again in every area, as in single-player. Before, most worlds only got "You can't do that right now" (#1642). If you moved Drifloon to another area, use the doll there.
+- Rotom's CD menu opens for the player who talks to it, and the credits play for that player (#1633).
+- The Rocket Initiation Challenge takes the Office Desks again. Materials left over from an earlier step blocked the last place; they are removed when you open it (#1638).
+- A meal that teaches a stronger move now really teaches it, so Scorbunny's salad and other quests that wait for a move go on. The fix in 0.28.4 did not take effect. If you were stuck, eat the meal again. With full power points nothing can be eaten, so use a move first (#1605, #1613).
+- An area you travel to holds up to 50 Pokémon again, like the area the server starts in. In 0.28.4 it still stopped at 25 (#1630).
+- Added logs for the preview of a building kit that closes after the loading screen (#1635).
+
+## 0.28.4 (build F: Faun Hotfix a4)
+
+**Update:** if the launcher asks you to finish the update or set up again, do so once. For co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+**For testers:** this update changes many quests, talks and abilities in co-op at once. If something still goes wrong, reopen the issue or file a new one and attach the logs of the player and the server.
+
+### Co-op
+
+**Quests and story**
+- A meal that teaches a stronger move now teaches it, so quests that wait for the move go on. If you were stuck, eat the meal again (#1605, #1613).
+- The Pokémon Center's PC in Rocky Ridges, and every other object a quest lets you move, can be grabbed with Strength (#1632).
+- Requests to put food on a plate are fulfilled for the world. Requests that need a player close by now notice every player.
+- Trading at a Pokémon's stall and cooking count for quests and daily challenges. This unblocks the accessory shop quest (#1612).
+- Digging out a find counts for the story. If a world waits for a find that is already gone, its dig spot comes back once.
+- When the story moves you or asks you to look at something, it now means your own character and camera.
+- Searching for a Pokémon reaches its talk, and a search that leads to another area takes everybody there (#1628).
+- You can call Drifloon with a doll when it is not in the area yet. Saying "No" no longer blocks later calls (#1614).
+- Naming Palette Town shows your name in the question (#1616).
+
+**Talks and Pokémon**
+- Fixed a crash when something of your own, such as a tutorial, started during a talk, for example after starting a building kit (#1629).
+- Text bubbles that never went away should now end (#1625). Added logs for the bubbles at a building site.
+- A Pokémon holds the food you give it, and the friendship heart shows (#1627).
+- Accessories appear when the Pokémon puts them on (#1626).
+- The houses to choose from are marked when you ask a Pokémon to move in (#1623).
+- If another player is already talking, the message says so (#1621).
+- A Pokémon that was already a friend no longer waits in the shaking grass after every restart. Meet it once more (#1620).
+- Every area can hold as many Pokémon as in the game's own online play, not only the first one after a server start (#1630).
+
+**Abilities and blocks**
+- Water Gun breaks a relic block that Rock Smash has cracked open (#1606) and washes mud away (#1618).
+- Ground sprayed as Cramorant (Play as Pokémon mod) stays wet for everyone (#1610).
+- A hit that lands as your ability changes or your swing ends still breaks its block.
+- Leafage costs its points and counts for quests.
+
+**Your character**
+- A meal's extra strength is kept when you leave and rejoin.
+- The strafe camera is your own choice. Another player's switch no longer changes your camera (#1608).
+- Player pictures match players who never chose a skin or hair colour (#1611).
+- Players with a Ditto flag are listed with their home (#1624).
+
+**World**
+- Palette Town has its map again. Ground any player walks over is uncovered for everybody. Ground from before this update has to be walked once more. Known issue: after you leave and join again, your marker can be missing on that map (#1619).
+- The Pokémon Center is decorated for events on every player's screen, and players' games now hear of running events such as Delibird's (#1609).
+- Event music, light, mood and similar settings of the story reach every player.
+- Four recipes can be crafted before their unlock, as in single-player.
+- On Dream Islands, every player can open building kits and place buildings.
+- Buying in the PC shop answers sooner (#1622).
+- Fixed a crash when travelling while a Pokémon's card was open (#1617).
+- The server stops the Pokémon's path searches before it removes a player who leaves. This closes a possible crash (#1631).
+
+**Help with reports**
+- The server console has a new `why` command that shows what a quest is waiting for.
+- Added logs for blocks that will not break, stall goods and some talks (#1607, #1612, #1613).
+
+### Graphics
+- Fixed Tinkaton's hammer, its shadow and windows flashing on Macs (#1370).
+- If a third-party overlay or Vulkan layer causes Vulkan startup to fail (`vkCreateInstance` error such as `-3`), the game now logs the active layers and retries with Vulkan layers disabled instead of refusing to start.
+
+## 0.28.3 (build F: Faun Hotfix a3)
+
+**Update:** Install launcher 1.2.2 or later and Recompia 0.28.3. Choose **Finish update** or **Set up again** once, even for solo play. For co-op, update the server and all players together and choose **Update co-op**.
+
+### Co-op
+- **Four-player co-op is experimental and off by default.** With the server stopped, the host can open a world in **Co-op** and turn on **Four-player co-op (experimental)** under **Server settings**. This affects only that world. The normal limit stays at three. Use a new test world because items or progress may be lost. No channel switch is needed.
+- If you tried the four-player alpha, switch back to **Stable** first. Everyone needs the same build.
+- Experimental Dream Island trips with Drifloon (#1270). Everyone travels and returns together. New and returning players can join again once the group is home. Cloud Islands remain unavailable.
+- Workbench result scenes leave nearby Pokémon under server control to avoid a brief error after successful crafting (#1587).
+- Escort requests such as Galcremie's Accessory Shop check the position of the player leading the Pokémon (#1588).
+- The camera drone can rise and descend again (#1589).
+- Delibird now appears and can be talked to when the event is active and the Pokémon Center is complete (#1590).
+- Return Home now overrides the position saved at join. Clearing stale arrival events also addresses a possible cause of the black screen after changing areas (#1591).
+- Ordinary sparkling ripple finds now trigger the game's reward presentation for the player who collected the item (#1592).
+- The server now sends carried items for residents. The client retries their animations when their models load (#1593).
+- Conversations and choices now appear in each player's own language instead of the server's (#1513). A few lines may still appear in the server's language. The server and all players need to update.
+- Return Home to another area now uses the game's own arrival to bring you to your home there, including a home inside a building. The server is now also told that you are inside that building, so that it can keep count of who is there (#1517).
+- Other players' air bubble under water is now shown (#1524).
+- The PC shop now shows the daily rotation row to every player in co-op (#1577).
+- Added server logs to help find out why no Pokémon sells at the Pokémon Center counter. The cause is still under investigation (#1531).
+- Items a Pokémon likes should no longer drop out of its comfort details on your screen when something nearby changes. Your game now shows what the server counted (#1539).
+- Added logs for shaking grass and controller rumble, to find out why some players feel no rumble when grass shakes for a new Pokémon (#1595).
+- Added logs for Water Gun casts, to find out why some tiles in its spray stay dry (#1596).
+
+## 0.28.2 (build F: Faun Hotfix a2)
+
+### Co-op
+- Update the launcher and use the same Recompia build on the server and every player's computer. Follow any **Set up again** or **Update co-op** prompt before playing.
+- Co-op uses the mods selected in your active Solo profile. If you can't join, check that the host and every player have matching versions and settings for Bigger Stacks, Run Speed and Gathering Boost. Larger stacks survive a server restart and rejoin.
+- With Play as Pokémon 1.9.11, each player can choose a different Pokémon and see everyone else's form. Everyone, including the host, must enable and trust the mod. Guest Headbutt fruit drops remain unverified. See [Mods in co-op](docs/world-servers.md#mods-in-co-op).
+- Other players can see your Camouflage disguise as you move and when you change back. Quest checks now use the correct disguise (#1523).
+- Once a tip such as Rippling Water #1 appears, it stays dismissed for everyone in that world (#1576).
+- Added logs to help diagnose why the daily shop row sometimes goes missing. The cause is still under investigation (#1577).
+
+## 0.28.1 (build F: Faun Hotfix a1)
+
+**Update:** press **Update** in the launcher (on Android, install the new APK). If you come from 0.28.0, that is all. If you come from an older version, read the 0.28.0 notes below too. Saves, co-op worlds, settings and finished shaders are kept, and no shader is translated again.
+
+**Linux with an NVIDIA graphics card, and the launcher crashes before you can update:** download this version and use its launcher.
+
+**Co-op:** everybody in a co-op world needs 0.28.1, servers too: it cannot play together with older versions. If the launcher shows **Update co-op**, press it once.
+
+### Launcher
+- Comes with launcher 1.0.1. A launcher that is already installed updates itself.
+- Linux with an NVIDIA graphics card: the launcher no longer crashes when you open Recompia or the settings, or right at the start (#1563).
+- Linux and Mac now pack shaders by default on new installs, both during full setup and with Quick Start. To pack the loose shaders you already have, choose **Free up space** in Settings.
+
+## 0.28.0 (build F: Fenrir)
+
+**Update:** press **Update** in the launcher (on Android, install the new APK). If you come from 0.27.0 or later, that is all: saves, co-op worlds, settings and finished shaders are kept, and no shader is translated again. If you come from an older version, read the 0.27.0 notes below too.
+
+**Co-op:** everybody in a co-op world needs 0.28.0, servers too: it cannot play together with older versions. If the launcher shows **Update co-op**, press it once.
+
+### Highlights
+- **Start playing sooner with Quick Start (experimental):** prepare a small set of shaders first, the rest is translated while you play.
+- **Co-op comes to Linux and the Steam Deck (beta).**
+- **The launcher now updates on its own**, in seconds and without waiting for a new Recompia.
+- **Android photos remember what is in them**, and you can search them.
+
+### Launcher
+- **The launcher now updates on its own.** It has its own version, starting at 1.0.0, and looks for its own update at every start and every 5 minutes. You no longer wait for a new Recompia to get a newer launcher, and updating it takes seconds: no game is built again.
+- Updating Recompia, or going back to an older version of it, leaves the launcher as it is.
+
+### Co-op
+- **Co-op comes to Linux and the Steam Deck (beta).** The Linux download now has the co-op programs: switch to **Co-op** on Recompia's page and press **Set up co-op** once. It needs game version 3.0.0, and everybody in a world needs the same Recompia version.
+
+### Graphics
+- Added **Quick Start (experimental)** on Windows, Linux and Mac: set up prepares a smaller set of shaders, and the rest is translated while you play.
+  - Switch it on during set up or in **Launcher settings > General**. It is off by default, and full setup is still there for the smoothest first session.
+  - A new effect can stutter briefly the first time it appears. Your progress is kept for the next session.
+- Skip empty draws and avoid sending repeated descriptor bindings to Vulkan. Draws with zero instances no longer render an unintended instance.
+
+### Controls
+- Fixed Korean, Japanese and Chinese letters showing as `?` on the keyboard that asks for a name (#1565). It uses the fonts your system has.
+
+### Android
+- Photos now remember what is in them: the creatures you can see, the area and your own name for it, the weather, the in-game day, your player and more. In the viewer, press **Details** or drag the photo up. Photos taken before this version have only their date.
+- The launcher's Photos page can search them. Type a creature, an area, the weather, a player or a date, or pick from **Who**, **Where** and **Weather**. In a photo's details, press a creature or the area to see every photo with it.
+- **Share** sends a copy without these details, so your player name does not travel with the picture. The photo in your gallery keeps them: an app that takes the file straight from the gallery can read them.
+
+## 0.27.2 (build E: Echidna Hotfix a2)
+
+**Update:** press **Update** in the launcher. No shader rebuild is needed.
+
+### Co-op
+- Fixed a startup problem when copying older co-op saves for game 3.0.0 (#1558). The launcher uses the original group's account and bag when importing, ignores temporary save folders and explains when the copy lacks a complete world.
+- **If a previous copy stops immediately:** keep the old folder. Create a new world from **Saves from the first online co-op** using the last host's complete original save. Choose your player under **Join as**. The original stays untouched.
+
+### Recompia Events
+- New: **Recompia Events**, a mod for seasonal and community events. While an event runs, its gift waits in the game's own Mystery Gifts: at a PC, choose **Get Items > Mystery Gifts > Get via Internet**. Each save gets a gift once, and new events arrive without an update.
+- It is on by default and locked, like Community Achievements. To turn it off, press **Unlock** on the launcher's Mods page. It needs game version 3.0.0.
+
+## 0.27.1 (build E: Ettin Hotfix a1)
+
+**Update:** press **Update** in the launcher (on Android, install the new APK). If you come from 0.27.0, that is all. If you come from an older version, read the 0.27.0 notes below too. Saves, co-op worlds, settings and finished shaders are kept, and no shader is translated again.
+
+**Co-op:** everybody in a co-op world needs 0.27.1, servers too: it cannot play together with older versions. If the launcher shows **Update co-op**, press it once.
+
+**On a Mac with 0.27.0:** the launcher does not open, so it cannot update itself. Download 0.27.1 for macOS from this page and install it over the old version.
+
+### Launcher
+- Fixed the launcher closing on every start on Macs (#1554). Thanks to @IcelandicIcecream for finding and fixing it.
+- **Themes:** press the new palette button at the top and pick one of 12. It changes at once, and you can switch any time, also in **Launcher settings > General > Theme**.
+  - Frosted glass: Ocean (the new default), Graphite, Meadow, Midnight, Violet, Berry, Plum and the light Daylight.
+  - With their own style: Toybox, Sticker book and Arcade.
+  - **Classic:** prefer the older launcher? This brings back its layout, colours and background. Everything else works the same.
+- Notices in the launcher can have buttons, for example to choose a theme with one press.
+
+## 0.27.0 (build E: Echidna)
+
+**Update:** press **Update** in the launcher (on Android, install the new APK). The launcher closes and opens again by itself as the new launcher. If you come from 0.26.5 or later, that is all. If you come from an older version, the setup step described under 0.26.5 below also applies. Saves, co-op worlds, settings and finished shaders are kept, and no shader is translated again.
+
+**On Experimental with a launcher from before 0.27:** it does not offer updates there. Switch **Update channel** back to **Stable**, close and open the launcher twice, then press **Update**. If Windows says "Access is denied", nothing is lost: close and open the launcher twice and press **Update** again.
+
+**Co-op is still in beta:** things can go wrong, and a co-op world can lose progress. Your single-player saves are not changed: co-op worlds are kept apart, and a world made from a save uses a copy.
+
+**Co-op:** everybody in a co-op world needs 0.27.0, servers too: it cannot play together with older versions. If the launcher shows **Update co-op**, press it once.
+
+### Highlights
+- **A completely new launcher** for Recompia, Zonith and Crest, in one window.
+- **Updates appear while the launcher is open**, not only when it starts.
+- **Frame Generation (Experimental)** for powerful phones, off by default.
+
+### Co-op
+
+- Choose **Update co-op** in the launcher. No shader rebuild is needed.
+- Selecting an older world outside the launcher’s worlds folder now offers to copy it for the current game, leaving the original untouched.
+- Changes target stalled trading, cooking and conversations, missing residents in crowded areas, and using Water Gun on burning Rainbow Feathers.
+- Players share habitat creation records and machine job updates. Daily finds show what fit in your bag, and travel notices include the requesting player’s name where the language calls for it.
+- Inspecting a Dream Island doll warns you before summoning Drifloon while trips are closed.
+- Added logging to investigate a shop problem.
+- Fixed a crash at startup or when joining co-op if the launcher could no longer write diagnostic messages.
+
+### Known issues
+- The Pokémon Center counter can still be empty in co-op. We’re tracking this in #1531.
+- Colour themes, theme packs, the background picker and hiding the sidebar are gone. Each game has its own pictures instead.
+
+### Launcher
+- **New launcher**, rebuilt from scratch: Recompia, Zonith and Crest in one window, each with its own page, **Play**, **Update** and settings.
+- **Updates show up while the launcher is open.** It keeps looking, says when it last looked, and tells you plainly if a check failed.
+- **Play when it's done:** let setup or an update finish and the game starts after a countdown you can cancel.
+- **Notices:** the launcher can show news, such as co-op servers being down, without an update. The co-op beta notice is at the top of the co-op page again.
+- **Search** (magnifying glass) finds games, settings, mods and actions, for example "fullscreen" or "Play Recompia".
+- **Activity** lists what is running and what happened: setup, updates, backups and crashes.
+- **Your own pictures** for every game: background, card, logo and icon, from a file or from SteamGridDB.
+- **Co-op worlds** can be backed up and restored, and an invite can be copied and pasted in one go.
+- **After a crash** the launcher offers what usually helps: start again, start without mods, safe graphics, or the previous version.
+- A backup of your save is made when the game closes, unless you turned backups off.
+- A notification tells you when a long setup or update is finished.
+- **Controller:** move through the launcher without a mouse; the buttons are shown along the bottom while you use one.
+- **Mixed game files:** if your folder holds a 3.0.0 game next to an old 2.0.1 update, the launcher now uses 3.0.0. If it had set up 2.0.1 for you, it asks for **Set up again** once.
+- **Several .nup files:** drop them together, or pick the folder they are in. The launcher takes the one with the newest game version and tells you which.
+- If Windows has no memory left for the game, the launcher now says so and what helps, instead of only "stopped unexpectedly".
+- The game starts faster the second time: the one-minute shader collection no longer repeats when there is nothing to collect.
+- Windows: switching from Stable to Experimental no longer ends with "Access is denied".
+- The launcher, its notifications included, is translated into all ten languages.
+- **If an update fails,** the launcher says why, and that your saves were not changed.
+- **Quality presets** that also change the render resolution or the frame rate limit say so, with **Undo**.
+- **Minimise while playing** also works in co-op: the launcher comes back when you close the game.
+- Setup shows one percentage for the whole job, the same everywhere.
+- Windows contrast themes keep switches, tabs and logos readable.
+- The guide and the other help pages describe the new launcher.
+
+### Graphics
+- Android: the Low Latency row is hidden in Settings on phones, where it did nothing (no phone graphics chip has Reflex or Anti-Lag 2). Frames Ahead stays: it is the setting that lowers input delay on a phone, and 0 is the most responsive.
+- Added **Frame Generation (Experimental)** for powerful phones only, off by default: in Settings > Performance in the game and in the launcher's Settings. It shows an extra picture between every two frames the game draws, so about twice the frames reach the screen (30 become 60); the game itself and your input still run at the real rate. Restart the game after changing it.
+  - **Fast** moves the newest frame half a frame ahead: no added input delay, but edges can look rough while the camera turns quickly.
+  - **Smooth** builds the picture halfway between the last two frames: clean edges while panning, and the character's own movement is followed, but each frame is shown about half a frame later (on a Snapdragon 8 Gen 3 at a 30 fps limit, about 31-34 ms of input delay instead of 7-14 ms).
+  - The screen runs at twice the frame limit while it is on. Works best with a steady frame limit such as 30 or 24.
+  - When the phone gets too hot to keep the frame limit, Smooth steps down to every other frame and then pauses by itself, and comes back when there is room again. While paused only the real frames are drawn, as with it off; the screen stays at twice the frame limit.
+  - The frame rate counter shows both rates, for example `60 FPS  30 real`.
+  - It uses more graphics memory while it runs, about 275 MB (Fast) or 310 MB (Smooth) on a 2160x1856 screen. While paused it gives all but about 48 MB of that back, and it pauses by itself for a minute when Android warns that memory is running low. On a phone close to its memory limit, Android can still close the game during a heavy load such as a fast travel: turn Frame Generation off if that happens.
+  - It costs GPU time and battery, fast arms and legs and thin edges can look slightly soft or smeared, and the HUD moves at the real rate. Phones only; on PC the Frame Generation setting stays NVIDIA DLSS Frame Generation.
+
+### Android
+- Frame Generation now also frees its extra graphics memory when Android itself warns that memory is low.
+- Photos taken with the in-game camera now also go into the phone's gallery (Pictures/Recompia), at the screen's full resolution and shape and without the HUD. For the shot the 3D picture is drawn at the highest resolution the phone's settings allow. The game's own album keeps its photo as before. On by default, no permission needed; **Save photos to the gallery** in the launcher's Settings turns it off.
+- The launcher shows these photos: a stack of the newest prints on Home (a new one drops onto it when you come back from the game), a Photos page by day, and a full-screen viewer with zoom, share, delete, **Set as wallpaper** and **Use as app background**. Everything also works with a controller.
+- The game keeps running when you switch to another app, or when another app (such as a controller's companion app) opens over it: it now runs as a foreground service with a notification while you play, so Android no longer closes it within a second of leaving the screen.
+
+## 0.26.7 (build D: Drake Hotfix a7)
+
+**Update:** press **Update** in the launcher (on Android, install the new APK). If you come from 0.26.5 or 0.26.6, that is all. If you come from an older version, the setup step described under 0.26.5 below also applies. Saves, co-op worlds and finished shaders are kept, and no shader is translated again.
+
+**Co-op:** everybody in a co-op world needs 0.26.7, servers too: it cannot play together with older versions. If **Recompia: Co-op** shows **Update co-op**, press it once (always the case if you skipped 0.26.6).
+
+### Co-op
+- Fixed the main story stopping at "sit on the chair" in co-op (#1526). Sitting down now counts, whoever does it, and Professor Tangrowth goes on. If your world is stuck there, stand up and sit on the chair once more.
+
 ## 0.26.6 (build D: Domovoi Hotfix a6)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). If you come from 0.26.5 and only play single player, that is all. If you come from an older version, the setup step described under 0.26.5 below also applies. Saves, co-op worlds and finished shaders are kept, and no shader is translated again.

@@ -16,7 +16,7 @@ namespace nxrt::games::pkp::world::server::habitat_sync {
 void install(HookSet& hooks, uint64_t base);
 void stop();
 void request_snapshot(unsigned slot);              // main thread
-void found(unsigned slot, uint32_t habitat, uint32_t creature = 0);   // main thread: this player's game discovered it (creature != 0: trace hint)
+void found(unsigned slot, uint32_t habitat, uint32_t creature, bool created);   // main thread: this player's game discovered it (creature != 0: trace hint)
 void again(uint8_t event, uint16_t row);           // this row goes to everybody again
 void game_frame(::Ctx* c, bool stage_up);
 void take(std::vector<items_sync::Outgoing>* out); // main thread: appended in order

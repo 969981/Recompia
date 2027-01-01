@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher on a headset (MainActivity): the texts that say "phone" elsewhere. Machine translation -->
+    <string name="ui_tagline">Salinan game milik Anda sendiri, dibangun ulang agar berjalan native di headset ini.</string>
+    <string name="ui_welcome_body">Recompia mengubah salinan game milik Anda sendiri menjadi program yang berjalan native di headset ini. Game dibangun di sini, di headset ini, dari file Anda.</string>
+    <string name="ui_welcome_no_download">Recompia tidak pernah mengunduh data game dan tidak menyertakan file game. Semuanya tetap berada di headset ini.</string>
+    <string name="ui_welcome_time">Proses build memakan waktu lama di headset. Biarkan headset tetap dicas dan taruh di tempat yang sejuk.</string>
+    <string name="ui_dump_found">Ditemukan di headset ini</string>
+    <string name="ui_dump_in_place">Dipakai langsung di tempatnya: file tetap di lokasinya, sehingga menghemat %1$s di headset ini.</string>
+    <string name="ui_build_body">Game dibangun di headset ini dari file Anda. Pekerjaan yang sudah selesai tetap disimpan: jika build berhenti, proses dilanjutkan dari titik terakhir.</string>
+    <string name="ui_build_tune_sub">Fps naik sekitar 3 sampai 5 persen. Game kemudian hanya berjalan di headset ini. Tidak ada tambahan waktu build.</string>
+    <string name="ui_pgo_session_body">Versi uji sudah dibangun. Selanjutnya game akan mulai dan bermain sendiri selama sekitar 10 sampai 20 menit, memakai salinan save Anda, untuk mempelajari cara game berjalan. Biarkan headset tetap dicas dan jangan disentuh: game akan menutup sendiri. Setelah itu kembali ke sini dan lanjutkan build.</string>
+    <string name="ui_build_long">Tahap ini yang paling lama di headset.</string>
+    <string name="ui_shaders_needed">Game juga membutuhkan cache shadernya: terjemahkan di headset ini, atau impor dari instalasi Recompia di PC.</string>
+    <string name="ui_heat_warm">Headset hangat: proses build bisa melambat</string>
+    <string name="ui_heat_hot">Headset menurunkan performa karena panas: biarkan dingin dulu</string>
+    <string name="ui_plug_in">Cas headset: build memakai banyak daya.</string>
+    <string name="ui_shaders_no_setup">Cache shader di headset ini tidak memiliki setup.json. Impor lagi dari instalasi PC, atau periksa di sini: setiap shader di dalamnya dibandingkan dengan daftarnya, dan cache ditandai siap jika tidak ada yang kurang.</string>
+    <string name="ui_shaders_check_short">Daftar shader memuat %1$d dari %2$d blok shader game: cache tidak lengkap. Impor lagi dari instalasi PC, atau terjemahkan di headset ini.</string>
+    <string name="ui_help_6">Library game Android yang dibangun di PC (libpkpgame.so) ditaruh di Recompia/build di headset (/sdcard/Recompia/build/libpkpgame.so): langkah Build menemukannya di sana, memeriksanya, dan menawarkan untuk memakainya.</string>
+    <string name="ui_heap_file_short">Headset ini memakai sekitar %1$d GB penyimpanan kosong sebagai memori tambahan untuk game, dan saat ini yang kosong kurang dari itu. Game berjalan tanpanya dan mungkin kurang stabil: kosongkan sebagian ruang untuk hasil terbaik.</string>
+    <string name="ui_defaults_cautious">Pengaturan default dibuat hati-hati untuk headset ini; naikkan Resolusi di Pengaturan jika game berjalan lancar.</string>
+    <string name="ui_gpu_what">Driver Vulkan kustom seperti Mesa Turnip membuat game dirender dengan benar, dan sering kali lebih cepat, di GPU Adreno, yang dengan driver bawaan headset bisa menampilkan gambar hitam.</string>
+    <string name="ui_gpu_not_adreno">Driver kustom ditujukan untuk GPU Qualcomm Adreno. Headset ini memiliki GPU lain, jadi game memakai driver bawaan headset.</string>
+    <string name="ui_gpu_recommend">Diperlukan di headset ini: game menampilkan gambar hitam dengan driver bawaan headset. Mesa Turnip adalah driver yang didukung.</string>
+    <string name="ui_gpu_err_arch">%1$s tidak dibangun untuk headset ini (perlu Arm 64-bit).</string>
+    <string name="ui_gpu_skip_text">Di headset ini, game menampilkan gambar hitam dengan driver bawaan headset. Driver dapat dipasang nanti di Pengaturan &gt; Driver GPU.</string>
+    <string name="ui_gpu_home_missing">Tidak ada driver GPU kustom: game menampilkan gambar hitam dengan driver bawaan headset ini.</string>
+    <string name="ui_shaders_translate">Terjemahkan di headset ini</string>
+    <string name="ui_gpu_fell_back">Driver GPU tidak dapat dimuat, jadi game memakai driver bawaan headset: %1$s</string>
+    <string name="ui_help_title">Cara memindahkan file game Anda ke headset</string>
+    <string name="ui_help_detail">Salin dump milik Anda ke headset ini</string>
+    <string name="ui_help_2">Sekitar 7,3 GB untuk file game, 2,6 GB selama game dibangun (0,6 GB tetap terpakai), dan 6,6 GB untuk shader. Membangun shader di headset membutuhkan 12 GB ruang kosong di awal.</string>
+    <string name="ui_help_3_title">Salin folder ke headset</string>
+    <string name="ui_help_3">Hubungkan headset ke PC dengan kabel USB, pilih Transfer file di headset, lalu salin seluruh folder ke folder Download di headset. Kartu microSD atau drive USB juga bisa. Salin dalam mode biner: penyalinan FTP dalam mode teks merusak file.</string>
+    <string name="ui_help_4">Di File game, folder di Download atau di tingkat teratas penyimpanan headset tercantum di bawah Ditemukan di headset ini. Jika tidak ada, tekan Pilih folder lalu pilih foldernya. File dibaca di tempatnya; tidak ada yang disalin.</string>
+    <string name="ui_help_5">Instalasi Recompia di PC memiliki folder shader_cache. Salin ke Recompia/shader_cache di headset (/sdcard/Recompia/shader_cache, tanpa folder corpus-nya): Recompia menemukannya di sana dan memeriksanya, sehingga Anda tidak perlu menjalani terjemahan shader yang lama di headset.</string>
+    <string name="ui_storage_where">Headset ini</string>
+    <string name="ui_storage_shaders_detail">Diperlukan untuk bermain. Setelah dihapus, terjemahkan lagi di headset ini atau impor dari PC.</string>
+    <string name="ui_confirm_shaders">Cache shader akan dihapus. Cache harus diterjemahkan di headset ini atau diimpor lagi agar game tampil dengan benar. Save dan file game tetap ada.</string>
+</resources>

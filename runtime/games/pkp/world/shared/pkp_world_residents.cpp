@@ -215,6 +215,33 @@ size_t redraw_worn(uint64_t base, uint32_t from, uint32_t to) {
     return marked;
 }
 
+std::string worn_text(uint64_t base, uint64_t actor) {
+    const uint32_t chara = L::kWornSize && actor ? chara_of(base, actor) : L::kCharaCount;
+    const uint64_t root = guest::deref(base + L::kSaveRoot);
+    if (chara >= L::kCharaCount || !root) return {};
+    char t[32];
+    const auto row = [&](const char* name, uint64_t at) {
+        std::string s = name;
+        std::array<uint8_t, 0x20> b{};
+        if (!guest::read(root + at + uint64_t{chara} * L::kWornSize, b)) return s + " unreadable";
+        for (unsigned i = 0; i < 8; ++i) {
+            const unsigned what = b[8 + 2 * i], colour = b[9 + 2 * i], flag = b[0x18 + i];
+            if (!what && !colour && !flag) continue;
+            std::snprintf(t, sizeof t, " %u:%u/%u/%u", i, what, colour, flag);
+            s += t;
+        }
+        return s;
+    };
+    std::string s = row("wears", L::kWorn) + row("; host copy", L::kWornHostCopy) + "; model";
+    std::array<uint32_t, (L::kLooksPending - L::kLooksAttached) / 4> on{};
+    if (!guest::read(actor + L::kLooksPart + L::kLooksAttached, on)) return s + " unreadable";
+    for (const uint32_t v : on) {
+        std::snprintf(t, sizeof t, " %x", v);
+        s += t;
+    }
+    return s;
+}
+
 LooksRefresh refresh_looks(::Ctx* c, uint64_t base, uint32_t from, uint32_t to) {
     LooksRefresh out;
     if constexpr (L::kLooksRefresh != 0 && L::kWornSize != 0) {
@@ -269,6 +296,15 @@ uint64_t photo_partner(uint64_t pose) {
     return guest::rd<uint16_t>(partner + L::kPhotoPartnerActor) == guest::rd<uint16_t>(record + L::kPhotoPoseActor) ? partner + L::kPhotoPartnerId : 0;
 }
 
+uint64_t work_pose(::Ctx* c, uint64_t actor) {
+    if (!L::kWorkPose || !guest::ok(actor, 8)) return 0;
+    const uint64_t vt = guest::rd<uint64_t>(actor);
+    if (!(guest::call(c, guest::rd<uint64_t>(vt + L::kActorIsResident), actor) & 1)) return 0;
+    const uint64_t part = guest::call(c, guest::rd<uint64_t>(vt + L::kPointPart), actor), pose = part + L::kWorkPose;
+    if (!part || !guest::ok(pose, L::kWorkPoseKind + 1)) return 0;
+    return guest::rd<uint16_t>(pose + L::kWorkPoseActor) == guest::rd<uint16_t>(actor + L::kPlayerActorId) ? pose + L::kWorkPoseKind : 0;
+}
+
 uint64_t talk_part(::Ctx* c, uint64_t actor) {
     if (!guest::ok(actor, 8)) return 0;
     const uint64_t vt = guest::rd<uint64_t>(actor);
@@ -278,14 +314,20 @@ uint64_t talk_part(::Ctx* c, uint64_t actor) {
     return guest::rd<uint16_t>(part + L::kTalkPartActor) == guest::rd<uint16_t>(actor + L::kPlayerActorId) ? part : 0;
 }
 
-uint16_t thought(uint64_t part) {
+proto::TalkOffers offers(uint64_t part) {
+    proto::TalkOffers out;
     const uint32_t n = std::min(guest::rd<uint32_t>(part + L::kTalkBubbles), L::kTalkBubbleMax);
     for (uint32_t i = 0; i < n; ++i) {
         const uint64_t entry = part + L::kTalkBubbles + 4 + i * L::kTalkBubbleSize;
-        const uint16_t talk = guest::rd<uint16_t>(entry + 2);
-        if (talk && talk != L::kBuildDoneScene && guest::rd<uint8_t>(entry + L::kTalkBubbleShared)) return talk;
+        if (const uint16_t talk = guest::rd<uint16_t>(entry + 2)) out.add({talk, guest::rd<int8_t>(entry + L::kTalkOfferKind)});
     }
-    return 0;
+    return out;
+}
+
+std::string offers_text(const proto::TalkOffers& o) {
+    std::string s;
+    for (uint8_t i = 0; i < o.n; ++i) s += (i ? " " : "") + std::to_string(o.at[i].talk);
+    return s;
 }
 
 bool offers_talk(uint64_t part, uint16_t talk) {

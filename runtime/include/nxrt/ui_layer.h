@@ -10,6 +10,7 @@ namespace nxrt::ui_layer {
 
 bool supported();          // the game's rendering lets its 2D be told from its picture (game::Render::ui_after_picture)
 void set_visible(bool v);  // false: hide the game's 2D from the next draw on; ignored when !supported()
+void leave_out(bool on);   // the frames of a photo (screenshot.h) without the 2D: apart from set_visible, so neither undoes the other
 bool hidden();             // one relaxed atomic load: the replay asks it at every draw
 
 }  // namespace nxrt::ui_layer

@@ -23,15 +23,15 @@ What this is **not**: it is not Steam Cloud, it does not let two devices play at
 - A few minutes on both devices, switched on, at the same time for the first sync.
 - Both devices need the **same save account**. Step 3 shows you how to check. If you have never used Profiles or imported a save, you almost certainly already match.
 
-## Step 1: Turn on automatic backups (on every device you play on)
+## Step 1: Check the automatic backups (on every device you play on)
 
-Backups are **off** until you pick a time, so nothing would be synced without this.
+The launcher makes a backup each time the game closes. Copies while you play are extra, and useful if the PC crashes.
 
-1. Open the Recompia launcher.
-2. Go to **Settings**, then **Saves**.
-3. Under **Backups**, set **Back up automatically** to **Every 10 minutes** (or 5 or 15).
+1. Open Recompia in the launcher.
+2. Open **Saves**.
+3. Under **Backups**, set **Back up automatically** to **Every 10 minutes** (or 5 or 15). **When the game closes** is enough too; only **Off** is not.
 4. Set **Backups to keep** to **20**.
-5. Press **Back up now** once. The **Backups** line now shows that you have a copy.
+5. Press **Back up now** once. The list now shows your copy.
 
 A copy is also made when the game closes. Leave this on.
 
@@ -47,7 +47,7 @@ A copy is also made when the game closes. Leave this on.
 
 Your save lives in a folder named after your player account, a long string of letters and numbers. The backup copies are labelled with it too. **Restore only accepts copies from the same account**, so the names must match.
 
-1. Under **Settings**, **Saves**, find **Save folder** and press its folder button.
+1. Under **Saves**, find **Save folder** and press **Open**.
 2. Open the folder called `account`.
 3. You will see a folder with a long name (32 characters, for example `000000000000000141434e4852656370`) and a file with the same name ending in `.meta`.
 4. Do the same on your other device. **The long names must be identical.**
@@ -111,8 +111,8 @@ Wait until both devices show **Up to Date** next to the folder. For a few backup
 
 **When you start on device B**
 1. Make sure the game is **closed** on B.
-2. Open **Settings**, **Saves**, **Backups** and press **Restore**.
-3. Choose the **newest** copy. Its time should match when you stopped on device A.
+2. Open **Saves** and find the **newest** copy under **Backups**. Its time should match when you stopped on device A.
+3. Press **Restore** next to it.
 4. Confirm. The launcher first saves a copy of what B had, so nothing is lost, then puts A's progress in place.
 5. Press **Play** and carry on.
 
@@ -127,7 +127,7 @@ Wait until both devices show **Up to Date** next to the folder. For a few backup
 | **Restore is greyed out** | The game is still running, or there are no copies yet | Close the game completely, including in the system tray. If it is still grey, press **Back up now** on the other device and wait for it to sync |
 | **You restored an old copy** | You restored before Syncthing said **Up to Date** | Wait for **Up to Date** on both devices, then restore the newest copy again. The copy you replaced is still in the list as a `before-restore` backup |
 | **You played on both devices before syncing** | Each device now has progress the other does not | There is no automatic merge. Decide which to keep. Restore that device's newest copy on the other one. The other side's progress is still in its backups, so nothing is lost until the old copies are pruned |
-| **You synced the whole game folder** | Wrong folder | Remove the folder in Syncthing (**Edit**, **Remove**; this does not delete files), then go to Step 6 and share `save-backups` only. If the game misbehaves afterwards, try **Repair** in the launcher's Settings, or ask on Discord |
+| **You synced the whole game folder** | Wrong folder | Remove the folder in Syncthing (**Edit**, **Remove**; this does not delete files), then go to Step 6 and share `save-backups` only. If the game misbehaves afterwards, try **Settings > Files > Repair and reset** in the launcher, or ask on Discord |
 | **You synced the live `save` folder** | Not recommended | Same fix. The live save can be half written while the game runs; the backup copies cannot |
 | **The Deck copy never arrived** | The Deck was asleep | Wake it and open Syncthing. It catches up on its own |
 | **Windows asks about the firewall** | Syncthing needs to talk to your other device | Allow it on **Private networks** |
@@ -162,4 +162,4 @@ Syncthing: **Edit** the folder, then **Remove**. Recompia: nothing to undo, your
 
 ## Still stuck?
 
-Ask on Discord and say: which two devices, what Syncthing says next to the folder (for example **Up to Date** or **Out of Sync**), and what the **Backups** line in **Settings**, **Saves** says on each device. Do not post your Syncthing device ID.
+Ask on Discord and say: which two devices, what Syncthing says next to the folder (for example **Up to Date** or **Out of Sync**), and what the launcher says under **Saves**, **Backups** on each device. Do not post your Syncthing device ID.

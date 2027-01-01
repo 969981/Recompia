@@ -50,11 +50,20 @@ fun writeSetting(ctx: Context, row: SettingsModel.Row, value: String) {
     writer.execute { runCatching { SettingsModel.write(appCtx, row, value) } }
 }
 
+/** The first start's choice (SettingsModel.VR_MODE_ROW) is in the file before `then` starts the game. */
+fun chooseHeadsetView(act: android.app.Activity, mode: String, then: () -> Unit) {
+    writer.execute {
+        runCatching { SettingsModel.setVrMode(Profiles.playerSettings(act), Paths.dataRoot, mode) }
+        act.runOnUiThread(then)
+    }
+}
+
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onUpdate: () -> Unit) {
     val ctx = LocalContext.current
     val configuration = LocalConfiguration.current
     val groups = remember(ctx, configuration) { SettingsModel.groups(ctx) }
+    val top = groups.indexOfFirst { it.title == R.string.ui_set_display } + 2   // Display and Game, and a headset's groups before them
     var values by remember(groups) { mutableStateOf(runCatching { SettingsModel.read(ctx, groups) }.getOrDefault(emptyMap())) }
     val set = { row: SettingsModel.Row, v: String -> writeSetting(ctx, row, v); values = values + (row.id to v) }
     val readable = values.isNotEmpty()
@@ -62,17 +71,21 @@ fun SettingsScreen(onBack: () -> Unit, onUpdate: () -> Unit) {
         stringResource(R.string.ui_settings), onBack,
         side = {
             if (!readable) Banner(stringResource(R.string.ui_set_unreadable), Rc.warn, Rc.tintWarn, Icons.Rounded.RestartAlt)
-            groups.take(2).forEach { GroupCard(it, values, set) }
-            ScreenCard()
-            TouchCard()
-            CameraCard()
+            groups.take(top).forEach { GroupCard(it, values, set) }
+            // a headset has no portrait screen, and its touch controls are for the flat window only
+            val headset = remember { org.recompia.pkp.GameLauncher.isHeadset(ctx) }
+            if (!headset) ScreenCard()
+            if (!headset || values[SettingsModel.VR_MODE] == SettingsModel.VR_FLAT) {
+                TouchCard()
+                CameraCard()
+            }
             LinkPlayCard()   // Link Play is the game's own play together, shown in every build (SHOW_COOP hides only co-op)
             GpuDriverCard()
             ColoursCard()
             UpdateSettingsCard(onUpdate)
         },
     ) {
-        groups.drop(2).forEach { GroupCard(it, values, set) }
+        groups.drop(top).forEach { GroupCard(it, values, set) }
     }
 }
 
@@ -100,6 +113,8 @@ private fun GroupCard(g: SettingsModel.Group, values: Map<String, String>, set: 
                             ChoiceRow(label, choiceOptions(r, selected), selected, { set(r, it) }, indent)
                         }
                         if (r.note != 0) Text(stringResource(r.note), style = MaterialTheme.typography.bodySmall, color = Rc.text3, modifier = indent.padding(horizontal = 12.dp))
+                        if (r.id == SettingsModel.VR_MODE && selected == SettingsModel.VR_FLAT)
+                            Text(stringResource(R.string.ui_set_vr_flat_note), style = MaterialTheme.typography.bodySmall, color = Rc.warn, modifier = indent.padding(horizontal = 12.dp))
                     }
                 }
             }
@@ -197,6 +212,7 @@ private fun ColoursCard() {
         ChoiceRow(stringResource(R.string.ui_set_colours), listOf(Palettes.AUTO to stringResource(R.string.ui_set_automatic),
             "sunrise" to "Sunrise", "meadow" to "Meadow", "dusk" to "Dusk"), choice, { choice = it; Palettes.setChoice(ctx, it) })
         Text(stringResource(R.string.ui_set_colours_note), style = MaterialTheme.typography.bodySmall, color = Rc.text3, modifier = Modifier.padding(horizontal = 12.dp))
+        if (LauncherPhoto.chosen != 0L) RcButton(stringResource(R.string.ui_photo_background_clear), { LauncherPhoto.set(ctx, 0) }, Modifier.padding(horizontal = 12.dp))
     }
 }
 

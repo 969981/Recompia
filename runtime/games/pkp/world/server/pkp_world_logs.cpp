@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the console's gather-logs (pkp_world_logs.h).
+#include "world/server/pkp_world_why.h"
 #include "world/server/pkp_world_logs.h"
 
 #include <cctype>
@@ -74,6 +75,7 @@ void write(Gather g, double now_s) {
     const std::vector<log_files::File> own = log_files::own(kServerOpenMax, kServerPrevMax, &notes);
     std::string summary = "gather-logs " + std::to_string(g.id) + ", " + stamp() + ", runtime build " + nxrt::runtime_build_id() + "\n";
     summary += "waited " + std::to_string(static_cast<int>(now_s - g.started_s)) + " s for " + std::to_string(g.players.size()) + " players\n\n";
+    for (const auto& line : why::lines("")) summary += line + "\n";
     summary += "server: " + std::to_string(own.size()) + " files\n";
     for (const std::string& n : notes) summary += "  " + n + "\n";
 

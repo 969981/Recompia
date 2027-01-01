@@ -70,7 +70,8 @@ void show(::Ctx* c, uint16_t id, const ws::Record& want) {
     }
     if (goods == s.goods) return;
     s.goods = goods;
-    NXLOG_I(kTag, "stand: creature 0x%x, %s; %d goods laid out here for creature 0x%x", id, ws::text(want).c_str(), goods, owner);
+    NXLOG_I(kTag, "stand: creature 0x%x, %s; %d goods laid out here for creature 0x%x; %s", id, ws::text(want).c_str(), goods, owner,
+            residents::worn_text(g_base, actor).c_str());
 }
 
 }  // namespace

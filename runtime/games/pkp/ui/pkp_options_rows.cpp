@@ -24,6 +24,7 @@
 #include "nxrt/input.h"
 #include "nxrt/platform.h"
 #include "nxrt/platform_facts.h"
+#include "nxrt/vr.h"
 #include "play_game.h"
 
 namespace nxrt::games::pkp::options_detail {
@@ -34,7 +35,18 @@ namespace {
 #define ROW_ENUM(p, T) [](const S& s) { return static_cast<int>(s.p); }, [](S& s, int v) { s.p = static_cast<T>(v); }
 #define ROW_PCT(p) [](const S& s) { return static_cast<int>(std::lround(s.p * 100.0)); }, [](S& s, int v) { s.p = v / 100.0; }
 #define ROW_INT(p) [](const S& s) { return static_cast<int>(s.p); }, [](S& s, int v) { s.p = v; }
+#define TUNE_ROW(t, base, step, hi) [](const S&) { return tune_pos(vr::tune(vr::Tune::t), base, step, hi); }, [](S&, int v) { tune_to(vr::Tune::t, base, step, hi, v); }
 #define ROW_STEP(p, base, step) [](const S& s) { return static_cast<int>(std::lround((s.p - (base)) / (step))); }, [](S& s, int v) { s.p = (base) + v * (step); }
+
+// The screen's rows count in steps; a value set by hand in the ini may lie between two of them or past the last. One row's move sets all of them again
+// (StaticTab::preview): a row that did not move leaves its value alone, and one that is put back where the tab found it gets the value it had.
+int g_tune_found[4];   // by vr::Tune, from keep_open_values
+int tune_pos(int value, int base, int step, int hi) { return std::clamp((value - base) / step, 0, hi); }
+void tune_to(vr::Tune t, int base, int step, int hi, int pos) {
+    if (pos == tune_pos(vr::tune(t), base, step, hi)) return;
+    const int found = g_tune_found[static_cast<int>(t)];
+    vr::set_tune(t, pos == tune_pos(found, base, step, hi) ? found : base + pos * step);
+}
 
 int index_of(const int* values, int n, int v, int otherwise) {
     for (int i = 0; i < n; ++i) if (values[i] == v) return i;
@@ -126,7 +138,7 @@ void res_set(S&, int pos) {   // the game ini at once: the scene follows from th
     const std::vector<int> v = res_values();
     const int pct = v[static_cast<size_t>(std::clamp(pos, 0, static_cast<int>(v.size()) - 1))];
     if (pct == phone_res_setting()) return;   // set again by another row's preview: no write to the ini
-    settings::set_int(settings::Key::Resolution, pct);
+    settings::set_int(phone_res_key(), pct);
     // the frame rate counter's line too, at once: it is otherwise published by the per-frame copy of the game's size parameters,
     // which may not run while the game's menu is open (a step back up to 50 % on a Tensor G2 phone showed 45 % there)
     gfx::tuning().res_pct.store(phone_res_value(), std::memory_order_relaxed);
@@ -163,6 +175,7 @@ constexpr const char* kAspectNames[kAspectCount + 1] = {"Auto", "16:9", "16:10",
 constexpr int kAniso[] = {0, 2, 4, 8, 16};
 constexpr const char* kAnisoNames[] = {"Game Default", "2x", "4x", "8x", "16x"};
 constexpr const char* kCornerNames[] = {"Top Left", "Top Right", "Bottom Left", "Bottom Right"};   // one shown at a time: four side by side overlap
+constexpr const char* kViewNames[vr::kViews] = {"Big Screen", "Stage", "Behind", "First Person (Experimental)", "Table (Experimental)"};   // in vr::View order
 // In play::PromptStyle order (the row stores the enum's number).
 constexpr const char* kPromptNames[] = {"Switch",      "Xbox",        "PlayStation", "Steam Controller", "Steam Deck", "Nintendo Switch", "Switch 2",
                                         "Wii U",       "Steam Frame", "Valve Index", "Touch",            "Keyboard",   "Automatic"};
@@ -291,6 +304,17 @@ constexpr Row kDisplay[] = {
                 [](S&, int v) { settings::set_str(settings::Key::DynamicResolutionMode, v ? "thermal" : "gpu"); }), nxrt::host_is_phone),
     choice("Shader Preparation Message", "The note at the bottom of the screen while shaders are still being prepared in the background.", kOffOn, 2,
            ROW_BOOL(display.compile_note)),
+    when(key_row("Save Photos to the Gallery", "A photo taken with the camera also goes into the phone's gallery, at the screen's size and without the menus.", settings::Key::PhotoGallery),
+         nxrt::host_is_phone),
+    // a VR headset ([vr] view, depth, screen_width_cm, screen_distance_cm; the app's Settings > Headset has the same)
+    when(names("Headset View", "Big Screen, or inside the world: Stage stays in place while your character walks, Behind the Character follows them, First Person looks from their eyes, Table is a piece of the world as a model in your own room. First Person and Table are experimental. "
+               "Also the view the game starts with. While you play, hold the menu button of the left controller and point at one, or press A with it for the next of the first three.",
+               kViewNames, vr::kViews, [](const S&) { return static_cast<int>(vr::view()); }, [](S&, int v) { vr::set_view(static_cast<vr::View>(v)); }),
+         vr::headset),
+    // the rest is on the sheet the menu button of a Touch controller opens (nxrt/vr.h Opt): this tab has no slot left for it
+    when(live_row(number("Screen Depth", "Big Screen: how far apart near and distant things look. 0% is a flat picture.", 0, 20, "%.0f%%", 0, 10, TUNE_ROW(Depth, 0, 10, 20))), vr::headset),
+    when(live_row(number("Screen Width", "Big Screen: how wide the screen is.", 0, 22, "%.1f m", 1.6, 0.2, TUNE_ROW(Width, 160, 20, 22))), vr::headset),
+    when(live_row(number("Screen Distance", "Big Screen: how far away the screen stands.", 0, 24, "%.1f m", 1.2, 0.2, TUNE_ROW(Distance, 120, 20, 24))), vr::headset),
 };
 
 constexpr Row kPerformance[] = {
@@ -306,6 +330,15 @@ constexpr Row kPerformance[] = {
                      phone_upscaler_choices), nxrt::host_is_phone),
     when(live_row(number("Sharpness", "How much SGSR 2 or FSR 3 sharpens its picture; SGSR does not use it. Higher is crisper, and fine detail can shimmer more.", 0,
                          20, "%.2f", 0, 0.05, ROW_STEP(extras.upscale.sharpness, 0.0, 0.05))), nxrt::host_is_phone),
+    // [upscale] frame_generation on a phone: our frame generation (one picture between two real frames; 3x counts as 2x there), Smooth =
+    // [upscale] frame_generation_smooth (runtime/docs/CONFIG.md, Frame generation on phones)
+    when(choice("Frame Generation (Experimental)", "Only for powerful phones: it needs extra graphics memory. Adds a picture between every two frames: about twice the frames on screen. Fast adds no delay, but "
+                "edges can look rough while the camera turns. Smooth keeps edges clean, adds about half a frame of delay and steps down when the "
+                "phone runs too hot. Uses more battery. Restart to apply.",
+                {"Off", "Fast", "Smooth"}, 3,
+                [](const S& s) { return s.extras.upscale.frame_generation == 0 ? 0 : s.extras.upscale.frame_generation_smooth ? 2 : 1; },
+                [](S& s, int v) { s.extras.upscale.frame_generation = v ? 1 : 0; s.extras.upscale.frame_generation_smooth = v == 2; }, true),
+         nxrt::host_is_phone),
     // [upscale] skip_game_fxaa: Off, Auto (only under a temporal upscaler) or On (every upscaler mode); applies live
     choice("Skip Game FXAA", "Auto skips the game's own FXAA under SGSR 2, FSR 3, DLSS and DLAA, which smooth edges themselves over several "
            "frames, for a sharper picture. On skips it in every mode; without a temporal upscaler edges look more jagged. Off keeps the game's look.",
@@ -314,7 +347,8 @@ constexpr Row kPerformance[] = {
     names("Anti-Aliasing", "Smooths jagged edges of the 3D scene. The menus are not filtered.", kAaNames, 5,
           [](const S& s) { return static_cast<int>(s.extras.upscale.aa); },
           [](S& s, int v) { s.extras.upscale.aa = static_cast<extras::AaMode>(v); play::quality_preset_edited(s.display, play::QualityField::AntiAliasing); }),
-    choice("Low Latency", "Reduces input delay on GPUs that support it.", {"Off", "Auto", "On", "Boost"}, 4, ROW_ENUM(extras.latency.mode, extras::LatencyMode), true),
+    // Reflex and Anti-Lag 2 only: no phone GPU has either, so phones get Frames Ahead alone (the frames_ahead wait runs in every mode there)
+    when(choice("Low Latency", "Reduces input delay on GPUs that support it.", {"Off", "Auto", "On", "Boost"}, 4, ROW_ENUM(extras.latency.mode, extras::LatencyMode), true), not_phone),
     names("Frames Ahead", "How many frames may wait for the screen. Fewer is more responsive.", kAheadNames, 5,
           [](const S& s) { return s.extras.latency.frames_ahead + 1; }, [](S& s, int v) { s.extras.latency.frames_ahead = v - 1; }, true),
     choice("Frame Rate Counter", "Show the frame rate on screen.", kOffOn, 2, ROW_BOOL(fps.show)),
@@ -421,7 +455,7 @@ public:
         S s = play::current_settings();
         if (keyboard_only_) {
             play::InputId persisted;
-            if (in.kind != play::InKind::Key || in == s.fps.key || in == s.quit.key ||
+            if (in.kind != play::InKind::Key || in == s.fps.key || in == s.quit.key || in == s.report.key ||
                 !play::parse_input(play::input_name(in), &persisted) || persisted != in) return false;
         }
         std::erase_if(s.bindings, [&](const play::Binding& b) { return b.act == action_ || (b.in == in && b.ctx == play::Ctx::Play); });
@@ -510,8 +544,8 @@ template <size_t N>
 constexpr size_t most_shown(const Row (&r)[N]) {
     size_t phone = 0, other = 0;
     for (const Row& x : r) {
-        phone += x.shown != &not_phone;
-        other += x.shown != &nxrt::host_is_phone;
+        phone += x.shown != &not_phone && x.shown != &several_window_modes;   // a phone, and a headset, has one window mode
+        other += x.shown != &nxrt::host_is_phone && x.shown != &vr::headset;
     }
     return std::max(phone, other);
 }
@@ -527,7 +561,10 @@ constinit const RowList kSoundRows = rows_of(kSound), kDisplayRows{kDisplay, sta
                         kControllerRows = rows_of(kController), kGameplayRows = rows_of(kGameplay),
                         kInventoryRows = rows_of(kInventory);
 
-void keep_open_resolution() { if (nxrt::host_is_phone()) g_res_open = phone_res_setting(); }
+void keep_open_values() {
+    if (nxrt::host_is_phone()) g_res_open = phone_res_setting();
+    if (vr::headset()) for (int i = 0; i < static_cast<int>(std::size(g_tune_found)); ++i) g_tune_found[i] = vr::tune(static_cast<vr::Tune>(i));
+}
 
 void refresh_audio_devices() {
     g_devices.clear();

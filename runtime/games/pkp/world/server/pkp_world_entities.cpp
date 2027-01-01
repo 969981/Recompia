@@ -19,9 +19,12 @@
 #include "nxrt/qpc.h"
 #include "world/server/pkp_world_bodies.h"
 #include "world/server/pkp_world_campaigns.h"
+#include "world/server/pkp_world_event_lane.h"
+#include "world/server/pkp_world_talks.h"
 #include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
+#include "world/shared/pkp_world_shop_log.h"
 
 namespace nxrt::games::pkp::world::server::entities {
 namespace {
@@ -34,9 +37,16 @@ struct Seen {
     float pos[3] = {};
     uint16_t actor_id = 0;
     bool walking = false;
+    uint16_t action = 0;
+    proto::Carried carried;
+    proto::Held held;
     uint8_t photo_pose = 0;
     uint16_t photo_partner = 0;
-    uint16_t thought = 0;
+    uint8_t work_pose = 0;
+    proto::TalkOffers offers;
+    bool talks = false, motion_hidden = false;   // the last logged state of a creature in a talk
+    bool loaded = false;                         // movement/model loaded on the server
+    uint16_t talk_motion = 0;
     std::vector<uint8_t> look;   // H12: detect look changes on reused slot 0
 };
 
@@ -54,6 +64,7 @@ double g_next_s = 0, g_last_s = 0, g_time_s = 0, g_log_s = 0;
 uint32_t g_seq = 0;
 uint64_t g_samples = 0, g_spawns = 0, g_despawns = 0, g_skipped = 0, g_walk_changes = 0;
 bool g_up = false;
+uint16_t g_talk_actor = 0;   // the creature the running talk is with (its actor id), 0 none; read once per sample
 // shared (g_mu)
 std::mutex g_mu;
 Out g_out;
@@ -64,6 +75,7 @@ struct Day {
     uint32_t days = 0;
     uint16_t growth = 0;
     uint32_t card = 0;
+    shop_log::Lineup shop;
 };
 Day g_day;   // game thread; kept over a change of area, whose arrival can change the day too
 bool g_have_day = false;
@@ -101,14 +113,25 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
     } else {
         e.anim = anim::read(c, g_base, actor, false);
         e.activity = residents::activity(g_base, key);
+        // Only the server runs the resident's hidden wait and a talk's script, whose motions hide and show the creature. The other
+        // reasons (distance, model availability) are local.
+        if constexpr (L::kBodyFades != 0) {
+            if (guest::rd<uint32_t>(actor + L::kBodyFades) & (1u << L::kResidentWaitFade)) e.flags &= ~proto::kEntityVisible;
+            if (guest::rd<uint32_t>(actor + L::kBodyFades) & (1u << L::kActorTimerFade)) e.flags |= proto::kEntityMotionHidden;
+        }
+        if (g_talk_actor && guest::rd<uint16_t>(actor + L::kPlayerActorId) == g_talk_actor) e.flags |= proto::kEntityTalks;
         if (const uint64_t at = residents::photo_pose(c, actor)) {
             e.photo_pose = guest::rd<uint8_t>(at);
             if (const uint64_t with = e.photo_pose ? residents::photo_partner(at) : 0) e.photo_partner = guest::rd<uint16_t>(with);
         }
-        if (const uint64_t part = residents::talk_part(c, actor)) e.thought = residents::thought(part);
+        if (const uint64_t at = residents::work_pose(c, actor)) e.work_pose = guest::rd<uint8_t>(at);
+        if (const uint64_t part = residents::talk_part(c, actor)) e.offers = residents::offers(part);
         (anim::is_base(e.anim.action) ? g_res_base_rows : e.anim.action ? g_res_other_rows : g_res_none_rows) += 1;
         g_res_motion_rows += e.anim.motion != 0;
     }
+    const auto player_look = [&] {
+        return key == 0 ? bodies::visitor_look(key) : players::look(g_base, actor);
+    };
     const Key k = key_of(kind, key);
     auto it = g_seen.find(k);
     if (it == g_seen.end()) {
@@ -116,7 +139,7 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
         s.kind = kind;
         s.key = key;
         s.actor_id = guest::rd<uint16_t>(actor + L::kPlayerActorId);
-        s.look = kind == proto::EntityKind::Player ? players::look(g_base, actor) : residents::record(g_base, key);
+        s.look = kind == proto::EntityKind::Player ? player_look() : residents::record(g_base, key);
         ++g_spawns;
         if (g_spawns <= 80 || kind == proto::EntityKind::Player)
             NXLOG_I(kTag, "entities: spawn %s %u (actor id 0x%04x) at %.1f %.1f %.1f%s%s", proto::kind_name(kind), key, s.actor_id, e.pos[0], e.pos[1],
@@ -129,7 +152,7 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
         it = g_seen.emplace(k, n).first;
     } else {
         if (kind == proto::EntityKind::Player) {
-            const std::vector<uint8_t> cur_look = players::look(g_base, actor);
+            const std::vector<uint8_t> cur_look = player_look();
             if (cur_look.size() == L::kLookBytes && cur_look != it->second.look) {
                 proto::EntitySpawn s;
                 s.kind = kind;
@@ -163,6 +186,42 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
         it->second.walking = walking;
         std::memcpy(it->second.pos, e.pos, 12);
     }
+    if (kind == proto::EntityKind::Resident) {
+        Seen& prev = it->second;
+        if (e.anim.carried != prev.carried || (anim::gathering(e.anim.action) && prev.action != e.anim.action)) {
+            NXLOG_I(kTag, "entities: resident %u at %.0f %.0f %.0f action %u motion %u carrying block %u object %u item %u", key,
+                    e.pos[0], e.pos[1], e.pos[2], e.anim.action, e.anim.motion, e.anim.carried.block, e.anim.carried.part, e.anim.carried.item);
+        }
+        if (!(e.anim.held == prev.held)) {
+            static uint32_t held_changes = 0;
+            if (++held_changes <= 200 || held_changes % 50 == 0)
+                NXLOG_I(kTag, "entities: resident %u holds kind %u slot %u id %u (action %u, motion %u, change #%u)",
+                        key, e.anim.held.kind, e.anim.held.slot, e.anim.held.id, e.anim.action, e.anim.motion, held_changes);
+            prev.held = e.anim.held;
+        }
+        prev.action = e.anim.action;
+        prev.carried = e.anim.carried;
+        // #1270: what the talk's script does with the creature here, next to the players' "remote anim" lines.
+        const bool talks = (e.flags & proto::kEntityTalks) != 0, hidden = (e.flags & proto::kEntityMotionHidden) != 0;
+        if (talks != prev.talks || (talks && (hidden != prev.motion_hidden || e.anim.motion != prev.talk_motion))) {
+            static uint32_t changes = 0;   // game thread
+            if (++changes <= 400 || changes % 50 == 0)
+                NXLOG_I(kTag, "entities: creature %u (0x%04x) in a talk %u: motion %u -> %u, hidden by a motion %u -> %u (change #%u)", key,
+                        prev.actor_id, unsigned(talks), prev.talk_motion, e.anim.motion, unsigned(prev.motion_hidden), unsigned(hidden), changes);
+            prev.talks = talks;
+            prev.motion_hidden = hidden;
+            prev.talk_motion = e.anim.motion;
+        }
+        bool loaded_now = false;
+        (void)anim::motion_index(c, g_base, actor, &loaded_now);
+        if (loaded_now && !prev.loaded && e.anim.motion && !e.anim.face) {
+            static uint32_t zero_face_loads = 0;
+            if (++zero_face_loads <= 100 || zero_face_loads % 50 == 0)
+                NXLOG_I(kTag, "entities: resident %u loaded with motion %u action %u face 0 (diag #%u)",
+                        key, e.anim.motion, e.anim.action, zero_face_loads);
+        }
+        prev.loaded = loaded_now;
+    }
     if (e.photo_pose != it->second.photo_pose || e.photo_partner != it->second.photo_partner) {
         static uint32_t changes = 0;   // game thread
         if (++changes <= 200 || changes % 50 == 0)
@@ -171,12 +230,18 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
         it->second.photo_pose = e.photo_pose;
         it->second.photo_partner = e.photo_partner;
     }
-    if (e.thought != it->second.thought) {
+    if (e.work_pose != it->second.work_pose) {
+        static uint32_t changes = 0;   // game thread
+        if (++changes <= 200 || changes % 50 == 0)
+            NXLOG_I(kTag, "entities: creature %u at its machine: %u -> %u (change #%u)", key, it->second.work_pose, e.work_pose, changes);
+        it->second.work_pose = e.work_pose;
+    }
+    if (!(e.offers == it->second.offers)) {
         static uint32_t changes = 0;   // game thread
         if (++changes <= 300 || changes % 50 == 0)
-            NXLOG_I(kTag, "entities: creature %u (0x%04x) thought bubble: talk %u -> %u (change #%u)", key, it->second.actor_id, it->second.thought,
-                    e.thought, changes);
-        it->second.thought = e.thought;
+            NXLOG_I(kTag, "entities: creature %u (0x%04x) offers the talks [%s] -> [%s] (change #%u)", key, it->second.actor_id,
+                    residents::offers_text(it->second.offers).c_str(), residents::offers_text(e.offers).c_str(), changes);
+        it->second.offers = e.offers;
     }
     e.motion = it->second.walking ? proto::Motion::Walk : proto::Motion::Idle;
     (*now)[k] = true;
@@ -188,6 +253,8 @@ void sample(::Ctx* c, double t) {
     if (!m) return;
     const double dt = g_last_s > 0 ? t - g_last_s : 0;
     g_last_s = t;
+    const uint64_t lane = talks::busy() ? event_lane::runner(g_base).at : 0;
+    g_talk_actor = lane ? guest::rd<uint16_t>(lane + L::kRunnerSubject) : 0;
     std::vector<proto::EntityRow> rows;
     std::vector<proto::EntitySpawn> spawns;
     std::vector<proto::EntityDespawn> despawns;
@@ -244,7 +311,10 @@ void log_day_change(uint64_t root, const proto::WorldTime& t) {
         NXLOG_I(kTag, "entities: the day changed: date %u-%02u-%02u %02d:%02d, day %u -> %u, 05:00 changes %u -> %u, stamp card %08x -> %08x",
                 t.year, t.month, t.day, static_cast<int>(t.daytime) / 3600, static_cast<int>(t.daytime) / 60 % 60, g_day.days, t.days,
                 g_day.growth, growth, g_day.card, card);
-    g_day = {t.days, growth, card};
+    shop_log::Lineup shop;
+    if (shop.read(g_base, root) && (!g_have_day || growth != g_day.growth || t.days != g_day.days || shop != g_day.shop))
+        shop.log("server", t.days);
+    g_day = {t.days, growth, card, shop};
     g_have_day = true;
 }
 
@@ -283,6 +353,7 @@ void start(uint64_t base) {
     g_out = {};
     g_alive.clear();
     g_have_time = false;
+    g_have_day = false;
 }
 
 void stop() { g_base = 0; }

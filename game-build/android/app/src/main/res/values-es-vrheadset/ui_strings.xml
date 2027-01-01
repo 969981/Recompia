@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher on a headset (MainActivity): the texts that say "phone" elsewhere. Machine translation -->
+    <string name="ui_tagline">Tu propia copia del juego, recompilada para ejecutarse de forma nativa en este visor.</string>
+    <string name="ui_welcome_body">Recompia convierte tu propia copia del juego en un programa que se ejecuta de forma nativa en este visor. El juego se compila aquí, en este visor, a partir de tus archivos.</string>
+    <string name="ui_welcome_no_download">Recompia nunca descarga datos del juego y no incluye archivos del juego. Todo se queda en este visor.</string>
+    <string name="ui_welcome_time">La compilación tarda mucho en un visor. Mantenlo enchufado y en un lugar fresco.</string>
+    <string name="ui_dump_found">Encontrado en este visor</string>
+    <string name="ui_dump_in_place">Se usan donde están: los archivos no se mueven, lo que ahorra %1$s en este visor.</string>
+    <string name="ui_build_body">El juego se compila en este visor a partir de tus archivos. El trabajo terminado se conserva: si la compilación se detiene, continúa donde se quedó.</string>
+    <string name="ui_build_tune_sub">Entre un 3 y un 5 por ciento más de fps, aproximadamente. El juego solo funciona entonces en este visor. No alarga la compilación.</string>
+    <string name="ui_pgo_session_body">La versión de prueba está compilada. Ahora el juego se inicia y juega solo durante unos 10 a 20 minutos, con una copia de tu partida, para aprender cómo funciona. Deja el visor en el cargador y no lo toques: el juego se cierra solo. Después vuelve aquí y continúa la compilación.</string>
+    <string name="ui_build_long">Este paso es el que más tarda en un visor.</string>
+    <string name="ui_shaders_needed">El juego también necesita su caché de shaders: tradúcela en este visor o impórtala de una instalación de Recompia en un PC.</string>
+    <string name="ui_heat_warm">Visor caliente: la compilación puede ir más lenta</string>
+    <string name="ui_heat_hot">Visor ralentizado por el calor: deja que se enfríe</string>
+    <string name="ui_plug_in">Enchufa el visor: una compilación consume mucha energía.</string>
+    <string name="ui_shaders_no_setup">A la caché de shaders de este visor le falta su setup.json. Impórtala de nuevo desde la instalación en PC o compruébala aquí: cada shader se compara con su lista, y la caché se marca como lista cuando no falta nada.</string>
+    <string name="ui_shaders_check_short">La lista de shaders contiene %1$d de los %2$d bloques de shaders del juego: la caché está incompleta. Impórtala de nuevo desde la instalación en PC o traduce los shaders en este visor.</string>
+    <string name="ui_help_6">Una biblioteca del juego para Android compilada en un PC (libpkpgame.so) va en Recompia/build en el visor (/sdcard/Recompia/build/libpkpgame.so): el paso Compilación la encuentra ahí, la comprueba y ofrece usarla.</string>
+    <string name="ui_heap_file_short">Este visor usa unos %1$d GB de almacenamiento libre como memoria adicional para el juego, y ahora hay menos espacio libre. El juego se inicia sin ella y puede ser menos estable: libera espacio para obtener los mejores resultados.</string>
+    <string name="ui_defaults_cautious">Los valores predeterminados son prudentes para este visor; sube Resolución en Ajustes si el juego va bien.</string>
+    <string name="ui_gpu_what">Un controlador Vulkan personalizado como Mesa Turnip hace que el juego se vea correctamente, y a menudo más rápido, en las GPU Adreno, donde el controlador propio del visor puede mostrar una imagen negra.</string>
+    <string name="ui_gpu_not_adreno">Los controladores personalizados son para las GPU Qualcomm Adreno. Este visor tiene otra GPU, así que el juego usa el controlador propio del visor.</string>
+    <string name="ui_gpu_recommend">Necesario en este visor: el juego muestra una imagen negra con el controlador propio del visor. Mesa Turnip es el controlador compatible.</string>
+    <string name="ui_gpu_err_arch">%1$s no está compilado para este visor (se necesita Arm de 64 bits).</string>
+    <string name="ui_gpu_skip_text">En este visor, el juego muestra una imagen negra con el controlador propio del visor. Puedes instalar un controlador más tarde en Ajustes &gt; Controlador de GPU.</string>
+    <string name="ui_gpu_home_missing">Sin controlador de GPU personalizado: el juego muestra una imagen negra con el controlador propio de este visor.</string>
+    <string name="ui_shaders_translate">Traducir en este visor</string>
+    <string name="ui_gpu_fell_back">No se pudo cargar el controlador de GPU, así que el juego usó el controlador propio del visor: %1$s</string>
+    <string name="ui_help_title">Cómo pasar los archivos del juego al visor</string>
+    <string name="ui_help_detail">Copia tu propio volcado a este visor</string>
+    <string name="ui_help_2">Unos 7,3 GB para los archivos del juego, 2,6 GB mientras se compila el juego (quedan 0,6 GB) y 6,6 GB para los shaders. Compilar los shaders en el visor necesita 12 GB libres al empezar.</string>
+    <string name="ui_help_3_title">Copia la carpeta al visor</string>
+    <string name="ui_help_3">Conecta el visor al PC con un cable USB, elige Transferencia de archivos en el visor y copia la carpeta completa en la carpeta Download del visor. También sirve una tarjeta microSD o una unidad USB. Copia en modo binario: una copia FTP en modo texto daña los archivos.</string>
+    <string name="ui_help_4">En Archivos del juego, una carpeta que esté en Download o en la raíz del almacenamiento del visor aparece en Encontrado en este visor. Si no, pulsa Elegir una carpeta y selecciónala. Los archivos se leen donde están; no se copia nada.</string>
+    <string name="ui_help_5">Una instalación de Recompia en un PC tiene una carpeta shader_cache. Cópiala en Recompia/shader_cache en el visor (/sdcard/Recompia/shader_cache, sin su carpeta corpus): Recompia la encuentra ahí y la comprueba, lo que ahorra la larga traducción de shaders en el visor.</string>
+    <string name="ui_storage_where">Este visor</string>
+    <string name="ui_storage_shaders_detail">Necesaria para jugar. Si la eliminas, tradúcela de nuevo en este visor o impórtala de un PC.</string>
+    <string name="ui_confirm_shaders">Se elimina la caché de shaders. Hay que traducirla en este visor o importarla de nuevo para que el juego se vea bien. Las partidas y los archivos del juego se conservan.</string>
+</resources>

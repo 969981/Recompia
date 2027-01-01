@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 
 #include "nxrt/config.h"
 #include "nxrt/extras.h"
@@ -32,8 +33,10 @@
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/platform_facts.h"
+#include "nxrt/vr.h"
 #include "play_display.h"
 #include "render/pkp_phone_res.h"
+#include "render/pkp_photo_shot.h"
 
 namespace nxrt::games::pkp::play_detail {
 
@@ -41,9 +44,29 @@ namespace nxrt::games::pkp::play_detail {
 // Phones: a scene below the game's lowest level (level 0, half the targets). Every reader of the level sizes goes through the getters
 // below, so level 0 answers the smaller size while it is set (percent of the targets per side, 0 = off) and the level and the size the
 // manager holds still agree. Measured clean on the desktop down to 25 % of the targets.
-inline std::atomic<int>& sub_level_pct() {
-    static std::atomic<int> pct{0};
+struct SubLevel { std::atomic<float> w{0.f}, h{0.f}; };
+inline SubLevel& sub_level_pct() {
+    static SubLevel pct;
     return pct;
+}
+// The scene's percent of the targets per side. In a headset's views inside the world the 16:9 picture covers nearly as much up and down as
+// to the sides (nxrt/vr.h kViewTan*): the same number of pixels, spread so that they are square in the player's view.
+struct ScenePct { float w, h; };
+ScenePct scene_pct(int pct) {
+    // The Table's picture takes in only the model (vr::Stage::reach): that much less of it, and 1.2 times the other views' pixels a degree
+    const float table = vr::view() == vr::View::Table ? std::min(0.12f * static_cast<float>(vr::reach()), 1.f) : 1.f;
+    const float p = static_cast<float>(pct) * (pct < 100 && vr::inside() ? table : 1.f);   // 100: a photo
+    if (pct >= 100 || !vr::inside()) {
+        // In a headset the scene's rows are a multiple of 18, so 16:9 gives whole, even columns. Some passes
+        // take their width from the height, cut to whole pixels: 728 rows gave 1294 of the 1296 columns, and the upscaler drew those out over
+        // the picture, up to 4.4 of 2880 pixels to the right of its own depth, by which the eyes are made.
+        const int full = st().h.load(std::memory_order_relaxed);
+        if (pct >= 100 || full < 36 || !vr::headset()) return {p, p};
+        const float r = std::max(1.f, std::round(static_cast<float>(full) * p / 1800.f)) * 1800.f / static_cast<float>(full);
+        return {r, r};
+    }
+    const float h = std::min(100.f, p * std::sqrt(vr::kViewTanY / vr::kViewTanX * static_cast<float>(kTableW) / static_cast<float>(kTableH)));
+    return {p * p / h, h};
 }
 // A phone's resolution (render/pkp_phone_res.h): the ceiling the targets were made at, the highest percent at all and the screen, set
 // once at start (phone_res_install).
@@ -99,6 +122,7 @@ float phone_res_install(const play::DisplaySettings& d, int window_w, int window
 // The scene's percent of the targets for [pkp] resolution, lowered by the phone's dynamic resolution when it is on. [upscale]
 // scene_scale_watch, a test aid, wins over the setting with a percent of the screen too.
 int phone_scene_pct(bool dyn) {
+    if (photo_shot::active()) return 100;   // a photo for the gallery: all of the targets
     const int c = g_ph_ceiling.load(std::memory_order_relaxed), w = extras::scene_scale_watch();
     const int cap = w > 0 ? std::clamp(w, std::min(kPhoneResMin, c), c) : phone_res_value();
     const int pct = dynres_pct(cap, dyn);
@@ -113,8 +137,8 @@ uint32_t level_size(int level, bool width) {
     const int full = width ? st().w.load(std::memory_order_relaxed) : st().h.load(std::memory_order_relaxed);
     if (level == kFullLevel) return static_cast<uint32_t>(full);
     if constexpr (facts::kPhone)
-        if (const int sub = sub_level_pct().load(std::memory_order_relaxed); level == 0 && sub > 0)
-            return std::max<uint32_t>(2, static_cast<uint32_t>(std::lround(full * sub / 100.0)) & ~1u);
+        if (const float sub = (width ? sub_level_pct().w : sub_level_pct().h).load(std::memory_order_relaxed); level == 0 && sub > 0)
+            return std::max<uint32_t>(2, static_cast<uint32_t>(std::lround(full * static_cast<double>(sub) / 100.0)) & ~1u);
     // the game's own table: levels 0..29 are 960x540 + 32x18 per level (scaled with the new top), 31..33 are 1440p, 4K, 8K (kept)
     static constexpr int kHighW[3] = {2560, 3840, 7680}, kHighH[3] = {1440, 2160, 4320};
     if (level > 33) return static_cast<uint32_t>(full);              // the game's own out-of-range answer is level 30's
@@ -151,13 +175,25 @@ std::atomic<float> g_vp_kx{1.0f}, g_vp_ky{1.0f};
 
 int hook_copy_params(::Ctx* c, uint64_t, void*) {
     State& s = st();
+    photo_shot::frame(c, s.base);
     // a phone runs its own dynamic resolution (pkp_dynres.cpp): its percent is written like a fixed one, over the game's own pick
     const bool dyn = !facts::kPhone && s.dynres.load(std::memory_order_relaxed);
     const int pct = [&] {
         if constexpr (facts::kPhone) return phone_scene_pct(s.dynres.load(std::memory_order_relaxed));
         else return std::clamp(extras::upscale_scene_scale(), 25, 100);
     }();
-    if constexpr (facts::kPhone) sub_level_pct().store(pct < 50 ? pct : 0, std::memory_order_relaxed);   // below level 0: level_size
+    const ScenePct part = facts::kPhone ? scene_pct(pct) : ScenePct{static_cast<float>(pct), static_cast<float>(pct)};
+    // not one of the game's levels: level 0 answers it (level_size)
+    const bool own_size = facts::kPhone && (part.w < 50.f || part.w != part.h || (pct < 100 && vr::headset()));
+    if constexpr (facts::kPhone) {
+        sub_level_pct().w.store(own_size ? part.w : 0.f, std::memory_order_relaxed);
+        sub_level_pct().h.store(own_size ? part.h : 0.f, std::memory_order_relaxed);
+        static bool was = false;
+        if (const bool now = part.w != part.h; now != was) {
+            was = now;
+            NXLOG_I(kTag, "scene resolution: %.1f x %.1f %% of the targets (%s)", static_cast<double>(part.w), static_cast<double>(part.h), now ? "inside the world" : "the screen");
+        }
+    }
     if (g_scene_pct.exchange(pct, std::memory_order_relaxed) != pct)
     {
         // the game's sizes, and the pixels the back end renders them at ([display] render_scale)
@@ -204,7 +240,7 @@ int hook_copy_params(::Ctx* c, uint64_t, void*) {
     // Phones only (facts::kPhone): elsewhere the percent the player chose is the size, as before (a 33 % or 50 % upscaler preset keeps its
     // pixel count), with the top level left in place.
     const bool by_level = facts::kPhone && pct < 100;
-    const int lvl = !by_level ? kFullLevel : std::clamp(static_cast<int>(std::lround((pct * kTableW / 100.0 - 960.0) / 32.0)), 0, kFullLevel - 1);
+    const int lvl = !by_level ? kFullLevel : own_size ? 0 : std::clamp(static_cast<int>(std::lround((static_cast<double>(part.w) * kTableW / 100.0 - 960.0) / 32.0)), 0, kFullLevel - 1);
     for (int i = 0; i < views; ++i) {
         const uint64_t v = mgr + i * kViewStride;
         const uint32_t mw = rd<uint32_t>(v + kMaxW), mh = rd<uint32_t>(v + kMaxH);
@@ -279,13 +315,16 @@ void fix_rect(::Ctx* c, uint64_t rect, uint64_t ctx = 0) {
         const double ew = static_cast<double>(tw) * kx * kTableW / W, eh = static_cast<double>(th) * ky * kTableH / H;
         return std::fabs(r[0] - ew) <= tolw && std::fabs(r[1] - eh) <= tolh;
     };
-    if (matches(1.0, 1.0)) {
+    const double kx = g_vp_kx.load(std::memory_order_relaxed), ky = g_vp_ky.load(std::memory_order_relaxed);
+    // a part of another shape can be nearly as high as its targets: on an 80x45 target its rect,
+    // made from the height, is within a pixel of all of it
+    const bool part_of_small = std::fabs(kx - ky) > 0.01 && ky < 1.0 && std::fabs(r[0] - tw * ky) < std::fabs(r[0] - tw);
+    if (matches(1.0, 1.0) && !part_of_small) {
         r[0] = tw;
         r[1] = th;
         g_set_vp_fixes.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    const double kx = g_vp_kx.load(std::memory_order_relaxed), ky = g_vp_ky.load(std::memory_order_relaxed);
     if ((kx >= 1.0 && ky >= 1.0) || !g_frac_vp_on.load(std::memory_order_relaxed)) return;
     const int32_t nw = static_cast<int32_t>(std::lround(tw * kx)), nh = static_cast<int32_t>(std::lround(th * ky));
     // Phones also accept the height fraction on both sides (matches(ky, ky)): the game derives some scene viewports' width from the
@@ -293,29 +332,52 @@ void fix_rect(::Ctx* c, uint64_t rect, uint64_t ctx = 0) {
     // whose level heights lose a row to the even rounding (every fourth level at that height, level 0 included) that width misses the kx
     // one by 2 px, past the tolerance: the pass kept its 1080-frame rect (1342x755, the water pass traced on the desktop) and
     // drew a shrunken copy of the scene over the picture, with dashed edges along the geometry.
-    if ((r[0] == nw && r[1] == nh) || !(matches(kx, ky) || (facts::kPhone && matches(ky, ky)))) return;
+    // The same width from the height, but in the target's own pixels: it is the part's only while both fractions are the same (scene_pct: not
+    // inside the world, where the scene came out half as wide again, drawn out to the right).
+    const auto from_height = [&] { return facts::kPhone && std::fabs(kx - ky) > 0.01 && std::fabs(r[0] - tw * ky) <= 2.5 && std::fabs(r[1] - th * ky) <= 2.5; };
+    if ((r[0] == nw && r[1] == nh) || !(matches(kx, ky) || (facts::kPhone && matches(ky, ky)) || from_height())) return;
     if (g_frac_vp_fixes.fetch_add(1, std::memory_order_relaxed) == 0)
         NXLOG_I(kTag, "scene viewport: %dx%d (%.3f x %.3f of the 1920x1080 frame) made %dx%d of the %dx%d target", r[0], r[1], kx, ky, nw, nh, tw, th);
     r[0] = nw;
     r[1] = nh;
     g_set_vp_fixes.fetch_add(1, std::memory_order_relaxed);
 }
-int hook_set_viewport(::Ctx* c, uint64_t, void*) {
+// The targets are 1920x1080 and the scene's part of them keeps their shape: the game's own rects are right.
+bool as_authored() {
     const State& s = st();
-    if (s.w.load(std::memory_order_relaxed) == kTableW && s.h.load(std::memory_order_relaxed) == kTableH) return 0;
+    return s.w.load(std::memory_order_relaxed) == kTableW && s.h.load(std::memory_order_relaxed) == kTableH &&
+           std::fabs(g_vp_kx.load(std::memory_order_relaxed) - g_vp_ky.load(std::memory_order_relaxed)) < 0.01f;
+}
+int hook_set_viewport(::Ctx* c, uint64_t, void*) {
+    if (as_authored()) return 0;
     fix_rect(c, c->x[1]);
     return 0;
 }
 int hook_set_viewports(::Ctx* c, uint64_t, void*) {
-    const State& s = st();
-    if (s.w.load(std::memory_order_relaxed) == kTableW && s.h.load(std::memory_order_relaxed) == kTableH) return 0;
+    if (as_authored()) return 0;
     const uint32_t n = static_cast<uint32_t>(c->x[1]);
     for (uint32_t i = 0; i < n && i < 16; ++i) fix_rect(c, c->x[2] + 24ull * i);
     return 0;
 }
+// Two copies of the scene into smaller targets (the terrain occlusion's, and the half-size one the lights read) take the part they read
+// from the height too: one scale, part height / target height, for both sides. fix_rect makes the part they draw the scene's; with
+// square pixels their source was still half as wide again, so what they hold lay pushed to the left: ghosts of characters and lamps on
+// the ground, and lamps without their light. Each has one caller, which always scales so. Both record their viewport between working out the
+// source and using it: the one keeps it as a rect {x0, y0, x1, y1} (x23), the other as texture coordinates (s9 left, s8 right).
+void fix_copy_source(::Ctx* c) {
+    const float kx = g_vp_kx.load(std::memory_order_relaxed), ky = g_vp_ky.load(std::memory_order_relaxed);
+    if (!facts::kPhone || std::fabs(kx - ky) <= 0.01f || !g_frac_vp_on.load(std::memory_order_relaxed)) return;
+    const uint64_t from = c->x[30] - st().base;
+    if (from == kCopyByRect && mem::is_mapped(c->x[23], 16)) {
+        int32_t* r = reinterpret_cast<int32_t*>(c->x[23]);
+        for (const int i : {0, 2}) r[i] = static_cast<int32_t>(std::lround(r[i] * kx / ky));
+    } else if (from == kCopyByUv) {
+        for (const int i : {8, 9}) c->v[i].f32[0] *= kx / ky;
+    }
+}
 int hook_record_viewports(::Ctx* c, uint64_t, void*) {
-    const State& s = st();
-    if (s.w.load(std::memory_order_relaxed) == kTableW && s.h.load(std::memory_order_relaxed) == kTableH) return 0;
+    if (as_authored()) return 0;
+    fix_copy_source(c);
     const uint64_t ctx = c->x[0] - 0x10, rects = c->x[2];
     const uint32_t n = static_cast<uint32_t>(c->x[1]);
     if (!rects || n == 0 || !mem::is_mapped(ctx + 0x18, 16) || !mem::is_mapped(rects, 24ull * std::min<uint32_t>(n, 16))) return 0;
@@ -421,8 +483,12 @@ namespace nxrt::games::pkp {
 
 int phone_res_ceiling() { return play_detail::g_ph_ceiling.load(std::memory_order_relaxed); }
 int phone_res_max() { return play_detail::g_ph_max.load(std::memory_order_relaxed); }
+settings::Key phone_res_key() {
+    static const bool flat = std::getenv("NXRT_HEADSET_WINDOW") != nullptr;   // GameActivity.kt
+    return flat ? settings::Key::FlatResolution : settings::Key::Resolution;
+}
 int phone_res_setting() {
-    const int top = phone_res_max(), v = static_cast<int>(settings::get_int(settings::Key::Resolution));
+    const int top = phone_res_max(), v = static_cast<int>(settings::get_int(phone_res_key()));
     return std::clamp(v > 0 ? v : top, kPhoneResMin, top);
 }
 int phone_res_value() { return std::min(phone_res_setting(), phone_res_ceiling()); }

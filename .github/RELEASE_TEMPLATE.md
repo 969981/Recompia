@@ -46,7 +46,7 @@ below, merge, then tag `v<x.y.z>` (or run `release.yml` on main with `release_ta
 - Fixed <symptom> (#123)
 
 ### Launcher
-- Added <setting> in **Settings > Game > <row>** (`pkp.ini` `[section] key`)
+- Added <setting> in **Settings > <tab> > <row>** (`pkp.ini` `[section] key`)
 
 ### Linux & Steam Deck
 - Fixed <symptom> (#123)

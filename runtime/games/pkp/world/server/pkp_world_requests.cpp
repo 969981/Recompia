@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the requests and quests watched and listed (pkp_world_requests.h).
+#include "world/server/pkp_world_why.h"
 #include "world/server/pkp_world_requests.h"
 
 #include <array>
@@ -33,12 +34,6 @@ std::vector<uint32_t> g_unique;   // the 4-byte records
 std::vector<uint16_t> g_quests;   // quest words of ids 1..kQuestWordCount
 uint64_t g_frames = 0, g_changes = 0;
 std::vector<std::string> g_lines;
-
-// Begun and not completed. State 1 only means that the quest can begin.
-bool quest_open(uint16_t word) {
-    const uint8_t state = word & 0xff;
-    return state > 1 && state < L::kQuestDone;
-}
 
 uint64_t root() { return g_base ? guest::deref(g_base + L::kSaveRoot) : 0; }
 
@@ -108,12 +103,13 @@ void game_frame(bool stage_up) {
     std::vector<uint32_t> uq;
     std::vector<uint16_t> qs;
     if (!read_all(root(), &gen, &uq, &qs)) return;
+    why::words(qs);
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_have) {
         size_t act = 0, open = 0, quests = 0;
         for (const General& g : gen) act += g.active && g.state;
         for (size_t i = 1; i < uq.size(); ++i) open += (uq[i] & 0xff) >= 2 && (uq[i] & 0xff) <= 4;
-        for (size_t i = 1; i < qs.size(); ++i) quests += quest_open(qs[i]);
+        for (size_t i = 1; i < qs.size(); ++i) quests += why::open(qs[i]);
         NXLOG_I(kTag, "requests: first look: %zu general requests active, %zu unique requests offered or open (2..4), %zu quests begun and not "
                       "done", act, open, quests);
     } else {
@@ -168,7 +164,7 @@ std::vector<std::string> build_lines() {
     }
     std::string q;
     for (uint32_t i = 1; i < g_quests.size(); ++i) {
-        if (!quest_open(g_quests[i])) continue;
+        if (!why::open(g_quests[i])) continue;
         q += (q.empty() ? "" : ", ") + std::to_string(i) + ":" + std::to_string(g_quests[i] & 0xff) + ((g_quests[i] >> 8) & 1 ? "f" : "");
     }
     v.push_back("quests begun, not done (id:state, f = flag): " + (q.empty() ? std::string("none") : q));

@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <chrono>
 #include <cstring>
 #include <map>
@@ -19,7 +20,9 @@
 #include <tuple>
 
 #include "nxrt/config.h"
+#include "extras/stereo.h"
 #include "nxrt/gauge.h"
+#include "nxrt/host_device.h"
 #include "nxrt/memguard.h"
 #include "nxrt/gfx.h"
 #include "nxrt/log.h"
@@ -410,6 +413,94 @@ int vk_guard_discount_heap(const VkPhysicalDeviceMemoryProperties& mp, VkPhysica
 
 uint64_t vk_guard_gpu_bytes() { return gpu_bytes_for_guard(); }
 
+// ---- Vulkan instance failure diagnostics and layer fallback --------------------------------------------------------------------
+namespace {
+constexpr const char* kVkDiagEnvVars[] = {
+    "VK_INSTANCE_LAYERS",
+    "VK_LAYER_PATH",
+    "VK_ADD_LAYER_PATH",
+    "VK_IMPLICIT_LAYER_PATH",
+    "VK_ADD_IMPLICIT_LAYER_PATH",
+    "VK_LOADER_LAYERS_ENABLE",
+    "VK_LOADER_LAYERS_DISABLE",
+    "VK_ICD_FILENAMES",
+    "VK_DRIVER_FILES",
+    "RESHADE_BASE_PATH_OVERRIDE",
+    "ENABLE_VKBASALT",
+    "MANGOHUD",
+};
+
+std::pair<bool, std::string> env_get(const char* name) {
+#ifdef _WIN32
+    DWORD len = GetEnvironmentVariableA(name, nullptr, 0);
+    if (len == 0) return {false, {}};
+    std::string val(len, '\0');
+    DWORD got = GetEnvironmentVariableA(name, val.data(), len);
+    if (got == 0 && GetLastError() != ERROR_SUCCESS) return {false, {}};
+    val.resize(got);
+    return {true, std::move(val)};
+#else
+    const char* v = std::getenv(name);
+    if (!v) return {false, {}};
+    return {true, v};
+#endif
+}
+
+void env_set(const char* name, const std::pair<bool, std::string>& state) {
+#ifdef _WIN32
+    SetEnvironmentVariableA(name, state.first ? state.second.c_str() : nullptr);
+#else
+    if (state.first) {
+        setenv(name, state.second.c_str(), 1);
+    } else {
+        unsetenv(name);
+    }
+#endif
+}
+
+void log_vk_instance_failure(VkResult r, const std::vector<VkLayerProperties>& layers) {
+    NXLOG_E(kTag, "vkCreateInstance failed (%d); %zu instance layer(s) visible", static_cast<int>(r), layers.size());
+    for (const auto& l : layers) {
+        NXLOG_E(kTag, "  layer: %s (impl %u)", l.layerName, l.implementationVersion);
+    }
+    for (const char* name : kVkDiagEnvVars) {
+        auto v = env_get(name);
+        if (v.first) NXLOG_E(kTag, "  env %s=%s", name, v.second.c_str());
+    }
+}
+
+#if !defined(__ANDROID__) && !defined(__APPLE__)
+struct ScopedDisableVulkanLayers {
+    static constexpr const char* kKeys[] = {
+        "VK_LOADER_LAYERS_DISABLE",
+        "VK_INSTANCE_LAYERS",
+        "VK_LOADER_LAYERS_ENABLE",
+        "VK_LAYER_PATH",
+        "VK_ADD_LAYER_PATH",
+    };
+    std::pair<bool, std::string> saved[5];
+    bool changed = false;
+
+    ScopedDisableVulkanLayers() {
+        for (size_t i = 0; i < 5; ++i) saved[i] = env_get(kKeys[i]);
+        changed = !(saved[0].first && saved[0].second == "~all~");
+        for (size_t i = 1; i < 5 && !changed; ++i) {
+            if (saved[i].first) changed = true;
+        }
+        if (changed) {
+            env_set(kKeys[0], {true, "~all~"});
+            for (size_t i = 1; i < 5; ++i) env_set(kKeys[i], {false, {}});
+        }
+    }
+
+    ~ScopedDisableVulkanLayers() {
+        if (!changed) return;
+        for (size_t i = 0; i < 5; ++i) env_set(kKeys[i], saved[i]);
+    }
+};
+#endif
+} // namespace
+
 // ---- creation ---------------------------------------------------------------------------------------------------------
 std::unique_ptr<Device> Device::create(const DeviceDesc& desc, std::string* error) {
     std::unique_ptr<Device> d(new Device());
@@ -551,6 +642,23 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     if (x_portability) ici.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
     ici.pNext = vfeat_ok ? static_cast<void*>(&vfeat) : (debug_utils_ ? static_cast<void*>(&dbg) : nullptr);
     VkResult r = vkCreateInstance(&ici, nullptr, &instance_);
+    if (r != VK_SUCCESS) {
+        log_vk_instance_failure(r, layers);
+#if !defined(__ANDROID__) && !defined(__APPLE__)
+        if (!validation_ && r != VK_ERROR_OUT_OF_HOST_MEMORY) {
+            ScopedDisableVulkanLayers guard;
+            if (guard.changed) {
+                VkResult retry = vkCreateInstance(&ici, nullptr, &instance_);
+                if (retry == VK_SUCCESS) {
+                    NXLOG_W(kTag, "vkCreateInstance failed (%d) with active Vulkan layers; retrying with VK_LOADER_LAYERS_DISABLE=~all~ succeeded (an installed overlay or Vulkan layer failed to initialize)", static_cast<int>(r));
+                    r = VK_SUCCESS;
+                } else {
+                    NXLOG_E(kTag, "vkCreateInstance retry without Vulkan layers also failed (%d)", static_cast<int>(retry));
+                }
+            }
+        }
+#endif
+    }
     if (r != VK_SUCCESS) return fail("vkCreateInstance failed (" + std::to_string(r) + ")");
     volkLoadInstance(instance_);
     features_.swapchain_colorspace = x_colorspace;
@@ -743,6 +851,8 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     const bool x_gpl = has_dext(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) && has_dext(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) &&
                        add_ext(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME, &agpl);
     if (x_gpl) dev_exts.push_back(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR afsr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
+    const bool x_fsr = extras::stereo::active() && add_ext(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME, &afsr);
     // display extras: HDR metadata and the latency extensions (low_latency2 needs present_id; neither is used unless the settings ask)
     const bool x_hdrmd = !headless && has_dext(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     if (x_hdrmd) dev_exts.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
@@ -762,6 +872,11 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     const bool pw_exposed = has_dext(VK_KHR_PRESENT_WAIT_EXTENSION_NAME), pid_exposed = has_dext(VK_KHR_PRESENT_ID_EXTENSION_NAME);   // offered by the device (log line only)
     // the other presentation-timing extensions, for the log line: which of them this driver stack offers
     const bool pw2_exposed = has_dext("VK_KHR_present_wait2"), ptim_exposed = has_dext("VK_EXT_present_timing"), gdt_exposed = has_dext("VK_GOOGLE_display_timing");
+    // [upscale] frame_generation without DLSS-G (extras/framegen.h): display timing below and the second queue further down
+    const bool our_framegen = !headless && extras::settings().upscale.frame_generation && host_is_phone() && !extras::temporal_dlss_started();
+    // display timing: Smooth frame generation spaces the real present half a frame after the generated one (frame_pacer.h)
+    features_.display_timing = our_framegen && gdt_exposed;
+    if (features_.display_timing) dev_exts.push_back("VK_GOOGLE_display_timing");
     // A portability driver (MoltenVK) must have VK_KHR_portability_subset enabled when it offers it: the spec requires it, and
     // MoltenVK refuses vkCreateDevice (VK_ERROR_EXTENSION_NOT_PRESENT) otherwise. The name is spelled out: its macros live in
     // vulkan_beta.h, behind VK_ENABLE_BETA_EXTENSIONS, and enabling the extension needs none of its structs.
@@ -852,6 +967,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     features_.extended_dynamic_state3 = x_eds3;
     features_.vertex_input_dynamic_state = x_vids && avids.vertexInputDynamicState;
     features_.dynamic_rendering_unused_attachments = x_drua && adrua.dynamicRenderingUnusedAttachments;
+    features_.shading_rate = x_fsr && afsr.pipelineFragmentShadingRate;
     features_.transform_feedback = x_tfb && atfb.transformFeedback;
     features_.index_type_uint8 = x_u8 && au8.indexTypeUint8;
     features_.attachment_feedback_loop = x_fbl && afbl.attachmentFeedbackLoopLayout;
@@ -911,11 +1027,22 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         limits_.max_memory_allocation_count = props_.limits.maxMemoryAllocationCount;
     }
     if (!headless) dev_exts.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-    float prio = 1.0f;
+    const float prio[2] = {1.0f, 1.0f};
     VkDeviceQueueCreateInfo qci[2] = {{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}, {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}};
     qci[0].queueFamilyIndex = queue_family_;
     qci[0].queueCount = 1;
-    qci[0].pQueuePriorities = &prio;
+    qci[0].pQueuePriorities = prio;
+    // our frame generation: a second queue of the main family for the generated frames, so the GPU can run one between the scene's own
+    // work (Mali-G710: about 3 ms from submit to done while the scene keeps the GPU busy).
+    if (our_framegen || extras::stereo::active()) {   // or a headset's eyes (extras/stereo.h)
+        uint32_t nqf = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nqf, nullptr);
+        std::vector<VkQueueFamilyProperties> qfp(nqf);
+        vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nqf, qfp.data());
+        if (queue_family_ < nqf && qfp[queue_family_].queueCount >= 2) qci[0].queueCount = 2;
+        NXLOG_I(kTag, "frame generation or a headset: %s (the main queue family has %u)", qci[0].queueCount == 2 ? "a second queue for the generated frames" : "no second queue, generated frames go on the main queue",
+                queue_family_ < nqf ? qfp[queue_family_].queueCount : 0u);
+    }
     // [gfx] gpu_keepalive (extras/gpu_keepalive.h): one more queue, on a compute-only family, so the keep-alive's work runs beside the
     // frame's instead of between its commands. Without the key the device is created exactly as before (one queue).
     uint32_t aux_family = UINT32_MAX;
@@ -942,6 +1069,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     if (r != VK_SUCCESS) return fail("vkCreateDevice failed (" + std::to_string(r) + ")");
     volkLoadDevice(device_); install_work_track();   // vk_work_track.h
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+    if (qci[0].queueCount == 2) vkGetDeviceQueue(device_, queue_family_, 1, &frame_queue_);
     if (aux_family != UINT32_MAX) {
         vkGetDeviceQueue(device_, aux_family, 0, &aux_queue_);
         aux_family_ = aux_family;
@@ -1272,6 +1400,7 @@ VkResult Device::create_image(const ImageDesc& d, Image* out, std::string* why) 
     }
     VmaAllocationCreateInfo ai = {};
     ai.usage = VMA_MEMORY_USAGE_AUTO;
+    if (d.dedicated) ai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
     Image img;
     VkImage handle = VK_NULL_HANDLE;
     VmaAllocation alloc = nullptr;
@@ -1432,6 +1561,13 @@ VkMemoryPropertyFlags Device::memory_flags(const Buffer& b) const {
     return mp;
 }
 
+VkDeviceSize Device::memory_size(const Image& img) const {
+    if (!img.allocation) return 0;
+    VmaAllocationInfo inf{};
+    vmaGetAllocationInfo(vma_, img.allocation, &inf);
+    return inf.size;
+}
+
 void Device::destroy_buffer(Buffer& b) {
     if (b.buffer) { vmaDestroyBuffer(vma_, b.buffer, b.allocation); vk_gauge_buffers().sub(1); }
     b = Buffer{};
@@ -1494,6 +1630,8 @@ bool Device::submit_once(const std::function<void(VkCommandBuffer)>& fn) {
 void Device::wait_idle() {
     if (device_lost()) return;
     std::lock_guard<std::mutex> ql(queue_mutex_);
+    std::unique_lock<std::mutex> fl(frame_queue_mutex_, std::defer_lock);   // vkDeviceWaitIdle: every queue externally synchronized
+    if (frame_queue_) fl.lock();
     const VkResult result = vkDeviceWaitIdle(device_);
     note_result(result, "vkDeviceWaitIdle");
 }

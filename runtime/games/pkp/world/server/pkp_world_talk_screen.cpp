@@ -13,7 +13,6 @@
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
-#include "core/pkp_port.h"
 #include "nxrt/log.h"
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_shared_bags.h"
@@ -199,7 +198,7 @@ uint64_t apply(::Ctx* c, const Held& h, const proto::Answer& a) {
         write_field(body + want.at, want.size, value);
     }
     if (const L::UiCountField* f = count_field(h.wait.command)) picked = "hands over " + std::to_string(guest::rd<int32_t>(runner + f->at));
-    if (h.wait.command == proto::kOpensStorage && acting::current_slot() >= 0)
+    if ((h.wait.command == proto::kOpensStorage || h.wait.command == proto::kOpensRotomCd) && acting::current_slot() >= 0)
         picked = "storage: " + talk_storage::settle(c, g_base, static_cast<unsigned>(acting::current_slot()), guest::rd<uint16_t>(runner + L::kRunnerSubject), a);
     if (h.wait.command == proto::kPicksPhoto) talk_photo::apply(c, g_base, runner, a, &picked);
     if (h.wait.command == proto::kNamesTown) picked = name_town(c, h, a.text);
@@ -250,7 +249,8 @@ uint64_t run(::Ctx* c, uint64_t track, uint64_t command) {
             return 0;
         }
         if (id == proto::kPointsAt) add_place(c, runner, &p, &args);
-        if (id == proto::kAsksSwaps && ported(Part::Items)) add_held(runner, &p, &args);
+        if (id == proto::kAsksSwaps) add_held(runner, &p, &args);
+        if (id == proto::kOpensRotomCd) talk_window::close_before_screen();
         p.seq = talk_window::next_seq();
         NXLOG_I(kTag, "talk screen: talk %u command 0x%x (%u) runs in the player's game, arguments [%s]", g_talk, id, p.seq, args.c_str());
         g_held.push_back({Wait{p.seq, id, now_s()}, track, command, std::nullopt, {}});
@@ -273,14 +273,22 @@ uint64_t run(::Ctx* c, uint64_t track, uint64_t command) {
 }
 
 void also_show(uint64_t track, uint64_t command) {
-    if (guest::rd<uint32_t>(command) != proto::kMakesCreature || guest::rd<uint32_t>(track + L::kTrackHandlerStep) != proto::kMakesCreatureLooks) return;
+    const uint32_t id = guest::rd<uint32_t>(command), at = guest::rd<uint32_t>(track + L::kTrackHandlerStep);
+    const bool marks = id == proto::kMarksChoice && at == 0;   // before its first step
+    if (!marks && (id != proto::kMakesCreature || at != proto::kMakesCreatureLooks)) return;
     proto::Present p;
     std::string args;
     if (!fill(track, command, &p, &args)) {
-        NXLOG_W(kTag, "talk screen: talk %u: the camera's move to the new creature cannot be sent (its track or arguments cannot be read)", g_talk);
+        NXLOG_W(kTag, "talk screen: talk %u: %s cannot be sent (its track or arguments cannot be read)", g_talk,
+                marks ? "the marker of the lit answer" : "the camera's move to the new creature");
         return;
     }
     p.flags = proto::kCommandNoWait;
+    if (marks) {
+        NXLOG_I(kTag, "talk screen: talk %u command 0x%x: the player's game marks the place of the lit answer", g_talk, p.command);
+        g_out.push_back(std::move(p));
+        return;
+    }
     NXLOG_I(kTag, "talk screen: talk %u command 0x%x: the camera's move to the new creature 0x%x runs in the player's game too", g_talk, p.command,
             guest::rd<uint32_t>(guest::rd<uint64_t>(track + L::kTrackRunner) + L::kRunnerNewActor));
     g_out.push_back(std::move(p));

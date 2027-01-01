@@ -23,7 +23,7 @@
 #include "nxrt/log.h"
 #include "nxrt/platform_facts.h"
 #include "nxrt/qpc.h"
-#if PKP_GAME_BUILD == 300 && defined(__linux__)
+#if defined(__linux__)
 #include <climits>
 #include <linux/futex.h>
 #include <sys/syscall.h>
@@ -106,7 +106,7 @@ int hook_scan(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
-#if PKP_GAME_BUILD == 300 && defined(__linux__)
+#if defined(__linux__)
 // Idle polls (3.0.0, phones). Two worker threads poll a queue with SleepThread(1 ms) while it is empty, about 860 wake-ups a second
 // each: return address 0x1269db8 (count u64 at x28+8, stop byte at x19+32, mutex at [x27]+16) and 0x12848dc (count s32 at x19+40, stop
 // byte at x19+48, mutex at [x19+16]+16). Every producer adds its work under that mutex: pc_unlock (UnlockMutex) bumps the queue's futex
@@ -212,7 +212,7 @@ void remove() {
 
 void install(const FeatureInstall& in) {
     if constexpr (facts::kPhone) {
-#if PKP_GAME_BUILD == 300 && defined(__linux__)
+#if defined(__linux__)
         g_base = in.base;
 #endif
         in.hooks.add_mid(in.base + kScanHead, &hook_scan);
@@ -228,7 +228,7 @@ void status_text(char* buf, size_t n) { std::snprintf(buf, n, " jobspin=%llu", s
 const Feature kJobSpinFeature = {
     .name = "job_spin",
     .install = &install,
-#if PKP_GAME_BUILD == 300 && defined(__linux__)
+#if defined(__linux__)
     .remove = facts::kPhone ? &remove : nullptr,
     .game_frame = facts::kPhone ? &game_frame : nullptr,
 #endif

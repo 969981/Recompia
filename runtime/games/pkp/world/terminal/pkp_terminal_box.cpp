@@ -74,7 +74,7 @@ uint64_t box_screen(uint64_t base) {
     return 0;
 }
 
-constexpr uint32_t kKit = 0xff, kDrop = 0xfe;   // no kinds of the box screen: a building kit's, the story's materials drop's
+constexpr uint32_t kKit = 0xff, kDrop = 0xfe, kFuel = 0xfd, kRotomCd = 0xfc;   // no kinds of the box screen: kit, drop, fuel machine, Rotom's CD menu
 
 void follow(::Ctx* c, uint64_t root, uint32_t kind, uint32_t type, uint32_t id) {
     State& s = st();
@@ -82,7 +82,9 @@ void follow(::Ctx* c, uint64_t root, uint32_t kind, uint32_t type, uint32_t id) 
     s.accepted = false;
     s.server.clear();
     container::Slice slice;
-    const bool found = kind == kKit || kind == kDrop ? container::world_slice(c, s.base, type, id, true, &slice) : container::slice(c, s.base, kind, type, id, &slice);
+    const bool found = kind == kKit || kind == kDrop || kind == kFuel
+                           ? container::world_slice(c, s.base, type, id, true, &slice)
+                           : container::slice(c, s.base, kind == kRotomCd ? proto::kStoragePanel : kind, type, id, &slice);
     const uint64_t at = found ? container::first_byte(slice) : 0, off = at - root;
     const size_t n = container::span(slice);
     uint32_t shared = 0;
@@ -144,11 +146,14 @@ bool update(::Ctx* c) {
     const uint64_t panel = tunnel::active() ? screens::drop_panel(s.base) : 0, kept = s.opened >> 24 == kDrop ? panel : 0;
     const uint64_t screen = tunnel::active() && !kept && screens::box_open(s.base) ? box_screen(s.base) : 0;
     const uint64_t kit = tunnel::active() && !kept && !screen ? screens::kit_panel(s.base) : 0;
-    const uint64_t drop = screen || kit ? 0 : panel;
-    if (screen || kit || drop) {
-        const uint32_t kind = kit ? kKit : drop ? kDrop : guest::rd<uint8_t>(screen + L::kContainerScreenKind);
-        const uint32_t type = guest::rd<uint8_t>(kit ? kit + L::kKitPanelType : drop ? drop + L::kDropPanelType : screen + L::kContainerScreenType);
-        const uint32_t id = guest::rd<uint16_t>(kit ? kit + L::kKitPanelId : drop ? drop + L::kDropPanelId : screen + L::kContainerScreenId);
+    const uint64_t fuel = tunnel::active() && !kept && !screen && !kit ? screens::fuel_panel(s.base) : 0;
+    const uint64_t rotom = tunnel::active() && !kept && !screen && !kit && !fuel ? screens::rotom_cd_panel(s.base) : 0;
+    const uint64_t drop = screen || kit || fuel || rotom ? 0 : panel;
+    if (screen || kit || fuel || rotom || drop) {
+        const uint32_t kind = kit ? kKit : fuel ? kFuel : rotom ? kRotomCd : drop ? kDrop : guest::rd<uint8_t>(screen + L::kContainerScreenKind);
+        const uint32_t type = rotom ? proto::kStorageType
+                                    : guest::rd<uint8_t>(kit ? kit + L::kKitPanelType : fuel ? fuel + L::kFuelPanelType : drop ? drop + L::kDropPanelType : screen + L::kContainerScreenType);
+        const uint32_t id = guest::rd<uint16_t>(kit ? kit + L::kKitPanelId : fuel ? fuel + L::kFuelPanelId : rotom ? rotom + L::kRotomCdActorId : drop ? drop + L::kDropPanelId : screen + L::kContainerScreenId);
         const uint64_t what = uint64_t{kind} << 24 | uint64_t{type} << 16 | id;
         if (what != s.opened) {
             follow(c, root, kind, type, id);

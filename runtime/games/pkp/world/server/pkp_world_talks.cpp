@@ -17,13 +17,17 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "nxrt/qpc.h"
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_arrival.h"
+#include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_event_lane.h"
 #include "world/server/pkp_world_executor.h"
+#include "world/server/pkp_world_reservations.h"
 #include "world/server/pkp_world_scene_limits.h"
 #include "world/server/pkp_world_snapshot.h"
+#include "world/server/pkp_world_story_moves.h"
 #include "world/server/pkp_world_story_notices.h"
 #include "world/server/pkp_world_story_players.h"
 #include "world/server/pkp_world_talk_commands.h"
@@ -31,8 +35,10 @@
 #include "world/server/pkp_world_talk_photo.h"
 #include "world/server/pkp_world_talk_screen.h"
 #include "world/server/pkp_world_talk_window.h"
+#include "world/shared/pkp_world_party.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
+#include "world/shared/pkp_world_search.h"
 
 namespace nxrt::games::pkp::world::server::talks {
 namespace {
@@ -65,7 +71,7 @@ constexpr uint32_t kSlowCommands[] = {0x1c, 0x21, 0x3c, 0x2d, 0x4c, 0x5c, 0x72, 
                                       0x92, 0xd1, 0xd2, 0xd4, 0xd6, 0xda, 0xdd, 0xe1, 0xe3, 0xe4,
                                       // these never ask for the game's limit
                                       0x2c, 0x33, 0x34, 0x3b, 0x56, 0x68, 0x6a, 0x93, 0x95, 0x96, 0x9c, 0x9e, 0xa6, 0xa8, 0xaa, 0xb3, 0xbb, 0xc0, 0xcb};
-constexpr double kStateSeconds = V300(13.0, 10.0);   // a runner state other than the script's; one of 3.0.0's may take 10 s
+constexpr double kStateSeconds = 13.0;   // a runner state other than the script's; one of 3.0.0's may take 10 s
 constexpr double kRecordSeconds = 5.0;   // a forced end lets the states that record and call back finish this long
 constexpr uint32_t kTypesAgain = 0x45;   // goes back to a keyboard's command
 constexpr uint32_t kNobodysTalk = ~0u;   // the window's talk while a scene without a player asks something
@@ -107,9 +113,12 @@ struct Talk {
     uint32_t command = 0, step = 0;
     std::map<uint32_t, unsigned> commands;
     unsigned answers = 0, by_default = 0;
+    bool friend_before = false;               // of a newcomer: somebody had befriended it before this scene
+    bool doll = false;                        // Inspect at a Drifloon doll
     bool worlds = false;                      // a scene the world's story started
     uint16_t town = 0;                        // which event of the town's introduction it is, 0: none
     item_out::Hand hand;                      // the player's, as the game sees it while this talk runs
+    uint16_t search = 0, search_asked = 0;    // the creature the player searches for: now, and as the ask had it
 };
 
 uint64_t g_base = 0;
@@ -184,9 +193,11 @@ void send_shown(const Talk& t) {
     for (proto::Present& p : talk_screen::take())
         if (!t.let_go) send(t, std::move(p));
 }
-void send_end(unsigned slot, uint16_t chara, uint32_t talk, const std::string& why, uint32_t value = 0) {
+void send_end(unsigned slot, uint16_t chara, uint32_t talk, const std::string& why, uint32_t value = 0,
+              uint16_t search = proto::kSearchKept) {
     proto::Present p;
     p.type = proto::PresentType::End;
+    p.search = search;
     p.talk = talk;
     p.causer = static_cast<uint8_t>(slot);
     p.lane = kLane;
@@ -194,6 +205,12 @@ void send_end(unsigned slot, uint16_t chara, uint32_t talk, const std::string& w
     p.value = value;
     p.why = why;
     emit(static_cast<int>(slot), std::move(p));
+}
+// What the talk did to the player's search: only the server's body of that player has it, and the search goes on in the player's own game.
+uint16_t new_search(const Talk& t) {
+    if (t.search == t.search_asked) return proto::kSearchKept;
+    NXLOG_I(kTag, "talks: talk %u changed the search of slot %u: creature %u -> %u (0: none)", t.id, t.slot, t.search_asked, t.search);
+    return t.search;
 }
 proto::Present line_present(bool on) {
     proto::Present p;
@@ -229,12 +246,12 @@ void force_end(Talk& t, const std::string& why) {
     NXLOG_W(kTag, "talks: forced end after %.1f s, the player is let go (%s): %s; not run yet: %s", t.force_s - t.start_s, why.c_str(), where(t).c_str(),
             scene_limits::rest().c_str());
     send_shown(t);
-    send_end(t.slot, t.chara, t.id, why);
+    send_end(t.slot, t.chara, t.id, why, 0, new_search(t));
     t.let_go = true;   // the event's own way out can take longer
     if (t.worlds) scene_limits::cut(why);   // unrecorded, the story would wait for this scene for ever
 }
 
-// The talk came to something co-op has closed, a trip to a Dream Island for one. A player who already answered in it is told with the game's own
+// The talk came to something co-op has closed. A player who already answered in it is told with the game's own
 // line; one who saw nothing yet hears it from their own game when the talk ends.
 void end_closed(Talk& t, const std::string& why) {
     if (t.force.empty() && t.answers) {
@@ -309,6 +326,9 @@ void look() {
     g_judged = false;
     scene_limits::began(r.event, r.scene);
     const uint64_t node = guest::rd<uint64_t>(q + L::kQueueChain);
+    const uint64_t rec = node ? guest::rd<uint64_t>(node + L::kQueueNodeRec) : 0;
+    if (L::kQueueRecTip && guest::ok(rec, L::kQueueRecSize) && guest::rd<uint32_t>(rec + L::kQueueRecKind) == L::kTipEventKind)
+        NXLOG_I(kTag, "talks: tutorial %u started on lane %u", guest::rd<uint32_t>(rec + L::kQueueRecTip), kLane);
     std::string by = "the world";
     if (g_talk) {
         const auto it = std::find_if(g_talk->queued.begin(), g_talk->queued.end(), [node](const Rec& x) { return x.node == node; });
@@ -342,13 +362,44 @@ bool scoped(::Ctx* c, Talk& t, F&& fn, std::string* why) {
         item_out::Hand servers;   // the fields as they are outside this talk
         const bool hand = outer && item_out::read(g_base, body, &servers);
         if (hand) item_out::write(g_base, body, t.hand);
+        uint16_t servers_search = 0;
+        const bool search = outer && search::read(body, &servers_search);
+        if (search) search::write(body, t.search);
+        // Talk-side form/disguise checks (0x531bb8 cond 0x2c, 0x53f924 choice 0x190, 0x4ea1f4, 0x4a30bc) read the acting body's
+        // kPlayerForm and kPlayerCarried. The server's own body never transforms, so expose the talking player's reported look (#1736).
+        uint16_t saved_form = 0, saved_carried[3] = {};
+        bool look_applied = false;
+        if (outer && body && L::kPlayerCarried) {
+            const proto::Anim rep = entities::reported(t.slot);
+            if (rep.form && guest::ok(body + L::kPlayerForm, 2) && guest::ok(body + L::kPlayerCarried + L::kCarriedBlock, 6)) {
+                saved_form = guest::rd<uint16_t>(body + L::kPlayerForm);
+                saved_carried[0] = guest::rd<uint16_t>(body + L::kPlayerCarried + L::kCarriedBlock);
+                saved_carried[1] = guest::rd<uint16_t>(body + L::kPlayerCarried + L::kCarriedPart);
+                saved_carried[2] = guest::rd<uint16_t>(body + L::kPlayerCarried + L::kCarriedItem);
+                guest::wr<uint16_t>(body + L::kPlayerForm, rep.form);
+                guest::wr<uint16_t>(body + L::kPlayerCarried + L::kCarriedBlock, rep.carried.block);
+                guest::wr<uint16_t>(body + L::kPlayerCarried + L::kCarriedPart, rep.carried.part);
+                guest::wr<uint16_t>(body + L::kPlayerCarried + L::kCarriedItem, rep.carried.item);
+                look_applied = true;
+            }
+        }
         std::optional<talk_photo::Guard> photo_guard;
         if (outer) photo_guard.emplace(c, g_base);
         fn();
         photo_guard.reset();
+        if (look_applied) {
+            guest::wr<uint16_t>(body + L::kPlayerForm, saved_form);
+            guest::wr<uint16_t>(body + L::kPlayerCarried + L::kCarriedBlock, saved_carried[0]);
+            guest::wr<uint16_t>(body + L::kPlayerCarried + L::kCarriedPart, saved_carried[1]);
+            guest::wr<uint16_t>(body + L::kPlayerCarried + L::kCarriedItem, saved_carried[2]);
+        }
         if (hand) {
             item_out::read(g_base, body, &t.hand);   // the talk's own commands change it too
             item_out::write(g_base, body, servers);
+        }
+        if (search) {
+            search::read(body, &t.search);   // the search talks end or start one
+            search::write(body, servers_search);
         }
         if (outer) talk_window::live(false);
         g_scope = !outer;
@@ -362,6 +413,12 @@ int on_enqueue(::Ctx* c, uint64_t, void*) {
         c->x[0] = 0;
         return 1;
     }
+    // A single-command queue record can have no event id. Trace its admission before
+    // a talk exists, then follow its ordinary screen sequence through dismissal.
+    if (g_base && !g_in_queue && static_cast<uint32_t>(c->x[1]) == kLane && L::kQueueRecTip &&
+        guest::ok(c->x[2], L::kQueueRecSize) && guest::rd<uint32_t>(c->x[2] + L::kQueueRecKind) == L::kTipEventKind)
+        NXLOG_I(kTag, "talks: tutorial %u offered to lane %u (talk %u)",
+                guest::rd<uint32_t>(c->x[2] + L::kQueueRecTip), kLane, g_talk ? g_talk->id : 0);
     if (!g_scope || g_in_queue || !g_talk || static_cast<uint32_t>(c->x[1]) != kLane) return 0;
     const uint64_t q = lane_queue(), rec = c->x[2];
     if (!q) return 0;
@@ -603,11 +660,27 @@ int on_script(::Ctx* c, uint64_t, void*) {
         return 1;
     }
     const uint32_t step = guest::rd<uint32_t>(track + L::kTrackStep);
-    if (run == Run::Server) talk_screen::also_show(track, cmd);
+    if (run == Run::Server || run == Run::Window) talk_screen::also_show(track, cmd);
     g_in_script = true;
+    const bool talk_warp = run == Run::Server && id == L::kTalkWarpCommand;
+    std::optional<party::AsOwnList> warp_party;
+    if (talk_warp) warp_party.emplace(g_base, t.slot);
     const uint64_t ret = run == Run::Screen ? talk_screen::run(c, track, cmd) : guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, cmd});
+    warp_party.reset();
     g_in_script = false;
     if (run == Run::Server && (ret & 0xff) != 1 && t.force.empty() && talk_commands::also_seen(id)) talk_screen::also_seen(track, cmd);
+    if (talk_warp && step > 0 && (ret & 0xff) == 0 && t.force.empty() && L::kTalkWarpState) {
+        const uint64_t ws = guest::deref(guest::deref(g_base + L::kTalkWarpState));
+        float pos[3]{}, yaw = 0;
+        if (ws && guest::read(ws + L::kTalkWarpPos, pos, sizeof pos) && guest::read(ws + L::kTalkWarpYaw, yaw)) {
+            story_moves::push(t.slot, pos, yaw);
+            NXLOG_I(kTag, "talks: talk %u command 0xa5 warped slot %u to %.0f %.0f %.0f, heading %.2f",
+                    t.id, t.slot, pos[0], pos[1], pos[2], yaw);
+        } else {
+            NXLOG_W(kTag, "talks: talk %u command 0xa5 finished without a readable warp target (ws=0x%llx)",
+                    t.id, static_cast<unsigned long long>(ws));
+        }
+    }
     if ((ret & 0xff) == 1 && std::find(std::begin(kSlowCommands), std::end(kSlowCommands), id) != std::end(kSlowCommands)) t.slow_s = now_s();
     const uint32_t to = guest::rd<uint32_t>(track + L::kTrackStep);
     const uint64_t trace = (track - r.at) << 40 ^ uint64_t{id} << 16 ^ uint64_t{to & 0xff} << 8 ^ (ret & 0xff) ^ (cmd & 0xffff) << 24;
@@ -663,12 +736,13 @@ void over(const char* how) {
                   "revision %u; lane %s",
             t.id, t.slot, t.chara, now_s() - t.start_s, how, t.force.empty() ? "" : ", forced: ", t.force.c_str(), t.answers, t.by_default,
             cmds.empty() ? "none" : cmds.c_str(), census.c_str(), actions::record_version(t.slot), event_lane::line(runner()).c_str());
-    if (!t.let_go) send_end(t.slot, t.chara, t.id, how, entered_photo);
+    if (!t.let_go) send_end(t.slot, t.chara, t.id, how, entered_photo, new_search(t));
     story_players::involved(t.slot, "had the last scene");
+    if (t.doll) reservations::end_doll_call(g_base, "the doll's talk is over");   // the game keeps it held after a "no"
     if (t.town) story_notices::town_event_over(t.slot, t.town, !t.defaults && t.force.empty());
     if (t.row >= 0) {
         std::lock_guard<std::mutex> lk(g_mu);
-        g_rows.push_back({t.slot, t.row, t.chara});
+        g_rows.push_back({t.slot, t.row, t.chara, t.friend_before});
     }
     g_talk.reset();
     set_line(-1);
@@ -676,7 +750,7 @@ void over(const char* how) {
 
 void refuse(unsigned slot, const proto::Intent& in, const std::string& why) {
     NXLOG_I(kTag, "talks: ask %u from slot %u for creature %u refused: %s", in.seq, slot, in.chara, why.c_str());
-    send_end(slot, in.chara, 0, why);
+    send_end(slot, in.chara, 0, why, g_talk && g_talk->slot != slot ? proto::kEndPlayerTalks : proto::kEndCreatureBusy);
 }
 
 // Why nothing can start on the lane now.
@@ -685,6 +759,20 @@ std::string lane_taken(const Runner& r) {
     if (g_blocked) return "the last talk's event has not let go yet";
     if (r.busy() || r.pending) return "the world is playing an event";
     return {};
+}
+
+// Can the doll's scene run here? Drifloon comes everywhere, except that one that was moved to an area comes only there. The game's host says no
+// with a banner, and this process has no screen: the player gets the refusal that a visitor of the game gets. Empty: go on.
+std::string doll_refusal(bool here, uint32_t doll) {
+    const uint64_t gm = guest::deref(g_base + L::kGameState), save = guest::deref(g_base + L::kSaveRoot);
+    const unsigned area = gm ? guest::rd<uint8_t>(gm + L::kStateStage) : 0;
+    const unsigned moved_to = save ? guest::rd<uint8_t>(save + L::kSaveHome + L::kDrifloonChara * L::kHomeSize + L::kHomeMovedTo) : 0;
+    NXLOG_I(kTag, "talks: doll 0x%x: Drifloon %s, moved to area %u (0: not moved), present area %u, call held by %d", doll, here ? "here" : "not here", moved_to, area,
+            reservations::doll_call(g_base));
+    reservations::end_doll_call(g_base, "no doll talk runs");
+    const bool moved = moved_to - 1u < L::kHomeAreaMax;   // the game's own test in the doll's scene and in its request handler
+    if (here || !moved || area == L::kStageCloudIsland || moved_to == area) return {};   // Cloud Island has homes of its own: the game's scene judges
+    return text("Drifloon was moved to area %u, this is area %u", moved_to, area);
 }
 
 void start(::Ctx* c, const Ask& ask, bool up) {
@@ -696,11 +784,17 @@ void start(::Ctx* c, const Ask& ask, bool up) {
         NXLOG_I(kTag, "talks: slot %u meets the newcomer of shaking grass row %d (creature %u, held by %u); lane %s, event bus hold %u", slot, ask.row,
                 in.chara, arrival::holder(g_base, ask.row), event_lane::line(r).c_str(), bus_byte());
     } else {
-        NXLOG_I(kTag, "talks: ask %u from slot %u, creature %u (actor 0x%x there); lane %s", in.seq, slot, in.chara, in.actor, event_lane::line(r).c_str());
+        // The form: some creatures have another talk for a player who rolls or surfs (#1613, #1736).
+        const entities::ReportedForms form = entities::reported_forms(slot);
+        const uint64_t ago_ms = form.changed_ns ? (qpc::now_ns() - form.changed_ns) / 1'000'000ull : 0ull;
+        NXLOG_I(kTag, "talks: ask %u from slot %u in form %u (before that %u, %llu ms ago), creature %u (actor 0x%x there); lane %s", in.seq, slot,
+                form.current, form.previous, static_cast<unsigned long long>(ago_ms), in.chara, in.actor, event_lane::line(r).c_str());
         if (in.swap == proto::Intent::kTalkCraftInspect)
             NXLOG_I(kTag, "talks: ask %u is craft-station inspect (param 0x%x)", in.seq, in.swap_items[0] & 0xffffu);
         else if (in.swap == proto::Intent::kTalkWornTake)
             NXLOG_I(kTag, "talks: ask %u is take back worn items", in.seq);
+        else if (in.swap == proto::Intent::kTalkPlateFood)
+            NXLOG_I(kTag, "talks: ask %u is food 0x%x on a plate", in.seq, in.swap_items[0]);
         else if (in.swap)
             NXLOG_I(kTag, "talks: ask %u is swap %u at its stand: item 0x%x x%u for item 0x%x x%u", in.seq, in.swap, in.swap_items[0], in.swap_items[1],
                     in.swap_items[2], in.swap_items[3]);
@@ -716,12 +810,19 @@ void start(::Ctx* c, const Ask& ask, bool up) {
     }
     const uint64_t actor = newcomer ? 0 : residents::actor_of(g_base, in.chara);
     const uint64_t ctx = newcomer ? guest::deref(g_base + L::kArrivalManager) : guest::deref(guest::deref(g_base + L::kTalkCtxGot));
-    if (!ctx || (!newcomer && !actor)) return refuse(slot, in, "that creature is not there");
+    const bool doll = !newcomer && in.swap == proto::Intent::kTalkCraftInspect;
+    const bool comes = doll && !actor && in.chara == L::kDrifloonChara;   // the scene makes it
+    if (!ctx || (!newcomer && !actor && !comes)) return refuse(slot, in, "that creature is not there");
     if (in.swap == proto::Intent::kTalkCraftInspect && !L::kCraftInspectStart)
         return refuse(slot, in, "this game version has no craft-station inspect");
+    if (doll)
+        if (const std::string no = doll_refusal(actor != 0, in.swap_items[0] & 0xffffu); !no.empty()) return refuse(slot, in, no);
     if (in.swap == proto::Intent::kTalkWornTake && !L::kWornTakeStart)
         return refuse(slot, in, "this game version has no worn-item take");
-    if (in.swap && in.swap != proto::Intent::kTalkCraftInspect && in.swap != proto::Intent::kTalkWornTake && !L::kSwapStart)
+    if (in.swap == proto::Intent::kTalkPlateFood && !L::kPlateFoodStart)
+        return refuse(slot, in, "this game version has no food on plates");
+    if (in.swap && in.swap != proto::Intent::kTalkCraftInspect && in.swap != proto::Intent::kTalkWornTake &&
+        in.swap != proto::Intent::kTalkPlateFood && !L::kSwapStart)
         return refuse(slot, in, "this game version has no swaps");
     Talk t;
     t.id = ++g_ids;
@@ -729,11 +830,16 @@ void start(::Ctx* c, const Ask& ask, bool up) {
     t.chara = in.chara;
     t.row = ask.row;
     t.meeting = newcomer;
-    t.actor_id = newcomer ? 0 : guest::rd<uint16_t>(actor + L::kPlayerActorId);   // the scene makes the creature
+    t.friend_before = newcomer && arrival::friend_of_any(c, g_base, in.chara);
+    t.doll = doll;
+    // A newcomer and a called Drifloon are made by their scene. The doll's start then takes the game's "nobody".
+    t.actor_id = newcomer ? 0 : guest::rd<uint16_t>(comes ? g_base + L::kActorIdNone : actor + L::kPlayerActorId);
     t.start_s = t.state_s = t.moved_s = t.key_s = t.asked_s = now_s();
     if (t.actor_id != in.actor)
         NXLOG_W(kTag, "talks: creature %u is actor 0x%x here and 0x%x for slot %u", in.chara, t.actor_id, in.actor, slot);
     t.hand = talk_hand::of(slot, in);
+    t.search = t.search_asked = in.search <= L::kCreatureMax ? in.search : 0;
+    if (t.search) NXLOG_I(kTag, "talks: ask %u: slot %u searches for creature %u, the talk may be about that", in.seq, slot, t.search);
     g_talk = std::move(t);
     talk_window::begin(g_talk->id);
     talk_screen::begin(g_talk->id);
@@ -754,6 +860,11 @@ void start(::Ctx* c, const Ask& ask, bool up) {
         }
         if (in.swap == proto::Intent::kTalkWornTake) {   // 3.0.0: take back worn accessories from a creature
             guest::call_n<2>(c, g_base + L::kWornTakeStart, {kLane, sp + 0x10}, sp);
+            said = !g_talk->queued.empty();
+            return;
+        }
+        if (in.swap == proto::Intent::kTalkPlateFood) {   // 3.0.0: the plate's own start; it picks the creature itself
+            guest::call_n<2>(c, g_base + L::kPlateFoodStart, {kLane, in.swap_items[0]}, sp);
             said = !g_talk->queued.empty();
             return;
         }

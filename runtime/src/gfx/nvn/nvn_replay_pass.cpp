@@ -3,6 +3,7 @@
 #include "nvn_replay_internal.h"
 #include "nxrt/diag.h"
 #include "nxrt/ab_switch.h"
+#include "extras/stereo.h"
 #include "nxrt/platform_facts.h"
 #include "nxrt/host_device.h"
 
@@ -172,7 +173,7 @@ static bool pending_conflict(Texture* t, VkImageLayout layout) {
     return false;
 }
 
-static Target make_target(Texture* t, const TextureViewInfo& v, bool has_view) {
+Target make_target(Texture* t, const TextureViewInfo& v, bool has_view) {
     Target tg;
     tg.tex = t;
     if (has_view) {
@@ -563,7 +564,7 @@ bool ensure_pass(bool depth_ro, uint8_t fbl) {
     // target is made from S's target fields, which only that op writes, and from fields of the texture that never change after its init.
     // [gfx] edge_lazy: a pass that let a guard wait must keep to the part; a draw or clear past it ends the pass (the guard goes first then)
     const bool past = P.keep.extent.width && (g_for_clear || !area_inside(draw_area(), P.keep));
-    if (P.open && P.depth_ro == depth_ro && P.fbl == fbl && (P.targets_gen == S.targets_gen || targets_match()) && !past) {
+    if (P.open && P.depth_ro == depth_ro && P.fbl == fbl && P.cut_out == g_cut_out.on && (P.targets_gen == S.targets_gen || targets_match()) && !past) {
         P.targets_gen = S.targets_gen;
         if (P.deferred && !g_for_clear) {
             note_first_area();
@@ -585,6 +586,7 @@ bool ensure_pass(bool depth_ro, uint8_t fbl) {
             g_bar.pending.clear();
         }
     }
+    if (g_cut_out.on) pending_clears_flush_all();   // a clear that waits is the target's own, not the image's beside it
     if (gpass_on()) gpass_stamp(*F, "gap", 0);      // copies, dispatches, barriers and layout changes since the previous pass
     bool twin = false;
     const float pass_scale = attach_targets(true, &twin);
@@ -593,6 +595,9 @@ bool ensure_pass(bool depth_ro, uint8_t fbl) {
     P.depth_twin = twin;
     P.scale = pass_scale;
     P.fbl = fbl;
+    static bool cut = false;
+    if (std::exchange(cut, g_cut_out.on) || cut) g_cmd.dirty |= kDynVp;   // its scissor is the masks' area
+    P.cut_out = g_cut_out.on;
     P.targets_gen = S.targets_gen;
     VkRenderingAttachmentInfo colors[8] = {};
     VkRenderingAttachmentInfo depth = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -622,6 +627,14 @@ bool ensure_pass(bool depth_ro, uint8_t fbl) {
         else P.folded = true;     // [nvn] clear_fold: a new image's clear must happen even if the pass draws nothing
         colors[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         P.color_fmt[i] = tex_attachment_format(t, P.color[i].view_format);
+        if (i == 0 && P.cut_out) {
+            colors[0].imageView = g_cut_out.view;
+            colors[0].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            if (!g_cut_out.fresh) memory_barrier(F->cb);   // the same group again
+            colors[0].loadOp = std::exchange(g_cut_out.fresh, false) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+            colors[0].clearValue.color = {{-1.0f, -1.0f, -1.0f, 0.0f}};   // below 0: nothing drawn there (kStereoCutFrag)
+            P.color_fmt[0] = extras::stereo::kCutOutFormat;
+        }
         const VkExtent3D e = tex_image_extent(t, P.color[i].level);
         extent.width = std::min(extent.width, e.width);
         extent.height = std::min(extent.height, e.height);
@@ -678,6 +691,10 @@ bool ensure_pass(bool depth_ro, uint8_t fbl) {
     if (P.samples == 0) P.samples = 1;
     VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO};
     ri.renderArea = {{0, 0}, extent};
+    if (P.cut_out) {   // never past the smallest of the pass's images
+        const VkOffset2D at = {std::min(g_cut_out.area.offset.x, static_cast<int32_t>(extent.width) - 1), std::min(g_cut_out.area.offset.y, static_cast<int32_t>(extent.height) - 1)};
+        ri.renderArea = {at, {std::min(g_cut_out.area.extent.width, extent.width - static_cast<uint32_t>(at.x)), std::min(g_cut_out.area.extent.height, extent.height - static_cast<uint32_t>(at.y))}};
+    }
     uint32_t layer_count = UINT32_MAX;     // layered rendering: the layers every attachment has in common
     for (uint32_t i = 0; i < S.ncolor; ++i)
         if (colors[i].imageView) layer_count = std::min(layer_count, std::max<uint32_t>(1, P.color[i].layers));

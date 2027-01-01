@@ -110,6 +110,7 @@ inline constexpr Spec kSpecs[] = {
     d(LodDistance, "lod_distance", 1.0, 0.25, 8.0, "When set, multiplier on the distance where placed objects switch to their low-detail model."),
     b(QualityProbe, "quality_probe", false, "Log what the quality hooks see (diagnostics)."),
     i(GameTaa, "game_taa", 0, 0, 2, "Experimental: 1 turns on the engine's camera TAA jitter, 2 also its TemporalAA3 pass switch (0: the game's)."),
+    live(b(PhotoGallery, "photo_gallery", true, "On a phone, a photo taken with the game's camera also goes into the gallery, in the screen's own size and shape and without the HUD.")),
     player(b(LinkInteractEverywhere, "link_interact_everywhere", false, "Experimental: Link Play visitors can interact outside Palette Town.")),
     b(UuidRepair, "uuid_repair", true, "At start, give a save with the player UUID earlier builds shared a UUID of its own."),
     gameplay(b(JumpMomentum, "jump_momentum", true, "A running jump keeps the running speed in the air.")),
@@ -143,7 +144,7 @@ inline constexpr Spec kSpecs[] = {
     i(WorldPort, "world_port", 47620, 1, 65535, "With world_mode = server: the UDP port the world server listens on (clients use it when world_connect names no port)."),
     s(WorldConnect, "world_connect", "", "", "With world_mode = client: the world server's address, host or IPv4 with an optional :port."),
     s(WorldPassword, "world_password", "", "", "With world_mode: the server's password (server: empty lets anyone join; client: the one sent at join)."),
-    i(WorldMaxPlayers, "world_max_players", 3, 1, 3, "With world_mode = server: how many players may be connected at once."),
+    i(WorldMaxPlayers, "world_max_players", 3, 1, 4, "With world_mode = server: how many players may be connected at once."),
     i(WorldAutosaveMinutes, "world_autosave_minutes", 3, 0, 1440, "With world_mode = server: minutes between automatic world saves (0: off)."),
     i(WorldBackupEvery, "world_backup_every", 20, 0, 1000, "With world_mode = server: keep a backup of the world folder every N autosaves (0: manual backup only)."),
     i(WorldBackupsKept, "world_backups_kept", 10, 1, 1000, "With world_mode = server: how many world backups to keep under world-server/backups (oldest deleted first)."),
@@ -152,7 +153,8 @@ inline constexpr Spec kSpecs[] = {
     s(WorldImportUuid, "world_import_uuid", "", "", "With world_mode = server: 32-hex player UUID that receives the imported single-player save's bag and money on first boot (empty: read from the save)."),
     s(WorldV2Saves, "world_v2_saves", "", "", "With world_mode = client: this PC's saves of the first online co-op, one per line: its ID, the player's ID in it, their bag file (or empty) and account folder, separated by tabs. In a world made from one of them the player gets their old character, once. Written by the launcher at each join; the saves are only read."),
     b(WorldPauseWhenEmpty, "world_pause_when_empty", false, "With world_mode = server: freeze the world clock and creature AI while zero players are connected. When someone joins after a longer time, the game takes over the time that passed at once, as after a console's sleep."),
-    b(DevTeleport, "dev_teleport", false, "Developer option: log the player's position every 2 s and move the player to the place written in warp.txt in the game folder when that file changes.")
+    b(DevTeleport, "dev_teleport", false, "Developer option: log the player's position every 2 s and move the player to the place written in warp.txt in the game folder when that file changes."),
+    live(i(FlatResolution, "flat_resolution", 65, 15, 100, "What resolution is on a phone, for the flat window on a headset: resolution belongs to the picture of the VR views there."))
 };
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<size_t>(Count), "one Spec per Key");
 

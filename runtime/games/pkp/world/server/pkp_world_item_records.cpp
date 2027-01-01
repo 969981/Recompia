@@ -125,6 +125,14 @@ void Batch::crafted(unsigned slot, uint16_t recipe, uint16_t count) {
     if (recipe && recipe <= L::kRecipeMax && count) crafts_.push_back({slot, recipe, count});
 }
 
+void Batch::cooked(unsigned slot, uint8_t recipe, uint16_t times, bool doubled) {
+    if (recipe && times) cooks_.push_back({slot, recipe, uint32_t{times} << (doubled ? 1 : 0)});
+}
+
+void Batch::traded(unsigned slot, uint16_t creature) {
+    if (L::names_actor(creature)) trades_.push_back({slot, creature});
+}
+
 void Batch::collected(unsigned slot) {
     for (const uint16_t item : g_pieces) pieces_.push_back({slot, item});
     g_pieces.clear();
@@ -151,6 +159,8 @@ void Batch::opened(::Ctx* c, uint64_t base, unsigned slot, uint64_t body) {
 
 void Batch::settle(::Ctx* c, uint64_t base) {
     settle_crafts(c, base);
+    settle_cooks(c, base);
+    settle_trades(c, base);
     settle_pieces(c, base);
     settle_lessons(c, base);
     if (!L::kItemHistoryMark || !L::kItemAcquireRecipes) return;
@@ -256,6 +266,42 @@ void Batch::settle_crafts(::Ctx* c, uint64_t base) {
                 unsigned(m.count), first ? 1 : 0, total, goals ? "told" : "not loaded", ran ? "recorded for the world" : why.c_str());
     }
     crafts_.clear();
+}
+
+// What the cooking screen's own game does for the challenges once the host has said yes.
+void Batch::settle_cooks(::Ctx* c, uint64_t base) {
+    const uint64_t goals = guest::deref(base + L::kChallengeManager);
+    for (const Cook& m : cooks_) {
+        uint32_t dishes = 0;
+        std::string why;
+        const bool ran = L::kChallengeCooked && goals && actions::act(c, m.slot, 0, "cooking records", [&] {
+            const uint64_t row = tables::row_or_first(c, base, L::kCookTable, m.recipe);
+            const uint64_t record = row ? guest::deref(row + 8) : 0;
+            uint8_t yield = 0;
+            if (!record || !guest::read(record + L::kCookYield, yield)) return;
+            dishes = yield * m.times;
+            guest::call_n<2>(c, base + L::kChallengeCooked, {goals, dishes}, guest::scratch(c, 0x200));
+        }, &why);
+        NXLOG_I(kTag, "cooking: slot %u cooked recipe %u, %u dish(es): %s", m.slot, unsigned(m.recipe), dishes,
+                !goals ? "challenges not loaded" : !ran ? why.c_str() : dishes ? "the challenges are told" : "recipe not found");
+    }
+    cooks_.clear();
+}
+
+// The trade screen tells the story which creature was traded with, but not for a visitor, and every player here is one.
+void Batch::settle_trades(::Ctx* c, uint64_t base) {
+    const uint64_t story = guest::deref(guest::deref(base + L::kGameState) + L::kContentsScheduler);
+    for (const Trade& t : trades_) {
+        std::string why;
+        const bool ran = L::kCreatureTradedNotice && story && actions::act(c, t.slot, 0, "stand trade", [&] {
+            const uint64_t sp = guest::scratch(c, 0x200);
+            guest::wr<uint16_t>(sp + 0x10, t.creature);
+            guest::call_n<2>(c, base + L::kCreatureTradedNotice, {story, sp + 0x10}, sp);
+        }, &why);
+        NXLOG_I(kTag, "stand trade: slot %u traded with creature %04x: %s", t.slot, unsigned(t.creature),
+                !story ? "story not loaded" : ran ? "the story is told" : why.c_str());
+    }
+    trades_.clear();
 }
 
 }  // namespace nxrt::games::pkp::world::server::item_records

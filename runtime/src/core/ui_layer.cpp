@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The game's 2D shown or hidden (nxrt/ui_layer.h): the latest request.
+// The game's 2D shown or hidden (nxrt/ui_layer.h): the latest request, and a photo being taken.
 #include "nxrt/ui_layer.h"
 
 #include <atomic>
@@ -10,7 +10,9 @@
 namespace nxrt::ui_layer {
 
 namespace {
-std::atomic<bool> g_hidden{false};
+constexpr uint8_t kAsked = 1, kShot = 2;
+std::atomic<uint8_t> g_hidden{0};   // who hides it: kAsked set_visible, kShot leave_out
+void put(uint8_t who, bool on) { on ? g_hidden.fetch_or(who, std::memory_order_relaxed) : g_hidden.fetch_and(static_cast<uint8_t>(~who), std::memory_order_relaxed); }
 }  // namespace
 
 bool supported() {
@@ -20,9 +22,13 @@ bool supported() {
 
 void set_visible(bool v) {
     if (!v && !supported()) return;
-    g_hidden.store(!v, std::memory_order_relaxed);
+    put(kAsked, !v);
 }
 
-bool hidden() { return g_hidden.load(std::memory_order_relaxed); }
+void leave_out(bool on) {
+    if (!on || supported()) put(kShot, on);
+}
+
+bool hidden() { return g_hidden.load(std::memory_order_relaxed) != 0; }
 
 }  // namespace nxrt::ui_layer
