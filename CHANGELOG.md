@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Wide screens above 1080p: dialogue text no longer blanks or garbles while a text box fades out (#1507).
+
 ## 0.28.12
 
 **Update:** update the server and all co-op players together, then choose **Set up** once for co-op. Solo needs only **Update**. Shaders and saves are kept.

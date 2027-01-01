@@ -37,9 +37,9 @@ namespace nxrt::games::pkp::play_detail {
 //             screen UV, so they are right at either size: they stay as authored unless [pkp] target_fix = all scales them by W/1920,
 //             H/1080 (sharper, untested in the world: a pass that set its viewport outside the three viewport hooks would cover a corner).
 //   canvas    the dialogue text target (0x1fb35f8: 1400x1024 RGBA8, its size read from a global the game fills at start-up): the text boxes are
-//             laid out on the UI canvas, which is the render size on a 16:9 render size above 1920x1080, and their glyphs grow with it; the
-//             target stayed 1400x1024, so the text did not fit, the box's cleared area came out as 764x85 or 1x1, the old line stayed under
-//             the new one and the composite drew the target twice (#267). It is made as large as the canvas needs (1.5x at 2880x1620).
+//             laid out on the UI canvas, which grows above 1920x1080 on any aspect ratio by min(W/1920, H/1080) (matching play_ui_layout_scale());
+//             if the target stays 1400x1024, glyphs overflow, the cleared area mismatches, the old line stays under the new one and the fade-out
+//             composites a garbled or blank buffer (#267, #1507). It is scaled by that same factor (1.333x at 3200x1440, 1.5x at 2880x1620).
 //   fixed     left as authored: the photo pipeline (0x10fd8e0: 2 x 1920x1080 captures read back by the CPU with a 7680-byte pitch, see
 //             0x10fe828 / 0x10fffd4; 25 x 480x270, 2 x 320x180, 40 x 640x360 album images), the capture scratch 0x10fe140 (it scales the
 //             frame into a 1920x1080 target and draws into it with a viewport of 1920.0 x 1080.0 written straight into the command
@@ -114,10 +114,10 @@ int hook_create_target(::Ctx* c, uint64_t, void*) {
     if (mode != TargetFix::Off && t.cls == TargetClass::Screen) {
         nw = static_cast<uint32_t>(W);
         nh = static_cast<uint32_t>(H);
-    } else if (mode != TargetFix::Off && t.cls == TargetClass::Canvas && W > kTableW && H > kTableH &&
-               std::fabs(static_cast<double>(W) / H - static_cast<double>(kTableW) / kTableH) < 0.01) {
-        nw = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(static_cast<double>(w) * H / kTableH)));
-        nh = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(static_cast<double>(h) * H / kTableH)));
+    } else if (mode != TargetFix::Off && t.cls == TargetClass::Canvas && W > kTableW && H > kTableH) {
+        const double scale = std::min(static_cast<double>(W) / kTableW, static_cast<double>(H) / kTableH);
+        nw = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(static_cast<double>(w) * scale)));
+        nh = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(static_cast<double>(h) * scale)));
         // the game keeps this size in a global (flag +0x37c, width +0x380, height +0x384) and reads it again for the target's UVs,
         // viewport and the box's dirty rectangle: the new size goes in there too, or the content shrinks inside the larger target
         const uint64_t cfg = rd<uint64_t>(s.base + kTextTargetCfg);
