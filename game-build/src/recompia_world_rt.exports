@@ -25,6 +25,7 @@ pkp_client_move_learned
 pkp_client_newcomer_given
 pkp_client_own_meal
 pkp_client_selected
+pkp_client_stage_clear
 pkp_client_talk_avail_log
 pkp_client_talk_line_busy
 pkp_client_talk_offer_log

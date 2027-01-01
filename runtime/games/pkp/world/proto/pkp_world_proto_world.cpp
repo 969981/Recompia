@@ -60,6 +60,7 @@ const char* intent_name(IntentType t) {
         case IntentType::DailyFind: return "daily-find";
         case IntentType::TakeOut: return "take-out";
         case IntentType::RotomCd: return "rotom-cd";
+        case IntentType::StageClear: return "stage-clear";
         case IntentType::HabitatFound: return "habitat-found";
     }
     return "?";
@@ -122,6 +123,7 @@ std::vector<uint8_t> encode(const Intent& i) {
         case IntentType::DailyFind:
         case IntentType::TakeOut:
         case IntentType::RotomCd:
+        case IntentType::StageClear:
             for (uint32_t v : i.menu) w.u32(v);
             break;
         case IntentType::Container: {
@@ -234,6 +236,7 @@ bool decode(const uint8_t* body, size_t n, Intent* i, std::string* why) {
         case IntentType::DailyFind:
         case IntentType::TakeOut:
         case IntentType::RotomCd:
+        case IntentType::StageClear:
             for (uint32_t& v : i->menu) v = r.u32();
             break;
         case IntentType::Container: {

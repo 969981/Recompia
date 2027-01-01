@@ -1011,6 +1011,7 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
         case proto::IntentType::DailyFind:
         case proto::IntentType::TakeOut:
         case proto::IntentType::RotomCd:
+        case proto::IntentType::StageClear:
         case proto::IntentType::StoryNotice: break;   // logged where it runs
         case proto::IntentType::Talk: return talks::push(static_cast<unsigned>(slot), in);
         case proto::IntentType::Drop:

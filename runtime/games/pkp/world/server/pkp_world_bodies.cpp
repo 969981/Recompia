@@ -16,9 +16,11 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_followers.h"
 #include "world/server/pkp_world_room_count.h"
 #include "world/server/pkp_world_strength.h"
+#include "world/shared/pkp_world_anim.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_players.h"
 
@@ -346,6 +348,14 @@ void sync_held_item(unsigned slot, Seat& s, uint64_t ch, uint16_t held_item) {
     s.applied_held_item = held_item;
 }
 
+// Mirrors the player's Mimic disguise (kPlayerCarried) onto the server body so resident AI perception
+// (0x774ca4 / 0x7759fc / 0x77c920 / 0x75d670 / 0xe4320, e.g. Zorua's mimic request #1765) sees it live.
+void sync_carried(unsigned slot, uint64_t ch) {
+    const proto::Carried want = entities::reported(slot).carried;
+    if (anim::show_carried(ch, want))
+        NXLOG_I(kTag, "bodies: PM slot %u disguise block=%u part=%u item=%u", slot, want.block, want.part, want.item);
+}
+
 // Game thread: each seated body to its player's newest position.
 void apply_targets(::Ctx* c) {
     for (unsigned i = 0; i < players::kSlots; ++i) {
@@ -356,7 +366,12 @@ void apply_targets(::Ctx* c) {
         uint16_t held_item = 0;
         {
             std::lock_guard<std::mutex> lk(g_mu);
-            if (!s.have_target || !s.want || s.applied_gen != s.gen) continue;
+            if (!s.have_target || !s.want || s.applied_gen != s.gen) {
+                if (i == 0 && !s.want) {
+                    if (const uint64_t ch = players::in_slot(g_base, 0)) anim::show_carried(ch, {});
+                }
+                continue;
+            }
             std::memcpy(t, s.target, sizeof t);
             h = s.heading;
             idle = s.idle;
@@ -372,6 +387,7 @@ void apply_targets(::Ctx* c) {
             players::set_emote(ch, emote);
         }
         sync_held_item(i, s, ch, held_item);
+        sync_carried(i, ch);
         sync_room(c, i, ch, t);
         if (i == 0) {   // the server's own body has a movement controller: warp on a new position, and watch for server-logic drift
             float p[4] = {};

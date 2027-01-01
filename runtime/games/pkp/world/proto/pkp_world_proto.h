@@ -34,7 +34,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 95;   // 95: creature expression and effect on EntityState and Position; the place of a stamp. 93: a player's emote on Position, and Rotom's CD menu (IntentType::RotomCd). 92: what a creature does at its machine. 91: what a player holds in its hand, and faces. 90: each creature's whole list of talks it offers, not one of them.
+inline constexpr uint16_t kProtocolVersion = 96;   // 96: Snapshot Stage clear (IntentType::StageClear). 95: creature expression and effect on EntityState and Position; the place of a stamp. 93: a player's emote on Position, and Rotom's CD menu (IntentType::RotomCd). 92: what a creature does at its machine. 91: what a player holds in its hand, and faces. 90: each creature's whole list of talks it offers, not one of them.
                                                    // 89: a meal can ask the server to learn its move (story notice 101).
                                                    // 87: talk messages and choices can be written in each player's own language.
                                                    // 84: Hello includes shared mod versions and settings.
@@ -432,6 +432,7 @@ enum class IntentType : uint8_t {
                         // cell, the item word the player saw there (0: TakeOut::All)}. The answer's value: result | bag cell << 8 | pieces << 16
     RotomCd = 25,       // Rotom's CD menu (0x86): menu[0] = op (1 SetSlot, 2 PlayCd) | slot << 8 | actor_id << 16,
                         // menu[1] = 4-byte CD record (SetSlot) or cd_id | playing << 16 (PlayCd)
+    StageClear = 26,    // Snapshot Stage "Remove all items from the stage": menu = {x, y, z, 0} of the stage's cell
 };
 // StoryNotice's menu[0], the game's own numbers, and what the other values are.
 enum class StoryNoticeKind : uint32_t {

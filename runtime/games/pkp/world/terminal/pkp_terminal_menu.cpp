@@ -292,6 +292,10 @@ void apply(::Ctx* c, const proto::IntentAnswer& a) {
         NXLOG_I(kTag, "menu: rotom-cd %u %s: %s", a.seq, a.ok ? "done" : "refused", a.why.c_str());
         return;
     }
+    if (a.type == proto::IntentType::StageClear) {
+        NXLOG_I(kTag, "menu: stage-clear %u %s: %s", a.seq, a.ok ? "done" : "refused", a.why.c_str());
+        return;
+    }
     if (a.type == proto::IntentType::Stamp) {
         const bool pressed = g_stamp.seq && a.seq == g_stamp.seq;
         NXLOG_I(kTag, "menu: stamp card: %u %s%s: %s", a.seq, a.ok ? "done" : "refused", pressed ? "" : " (no screen waits for it)", a.why.c_str());
@@ -461,6 +465,24 @@ bool rotom_cd(const ::Ctx* c, uint32_t op) {
     return true;
 }
 
+bool stage_clear(uint64_t obj) {
+    if (!tunnel::active() || !obj || !guest::ok(obj + L::kStageClearFlags, 2)) return false;
+    const uint16_t flags = guest::rd<uint16_t>(obj + L::kStageClearFlags);
+    if ((flags & 0x60u) != 0x20u) return true;   // nothing to clear yet; skip native body on client
+    const int16_t x = guest::rd<int16_t>(obj + L::kStageCell);
+    const int16_t y = guest::rd<int16_t>(obj + L::kStageCell + 2);
+    const int16_t z = guest::rd<int16_t>(obj + L::kStageCell + 4);
+    guest::wr<uint16_t>(obj + L::kStageClearFlags, static_cast<uint16_t>(flags | 0x40u));
+    proto::Intent in;
+    in.type = proto::IntentType::StageClear;
+    in.menu[0] = static_cast<uint32_t>(int32_t{x});
+    in.menu[1] = static_cast<uint32_t>(int32_t{y});
+    in.menu[2] = static_cast<uint32_t>(int32_t{z});
+    const uint32_t seq = input::queue_intent(in);
+    NXLOG_I(kTag, "menu: stage-clear %u asked of the server at (%d,%d,%d)", seq, int(x), int(y), int(z));
+    return true;
+}
+
 }  // namespace nxrt::games::pkp::world::terminal::menu
 
 extern "C" bool pkp_take_out(Ctx* c, uint32_t button) {
@@ -469,4 +491,8 @@ extern "C" bool pkp_take_out(Ctx* c, uint32_t button) {
 
 extern "C" bool pkp_client_rotom_cd(const Ctx* c, uint32_t op) {
     return nxrt::games::pkp::world::terminal::menu::rotom_cd(c, op);
+}
+
+extern "C" bool pkp_client_stage_clear(Ctx*, uint64_t obj) {
+    return nxrt::games::pkp::world::terminal::menu::stage_clear(obj);
 }

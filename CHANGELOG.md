@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Co-op
+
+- Cleaning mud in Bleak Beach counts toward Lapras's quest (#1764).
+- Pokémon notice when you transform with Mimic in front of them, so Zorua's mimic request progresses (#1765).
+- Every player can ask Pokémon to model on a Snapshot Stage during the first Trendy Pic quest and clear items off the stage.
+
 ## 0.28.11
 
 **Game version 2.0.1a is no longer supported.** From this version on, Recompia needs game version 3.0.0. If you stay on 2.0.1a, do not update: 0.28.10 is the last version for it. If you move on, update your game to 3.0.0 first. Your saves and co-op worlds from 2.0.1a open on 3.0.0.

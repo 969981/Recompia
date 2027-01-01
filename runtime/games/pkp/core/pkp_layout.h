@@ -4070,6 +4070,7 @@ constexpr uint64_t kShelfSave = 0x13ff2f8, kShelfSaveSize = 0xc, kShelfSaveItem 
 constexpr uint8_t kGameEventContest = 0x26;
 constexpr uint32_t kContestParts = 3;
 constexpr uint64_t kContest = 0x467d40, kContestWrite = 0xa87428, kContestRead = 0xa87bb8;
+constexpr uint64_t kStageClear = 0x8d6300, kStageClearFlags = 0x80, kStageCell = 0x18;   // Snapshot Stage (class 0x2b): clear worker, u16 flags (bit 5 armed, bit 6 done), int16[3] cell
 constexpr uint32_t kMsgHashContestPhoto = 0x0c419983u;
 constexpr uint64_t kContestPhotoMember = 0x23;   // OnTakeContestModePhoto: u8 sender member index in the base header
 // Displayed photos in frames: RequestUpdatePhotoSlotInfo / RequestUpdatePhotoSlotImage (both ways, sender member stamped C->S) and Host Event

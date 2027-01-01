@@ -390,9 +390,33 @@ static bool rotom_cd(::Ctx* c, uint64_t base, const proto::Intent& in, std::stri
     return true;
 }
 
+// Snapshot Stage "Remove all items from the stage": runs the game's own clear worker on the server's stage object.
+static bool stage_clear(::Ctx* c, uint64_t base, const proto::Intent& in, std::string* why) {
+    if constexpr (!L::kStageClear) {
+        *why = "unsupported";
+        return false;
+    }
+    const uint64_t objects = guest::deref(base + L::kPlacedObjects);
+    const uint64_t sp = guest::scratch(c, 0x200);
+    const uint64_t obj = objects ? guest::call(c, base + L::kPlacedObjectAt, objects, in.menu[0], in.menu[1], in.menu[2], 0, sp) : 0;
+    if (!obj || !guest::ok(obj + L::kStageClearFlags, 2)) {
+        *why = "snapshot stage not found";
+        return false;
+    }
+    const uint16_t was = guest::rd<uint16_t>(obj + L::kStageClearFlags);
+    guest::wr<uint16_t>(obj + L::kStageClearFlags, static_cast<uint16_t>((was & ~0x40u) | 0x20u));
+    guest::call(c, base + L::kStageClear, obj, 0, 0, 0, 0, sp);
+    guest::wr<uint16_t>(obj + L::kStageClearFlags, static_cast<uint16_t>(was & ~0x60u));
+    char t[64];
+    std::snprintf(t, sizeof t, "cell=(%d,%d,%d)", static_cast<int>(in.menu[0]), static_cast<int>(in.menu[1]), static_cast<int>(in.menu[2]));
+    *why = t;
+    return true;
+}
+
 bool handles(proto::IntentType t) {
     return t == proto::IntentType::Buy || t == proto::IntentType::Claim || t == proto::IntentType::Stamp ||
-           t == proto::IntentType::Mark || t == proto::IntentType::TakeOut || t == proto::IntentType::RotomCd;
+           t == proto::IntentType::Mark || t == proto::IntentType::TakeOut || t == proto::IntentType::RotomCd ||
+           t == proto::IntentType::StageClear;
 }
 
 void run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in) {
@@ -401,11 +425,12 @@ void run(::Ctx* c, uint64_t base, unsigned slot, const proto::Intent& in) {
     bool ok = false;
     uint32_t value = 0;
     const auto body = [&] {
-        ok = in.type == proto::IntentType::Claim   ? claim(c, base, in, &why)
-             : in.type == proto::IntentType::Stamp ? stamp(c, base, in, &why, &value)
-             : in.type == proto::IntentType::TakeOut ? take_out(c, base, in, &why, &value)
-             : in.type == proto::IntentType::RotomCd ? rotom_cd(c, base, in, &why)
-                                                   : buy(c, base, slot, in, &why);
+        ok = in.type == proto::IntentType::Claim      ? claim(c, base, in, &why)
+             : in.type == proto::IntentType::Stamp    ? stamp(c, base, in, &why, &value)
+             : in.type == proto::IntentType::TakeOut  ? take_out(c, base, in, &why, &value)
+             : in.type == proto::IntentType::RotomCd  ? rotom_cd(c, base, in, &why)
+             : in.type == proto::IntentType::StageClear ? stage_clear(c, base, in, &why)
+                                                      : buy(c, base, slot, in, &why);
     };
     if (!actions::act(c, slot, 0, proto::intent_name(in.type), body, &scope)) why = scope;
     answer(slot, in, ok, in.type == proto::IntentType::Claim ? standing(base, in) : value, why);

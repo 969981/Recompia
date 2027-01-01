@@ -31,4 +31,17 @@ lift.change(0x1bf3fc, "  if (((x8 >> 1) & 1) == 0) goto L_71001bf728;\n",
 # "Is there a dig spot in this cell?": the visitor check before the story's own list.
 lift.change(0xa48ec0, "f_7100039f44(c);", "f_7100039f44(c); c->x[0] = 0; /* client_host_questions: as the host */",
             line="x30 = 0x7100a48fa8ULL;")
+# Story photo contest (R + 0x4b0d14..0x4b0d1e, synced by the server): all five getters bail out on GM+0xb0 bit 2 (visitor),
+# blocking "Ask Pokemon to Model" on the Snapshot Stage during the first Trendy Pic quest.
+for function, target in ((0x126dd0, "L_7100126eac"), (0x126ebc, "L_7100126f10"), (0x126f38, "L_7100126f8c"),
+                         (0x126f98, "L_7100127020"), (0x127030, "L_7100127104"), (0x127030, "L_71001270f0")):
+    lift.change(function, "  if (((x8 >> 2) & 1) != 0) goto %s;\n" % target,
+                "  /* client_host_questions: read synced story photo contest */\n")
+# Snapshot Stage "Ask Pokemon to Model" gate (0x8d8680) and "Remove all items from the stage" (0x8d9fc0): answer as the host.
+for function, back in ((0x8d8680, "x30 = 0x71008d89e0ULL;"), (0x8d9fc0, "x30 = 0x71008da004ULL;")):
+    lift.change(function, "f_7100039f44(c);", "f_7100039f44(c); c->x[0] = 0; /* client_host_questions: as the host */",
+                line=back)
+# Snapshot Stage clear worker (0x8d6300): on a co-op client, ask the server to clear the stage instead of mutating locally.
+lift.before(0x8d6300, 'extern "C" bool pkp_client_stage_clear(Ctx* c, uint64_t obj);\n')
+lift.enter(0x8d6300, "\n  if (pkp_client_stage_clear(c, c->x[0])) return;")
 lift.save()

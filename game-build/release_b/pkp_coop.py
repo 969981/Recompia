@@ -41,7 +41,7 @@ EDITS = {
                         'server_story_warp.py', 'server_story_camera.py',
                         'server_dig_find.py', 'server_moments.py', 'server_request_near.py',
                         'server_story_points.py', 'server_eevee_friends.py',
-                        'server_resident_player.py', 'coop_underwater_unlock.py'],
+                        'server_resident_player.py', 'server_mud_clean.py', 'coop_underwater_unlock.py'],
     'recompia-world': [
         'visitor_break.py', 'visitor_mode_store_diag.py', 'client_pc_ui_stores.py',
         'client_bag_remove_stores.py', 'client_tunnel_stores.py', 'client_ability_use.py', 'client_talk_offer.py',
