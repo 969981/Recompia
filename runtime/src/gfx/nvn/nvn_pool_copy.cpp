@@ -188,15 +188,16 @@ std::atomic<uint64_t> g_unsized{0};             // bytes copied for binds of unk
 std::atomic<int64_t> g_last_sub_kb{0};          // ... and by the last one (gauge)
 
 // The last resolve of the render thread: the chunk a following gpu_wrote of the same range writes, and pool_copy_touch's chunk.
+// Accessed on the render thread only (plus pcopy_shutdown after the render thread stops); g_free_gen invalidates it if another thread frees a chunk.
 struct LastResolve {
     PoolGpu* pool = nullptr;
     PoolChunk* chunk = nullptr;
     uint64_t gen = 0;      // g_free_gen when set
 };
-thread_local LastResolve t_last;
-// bumped by pcopy_free: a t_last set before it may point into a chunk another thread destroyed, and is ignored
+LastResolve g_last;
+// bumped by pcopy_free: a g_last set before it may point into a chunk another thread destroyed, and is ignored
 std::atomic<uint64_t> g_free_gen{0};
-inline bool last_valid() { return t_last.chunk && t_last.gen == g_free_gen.load(std::memory_order_acquire); }
+inline bool last_valid() { return g_last.chunk && g_last.gen == g_free_gen.load(std::memory_order_acquire); }
 
 // live shadows, for the cap's least-recently-used eviction (lock order: g_live_mu of nvn_gpu_pool.cpp -> g_reg_mu -> the landing's mutexes)
 std::mutex g_reg_mu;
@@ -360,6 +361,8 @@ bool pcopy_alloc(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const ch
     c.mem = VK_NULL_HANDLE;
     c.view = nullptr;
     c.is_shadow = true;
+    constexpr VkMemoryPropertyFlags kCachedCoherent = VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    c.shadow_cached = (device().memory_flags(b) & kCachedCoherent) == kCachedCoherent;
     c.tried = true;
     c.failed = false;
     c.off = off;
@@ -419,7 +422,7 @@ void pcopy_free(PoolChunk& c) {
     reg_remove(&c);
     g_free_gen.fetch_add(1, std::memory_order_acq_rel);
     pcopy::land_forget(c);     // no landing reads this chunk's shadow from here on
-    if (t_last.chunk == &c) t_last = LastResolve{};
+    if (on_render_thread() && g_last.chunk == &c) g_last = LastResolve{};
     g_live.fetch_sub(static_cast<int64_t>(c.size), std::memory_order_relaxed);
     g_chunks.fetch_sub(1, std::memory_order_relaxed);
     pcopy::stock_give(c.shadow, g_evict_want);
@@ -471,7 +474,7 @@ void pcopy_touch(PoolGpu* g, PoolChunk* c, uint64_t off, uint64_t size) {
     const uint64_t end = size ? std::min<uint64_t>(off + size, cend) : cend;   // unknown size: to the end of the chunk
     const uint64_t p0 = (off - c->off) / kPage, p1 = (end - c->off + kPage - 1) / kPage;   // chunk pages [p0, p1)
     const bool rt = on_render_thread();
-    if (rt) t_last = LastResolve{g, c, g_free_gen.load(std::memory_order_acquire)};
+    if (rt) g_last = LastResolve{g, c, g_free_gen.load(std::memory_order_acquire)};
     const uint64_t cur = rt ? recording_serial() : 0;     // 0 outside a recording: always copied
     if (cur && c->cov_serial == cur && p0 >= c->cov_lo && p1 <= c->cov_hi) return;   // all copied in this submission already
     // The last submission a copy made from here on serves (page_copied holds it + 1). The game's data for a submission is in its memory
@@ -587,9 +590,9 @@ void pcopy_touch(PoolGpu* g, PoolChunk* c, uint64_t off, uint64_t size) {
 
 void pool_copy_touch(uint64_t gpu_address, uint64_t size) {
     if (!pool_copy_on() || !size || !last_valid()) return;
-    const uint64_t off = gpu_address - reinterpret_cast<uint64_t>(t_last.pool->base);
-    if (!covers(t_last.chunk, off)) return;
-    pcopy_touch(t_last.pool, t_last.chunk, off, size);
+    const uint64_t off = gpu_address - reinterpret_cast<uint64_t>(g_last.pool->base);
+    if (!covers(g_last.chunk, off)) return;
+    pcopy_touch(g_last.pool, g_last.chunk, off, size);
 }
 
 void pcopy_note_write(uint64_t gpu_address, uint64_t size, VkBuffer hint) {
@@ -600,14 +603,15 @@ void pcopy_note_write(uint64_t gpu_address, uint64_t size, VkBuffer hint) {
     if (!pg->copy || pg->failed || !pg->page_gpu) return;
     const uint64_t off = gpu_address - reinterpret_cast<uint64_t>(pg->base);
     if (off >= pg->size) return;
+    const bool rt = on_render_thread();
     PoolChunk* c = nullptr;
     bool span = false;
     if (hint) {
         for (PoolChunk& x : pg->ext) if (x.buffer == hint && covers(&x, off)) { c = &x; break; }
         if (!c) for (PoolChunk& x : pg->spans) if (x.buffer == hint && covers(&x, off)) { c = &x; span = true; break; }
     }
-    if (!c && last_valid() && t_last.pool == pg && covers(t_last.chunk, off) && (!hint || t_last.chunk->buffer == hint)) {
-        c = t_last.chunk;
+    if (!c && rt && last_valid() && g_last.pool == pg && covers(g_last.chunk, off) && (!hint || g_last.chunk->buffer == hint)) {
+        c = g_last.chunk;
         for (const PoolChunk& x : pg->spans) if (&x == c) { span = true; break; }
     }
     if (!c) {     // not the buffer the last resolve gave: the cell's chunk, else a span holding the address
@@ -625,7 +629,7 @@ void pcopy_note_write(uint64_t gpu_address, uint64_t size, VkBuffer hint) {
         if (w.load(std::memory_order_relaxed) < serial) w.store(serial, std::memory_order_release);
     }
     if (!pcopy::land_record(pg, c, off, end - off, serial)) return;
-    if (!on_render_thread()) return;
+    if (!rt) return;
     if (cfg().once_queued) stop_serving(pg, c, off, end, serial);
     if (pg->track && pcopy::land_keep()) {     // only this shadow stays current through the landing (nvn_pool_track.h)
         const uint64_t cbase = c->off / kPage;
@@ -636,7 +640,7 @@ void pcopy_note_write(uint64_t gpu_address, uint64_t size, VkBuffer hint) {
 void pcopy_shutdown() {
     pcopy::land_stop();               // the device is idle and the pools go next
     pcopy::stock_stop();              // ... and their shadows' buffers are destroyed, not kept, from here on
-    t_last = LastResolve{};
+    g_last = LastResolve{};
 }
 
 void pcopy_evict_for(uint64_t bytes) {

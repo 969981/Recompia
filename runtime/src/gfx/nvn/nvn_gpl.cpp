@@ -124,7 +124,7 @@ int g_running = 0;                         // jobs being built by the workers ri
 // Tells the overlay how much shader work is waiting (queued + running). Caller holds g_mu.
 void publish_backlog_locked() { nxrt::gfx::set_shader_backlog(static_cast<int>(g_exact_q.size() + g_hot_q.size() + g_pre_q.size() + g_cold_q.size() + g_up_q.size()) + g_running + g_up_running); }
 
-thread_local const GraphicsKey* t_link_key = nullptr;      // the draw being linked on this thread, for the log line of a slow part
+const GraphicsKey* g_link_key = nullptr;      // the draw being linked on the render thread, for the log line of a slow part
 
 void predict_int_attributes(GraphicsKey& k);
 
@@ -418,19 +418,19 @@ VkPipeline get_part(const std::string& key, bool render, const std::function<VkP
     lk.lock();
     e.pipe = p;
     e.state = 2;
-    if (render && ms > 8.0 && key[0] != 'V' && key[0] != 'O' && t_link_key) {      // g_mu is held here
-        const std::array<const ShaderInfo*, 3> prog = {t_link_key->stage[0], t_link_key->stage[1], t_link_key->stage[2]};
+    if (render && ms > 8.0 && key[0] != 'V' && key[0] != 'O' && g_link_key) {      // g_mu is held here
+        const std::array<const ShaderInfo*, 3> prog = {g_link_key->stage[0], g_link_key->stage[1], g_link_key->stage[2]};
         std::string act, pred;
-        for (const SpvIntSlot& sl : key_int_slots(*t_link_key)) act += " " + std::to_string(sl.location) + (sl.is_signed ? "s" : "u");
-        { GraphicsKey pk; pk.stage[0] = t_link_key->stage[0]; predict_int_attributes(pk);
+        for (const SpvIntSlot& sl : key_int_slots(*g_link_key)) act += " " + std::to_string(sl.location) + (sl.is_signed ? "s" : "u");
+        { GraphicsKey pk; pk.stage[0] = g_link_key->stage[0]; predict_int_attributes(pk);
           for (const SpvIntSlot& sl : key_int_slots(pk)) pred += " " + std::to_string(sl.location) + (sl.is_signed ? "s" : "u"); }
         NXLOG_W(kTag, "program was set %d, bound %d; queue %zu hot %zu cold, %d running; integer slots of the draw:%s, predicted:%s",
                 static_cast<int>(g_seen.count(prog)), static_cast<int>(g_hot.count(prog)), g_hot_q.size(), g_cold_q.size(), g_running, act.c_str(), pred.c_str());
     }
-    if (render && ms > 8.0 && key[0] != 'V' && key[0] != 'O' && t_link_key)
+    if (render && ms > 8.0 && key[0] != 'V' && key[0] != 'O' && g_link_key)
         NXLOG_W(kTag, "a %s part took %.1f ms at the draw (vs %s fs %s, polygon mode %d, depth clamp %d, neg one %d, %u attributes)",
-                key[0] == 'P' ? "pre-raster" : "fragment", ms, t_link_key->stage[0] ? t_link_key->stage[0]->hash.c_str() : "-",
-                t_link_key->stage[1] ? t_link_key->stage[1]->hash.c_str() : "-", t_link_key->polygon_mode, t_link_key->depth_clamp, t_link_key->depth_neg_one, t_link_key->attr_count);
+                key[0] == 'P' ? "pre-raster" : "fragment", ms, g_link_key->stage[0] ? g_link_key->stage[0]->hash.c_str() : "-",
+                g_link_key->stage[1] ? g_link_key->stage[1]->hash.c_str() : "-", g_link_key->polygon_mode, g_link_key->depth_clamp, g_link_key->depth_neg_one, g_link_key->attr_count);
     if (render) {
         ++g_stats.parts_at_draw;
         g_stats.draw_part_ms += ms;
@@ -845,13 +845,13 @@ VkPipeline gpl_link(const GraphicsKey& key, const ProgLayout& layout, std::share
             return VK_NULL_HANDLE;
         }
     }
-    t_link_key = &key;
+    g_link_key = &key;
     VkPipeline parts[4];
     parts[0] = get_part(vi_key(key), true, [&] { return build_vi(key); });
     parts[1] = get_part(pre_key(sm, layout, r), true, [&] { return build_pre(sm.m[0], sm.m[2], layout, r); });
     parts[2] = get_part(fs_key(sm, layout), true, [&] { return build_fs(sm.m[1], layout); });
     parts[3] = get_part(fo_key(key), true, [&] { return build_fo(key); });
-    t_link_key = nullptr;
+    g_link_key = nullptr;
     bool ok = true;
     for (VkPipeline p : parts) ok = ok && p != VK_NULL_HANDLE;
     VkPipeline pipe = VK_NULL_HANDLE;

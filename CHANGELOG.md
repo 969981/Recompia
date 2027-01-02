@@ -2,7 +2,9 @@
 
 ## Unreleased
 
+- Android: the runtime is built with link-time optimization, for less CPU work per frame.
 - Wide screens above 1080p: dialogue text no longer blanks or garbles while a text box fades out (#1507).
+- Android (Adreno with Turnip, Meta Quest 3): uses 32 MiB less graphics memory and copies less per frame, by skipping a readback buffer these devices do not need.
 
 ## 0.28.12
 

@@ -136,9 +136,15 @@ add_library(nxrt_zstd STATIC ${NXRT_ZSTD_SOURCES})
 target_include_directories(nxrt_zstd SYSTEM PUBLIC "${zstd_SOURCE_DIR}/lib")
 target_compile_definitions(nxrt_zstd PRIVATE ZSTD_DISABLE_ASM)
 set_target_properties(nxrt_zstd PROPERTIES C_STANDARD 11)
+if(COMMAND nxrt_apply_android_opt)
+    nxrt_apply_android_opt(nxrt_zstd)
+endif()
 
 # volk (loader) next to the Vulkan headers; the Vulkan headers come from the pin, not from the installed SDK.
 add_library(nxrt_volk STATIC "${volk_SOURCE_DIR}/volk.c")
+if(COMMAND nxrt_apply_android_opt)
+    nxrt_apply_android_opt(nxrt_volk)
+endif()
 target_include_directories(nxrt_volk SYSTEM PUBLIC "${volk_SOURCE_DIR}" "${vulkan_headers_SOURCE_DIR}/include")
 if(APPLE)
     # MoltenVK: no VK_USE_PLATFORM_WIN32_KHR, and the surface comes from VK_EXT_metal_surface through SDL.
@@ -190,3 +196,6 @@ add_library(nxrt_imgui STATIC
 target_include_directories(nxrt_imgui SYSTEM PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends")
 target_compile_definitions(nxrt_imgui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK)
 target_link_libraries(nxrt_imgui PUBLIC nxrt_volk)
+if(COMMAND nxrt_apply_android_opt)
+    nxrt_apply_android_opt(nxrt_imgui)
+endif()

@@ -530,19 +530,20 @@ struct ReadbackStats { uint64_t copies = 0, skipped = 0, calls = 0; };
 ReadbackStats readback_stats();
 
 // ---- pool import attribution ([diag] stutter_logs; nvn_gpu_pool.cpp import_range) -----------------------------------------------------
-// Why the code on this thread is resolving pool memory: import_range counts every import under the reason current when it ran
-// (gauges nvn.pool.import.reason.<name>). Render thread; an import on another thread counts as kReasonOther.
+// Why the render thread is resolving pool memory: import_range counts every import under the reason current when it ran
+// (gauges nvn.pool.import.reason.<name>). Every PoolReasonScope runs on the render thread only; non-render threads (e.g. the
+// background import worker) never read g_render_pool_reason and count as kReasonOther, avoiding TLSDESC on every draw/bind.
 enum PoolReason { kReasonOther, kReasonVertex, kReasonIndex, kReasonUniform, kReasonStorage, kReasonTexel, kReasonIndirect, kReasonCopy,
                   kReasonImageCopy, kReasonUpdate, kReasonUntile, kReasonCount };
-inline thread_local PoolReason t_pool_reason = kReasonOther;
+inline PoolReason g_render_pool_reason = kReasonOther;
 struct PoolReasonScope {
     PoolReason saved;
-    explicit PoolReasonScope(PoolReason r) : saved(t_pool_reason) { t_pool_reason = r; }
-    ~PoolReasonScope() { t_pool_reason = saved; }
+    explicit PoolReasonScope(PoolReason r) : saved(g_render_pool_reason) { g_render_pool_reason = r; }
+    ~PoolReasonScope() { g_render_pool_reason = saved; }
     PoolReasonScope(const PoolReasonScope&) = delete;
     PoolReasonScope& operator=(const PoolReasonScope&) = delete;
 };
-inline PoolReason pool_reason() { return t_pool_reason; }
+inline PoolReason pool_reason() { return on_render_thread() ? g_render_pool_reason : kReasonOther; }
 // [nvn] one_submit (render thread, in the present): present_take_parked takes the batch flushes whose submit-worker jobs have not started
 // yet, before the present's submit_drain; take_batch_for_present then puts them in the present's vkQueueSubmit2 ahead of the frame's own
 // batch. present_give_back hands what was taken and not used back to the worker, each flush on its own (a present that ends early, or
@@ -588,6 +589,7 @@ struct PoolChunk {
     // cov_*: chunk pages [cov_lo, cov_hi) were all copied in submission cov_serial (the touch's fast path). Render thread except land_refs.
     gfx::Buffer shadow;
     bool is_shadow = false;
+    bool shadow_cached = false;       // shadow memory is HOST_CACHED | HOST_COHERENT (landings read it directly; no landing ring copy needed)
     std::vector<uint64_t> page_copied;
     std::vector<uint32_t> page_gen;   // the write tracker's generation of page k when it was copied (nvn_pool_track.h); 0: copy at every use
     uint32_t land_refs = 0;

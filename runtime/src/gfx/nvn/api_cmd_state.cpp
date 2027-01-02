@@ -87,7 +87,7 @@ void emit_handles(NVNcommandBuffer* c, Op op, NVNshaderStage stage, int first, i
         l.emit(op, p, handles, bytes);
         if (op == Op::BindTextures) {      // background texture preparation (nvn_texprep.h): the textures behind these handles are about to be sampled
             CommandBuffer* cb = cb_of(c);
-            if (cb && cb->tpool) textures_note_bound(cb->tpool, handles, count);
+            if (cb && cb->tpool) textures_note_bound(cb->tpool, handles, count, cb->tex_scan_epoch, cb->tex_scan_seen);
         }
     });
 }

@@ -168,7 +168,16 @@ if(PKP_RT_DLL)
         set_target_properties(modplan PROPERTIES OUTPUT_NAME modplan_exec PREFIX lib SUFFIX .so)
         target_include_directories(modplan PRIVATE "${PKP_RUNTIME_DIR}/src/mods" "${PKP_RUNTIME_DIR}/include")
         target_link_libraries(modplan PRIVATE nxrt_modtopia nxrt_modtopia_mappings)
-        target_link_options(modplan PRIVATE -static-libstdc++)   # started on its own: no LD_LIBRARY_PATH to libc++_shared.so
+        target_compile_options(modplan PRIVATE "-march=armv8.2-a" "-mtune=cortex-a78"
+            "$<$<NOT:$<CONFIG:Debug>>:-flto=thin>"
+            "$<$<NOT:$<CONFIG:Debug>>:-ffunction-sections>"
+            "$<$<NOT:$<CONFIG:Debug>>:-fdata-sections>")
+        target_link_options(modplan PRIVATE -static-libstdc++
+            "$<$<NOT:$<CONFIG:Debug>>:-flto=thin>"
+            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--lto-O3>"
+            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--thinlto-jobs=4>"
+            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--gc-sections>"
+            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--icf=safe>")   # started on its own: no LD_LIBRARY_PATH to libc++_shared.so
         add_dependencies(pkp_rt modplan)
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # The same pair on Linux: src/pkp_stub.cpp and the lifted modules, linked against libpkp_rt.so, which the executable finds
