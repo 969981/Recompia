@@ -8,6 +8,14 @@
 
 #include <nxrecomp/ctx.h>
 
+// Explicit default visibility for the runtime ABI symbols exported by libpkp_rt.so / libpkp_rt201.so (game-build/src/pkp_rt.exports)
+// when compiled with -fvisibility=hidden. Windows exports the same list through pkp_rt.def.
+#if defined(_WIN32)
+#define NXRT_ABI_EXPORT
+#else
+#define NXRT_ABI_EXPORT [[gnu::visibility("default")]]
+#endif
+
 static_assert(NXRECOMP_ABI_VERSION == 3,
               "nxrt was written against nxrecomp ABI version 3: review src/core/abi_glue.cpp, nxmodule.cpp, hooks.cpp, eh/ and diag/ before bumping");
 

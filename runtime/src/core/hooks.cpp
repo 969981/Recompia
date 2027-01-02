@@ -201,7 +201,7 @@ int run_chain_counted(Ctx* c, uint64_t addr, nxrt::HookKind kind) {   // [diag] 
 
 extern "C" {
 
-void nx_site_inline(Ctx* c, uint64_t addr) {
+NXRT_ABI_EXPORT void nx_site_inline(Ctx* c, uint64_t addr) {
     if (nxrt::diag::census::on()) [[unlikely]] {
         nxrt::diag::census::Scope scope(nxrt::diag::census::key(nxrt::diag::census::kSite, 0));
         return site_inline<true>(c, addr);
@@ -209,11 +209,11 @@ void nx_site_inline(Ctx* c, uint64_t addr) {
     site_inline<false>(c, addr);
 }
 
-int nx_site_midhook(Ctx* c, uint64_t addr) {
+NXRT_ABI_EXPORT int nx_site_midhook(Ctx* c, uint64_t addr) {
     if (nxrt::diag::census::on()) [[unlikely]] return run_chain_counted(c, addr, nxrt::HookKind::Mid);
     return run_chain<false>(c, addr, nxrt::HookKind::Mid);
 }
-int nx_hook_entry(Ctx* c, uint64_t addr) {
+NXRT_ABI_EXPORT int nx_hook_entry(Ctx* c, uint64_t addr) {
     if (nxrt::diag::census::on()) [[unlikely]] return run_chain_counted(c, addr, nxrt::HookKind::Entry);
     return run_chain<false>(c, addr, nxrt::HookKind::Entry);
 }

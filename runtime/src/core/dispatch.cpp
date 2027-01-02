@@ -21,7 +21,7 @@
 #include "nxrt/platform_facts.h"
 #include "../diag/hle_census.h"
 
-extern "C" const void* nx_fn_slots;
+extern "C" NXRT_ABI_EXPORT const void* nx_fn_slots;
 
 namespace nxrt {
 namespace {
@@ -53,8 +53,10 @@ struct FnCacheEntry {
     GuestFn fn;
 };
 constexpr size_t kFnCache = 1024;
+#if !defined(__ANDROID__)
 thread_local FnCacheEntry t_fn_cache[kFnCache];
 thread_local uint32_t t_fn_epoch = 0;
+#endif
 // Phones (facts::kPhone): the same cache, found from the guest context instead of a thread_local. The runtime is a dlopened library
 // there, so every thread_local access is a call of the dynamic linker's TLSDESC resolver: two per indirect call, 2.7 % of all the
 // game's CPU time outdoors on a Tensor G2 (Mali-G710). A context claims a slot (hash of its address) the first time it makes an indirect call and
@@ -226,8 +228,8 @@ size_t fn_count() { return g_fn_count.load(std::memory_order_relaxed); }
 // The lifted code's per-call-site caches (Android: recomp/native/nx_native_call.h): the slot index of a function in the current table
 // (+1; 0 = none). A cached index is checked against the slot's address on every use, so a table that grew, or a replaced function
 // (written in place), never runs the wrong code.
-extern "C" const void* nx_fn_slots = nullptr;
-extern "C" uint32_t nx_fn_index(uint64_t guest_addr) {
+extern "C" NXRT_ABI_EXPORT const void* nx_fn_slots = nullptr;
+extern "C" NXRT_ABI_EXPORT uint32_t nx_fn_index(uint64_t guest_addr) {
     using namespace nxrt;
     Table* t = g_table.load(std::memory_order_acquire);
     if (!t) return 0;
@@ -253,8 +255,6 @@ void fn_clear() {
     std::lock_guard<std::mutex> l2(g_byhost_lock);
     g_byhost = {};
 }
-
-thread_local uint64_t t_guest_svc_ret = 0;
 
 uint64_t guest_function_of(uint64_t host_rip) {
     std::lock_guard<std::mutex> lk(g_byhost_lock);
@@ -460,6 +460,7 @@ namespace {
 [[gnu::always_inline]] inline void dispatch_body(::Ctx* c, uint64_t addr) {
     const bool in_hle_range = addr - mem::kHleBase < mem::kHleSize;
     if (!in_hle_range) {
+#if !defined(__ANDROID__)
         const uint32_t ep = g_fn_epoch.load(std::memory_order_acquire);
         if (t_fn_epoch != ep) {
             std::memset(t_fn_cache, 0, sizeof t_fn_cache);
@@ -477,6 +478,14 @@ namespace {
             fn(c);
             return;
         }
+#else
+        // Phones already sit behind g_fast_ic + ctx_cache(c); dropping the 16 KiB thread_local fallback shrinks PT_TLS and avoids
+        // TLSDESC on the rare slow path.
+        if (GuestFn fn = fn_lookup(addr)) {
+            fn(c);
+            return;
+        }
+#endif
     }
     if (hle_is_thunk(addr)) {
         const size_t i = thunk_index(addr);

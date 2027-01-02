@@ -1333,7 +1333,7 @@ static VkPipeline take_entry(GfxEntry& e) {
 VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
     ensure_cache();
     static const bool use_last = nxrt::config_get_bool("nvn", "pipe_last", true);
-    static thread_local LastGfx last;
+    static LastGfx last;   // render thread only, like g_gfx
     if (use_last && last.gen == g_gfx_gen && last.bucket && last.idx < last.bucket->size() && last.key == key)
         return take_entry((*last.bucket)[last.idx]);
     const uint64_t h = key.hash();

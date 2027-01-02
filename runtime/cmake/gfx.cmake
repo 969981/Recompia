@@ -15,6 +15,9 @@ if(NOT EXISTS "${NXRT_TOOLS_DIR}/tiling/src/tegra_tiling.cpp")
 endif()
 add_library(nxrt_tiling STATIC "${NXRT_TOOLS_DIR}/tiling/src/tegra_tiling.cpp")
 target_include_directories(nxrt_tiling PUBLIC "${NXRT_TOOLS_DIR}/tiling/include")
+if(COMMAND nxrt_apply_android_opt)
+    nxrt_apply_android_opt(nxrt_tiling)
+endif()
 
 # ASTC -> BC7 transcoder (tools/textures): the prebuilt static libraries of the tools repository (scripts/build.ps1 there) and the
 # decoder DLLs that astc2bc7 loads at run time (copied next to every executable that links nxrt_gfx).

@@ -205,7 +205,7 @@ void present_on_render_thread(Window* w, int index, bool again) {
     }
     if (fg && !fg_live) extras::framegen::paused_frame(device(), *rend, fi.frame_number + 1, again);   // the guard still judges the frame
     // the frame's own submissions go first: in the present's submission ([nvn] submit_batch = frame), or on their own before it
-    static thread_local std::vector<VkCommandBuffer> cmds;
+    static std::vector<VkCommandBuffer> cmds;   // present_on_render_thread runs on the render thread only
     gfx::Renderer::SubmitPrefix pre;
     const bool merged = take_batch_for_present(&cmds, &pre);
     { NXFT("present.end"); ft::SplitScope sp_end(ft::kSplPresentEnd); nxrt::HitchTimer ht(nxrt::kHpRenderPresentEnd); rend->end_frame(merged ? &pre : nullptr); }

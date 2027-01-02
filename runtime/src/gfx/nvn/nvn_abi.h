@@ -128,11 +128,10 @@ inline void write_result(::Ctx* c, R v) {
 // ---- the thunk ---------------------------------------------------------------------------------------------------------
 // Set when a recording ran out of the command or control memory the game added (api_cmdbuf.cpp): the thunk calls the game's
 // memory callback after the NVN function returns, with no lock held, on the recording thread.
-// The count of threads with one queued is looked at first: it is nearly always 0, and a thread_local in the dlopened Android library is a
-// call of the TLSDESC resolver, here once per NVN call. A thread always sees its own increment.
-inline thread_local bool t_cmdmem_pending = false;
+// The count of threads with one queued is looked at first: it is nearly always 0, and checking the thread_local flag is outlined into
+// cmdmem_check_pending so none of the 551 NVN thunk instantiations emit a cold TLSDESC stub. A thread always sees its own increment.
 inline std::atomic<uint32_t> g_cmdmem_pending{0};
-void cmdmem_run_pending(::Ctx* c);
+[[gnu::noinline]] void cmdmem_check_pending(::Ctx* c);
 
 template <auto Fn>
 struct Thunk;
@@ -151,7 +150,7 @@ struct Thunk<Fn> {
             write_result<R>(c, r);
         }
         if (t0) api_stats::note_call(ft::tsc() - t0);          // before the game's memory callback: that is game code
-        if (g_cmdmem_pending.load(std::memory_order_relaxed) != 0 && t_cmdmem_pending) [[unlikely]] cmdmem_run_pending(c);
+        if (g_cmdmem_pending.load(std::memory_order_relaxed) != 0) [[unlikely]] cmdmem_check_pending(c);
     }
 };
 

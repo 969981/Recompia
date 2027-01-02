@@ -9,7 +9,7 @@
 #include "nxrt/eh.h"
 #include "../diag/hle_census.h"
 
-extern "C" void nx_catch_call(Ctx* c, void (*body)(Ctx*, uint64_t)) {
+extern "C" NXRT_ABI_EXPORT void nx_catch_call(Ctx* c, void (*body)(Ctx*, uint64_t)) {
     using namespace nxrt::eh::detail;
     CatchRec rec;
     rec.cfa = c->x[31];

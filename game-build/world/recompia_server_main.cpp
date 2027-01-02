@@ -146,8 +146,8 @@ DWORD WINAPI deadline_thread(LPVOID p) {
 }  // namespace
 
 #ifdef PKP_RT_DLL
-extern "C" const uint32_t pkp_rt_api = PKP_RT_API;
-extern "C" int pkp_rt_main(int argc, char** argv, const PkpRtModules* mods) {
+extern "C" NXRT_ABI_EXPORT const uint32_t pkp_rt_api = PKP_RT_API;
+extern "C" NXRT_ABI_EXPORT int pkp_rt_main(int argc, char** argv, const PkpRtModules* mods) {
     if (!mods || mods->size != sizeof(PkpRtModules) || mods->api != PKP_RT_API) {
         std::fprintf(stderr, "recompia-server: runtime API mismatch (%u vs %u)\n", mods ? mods->api : 0u, PKP_RT_API);
         return 3;

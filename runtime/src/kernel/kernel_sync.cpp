@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <atomic>
@@ -230,11 +231,18 @@ bool cas32(uint64_t a, uint32_t expected, uint32_t v) {
     return __atomic_compare_exchange_n(reinterpret_cast<uint32_t*>(a), &expected, v, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
 }
 
+// Per-host-thread stand-in (tests and host threads that call kernel functions directly): heap-allocated lazily and outlined so
+// guest threads neither pay ~2.5 KiB in PT_TLS nor emit a TLSDESC stub in self().
+[[gnu::noinline]] KThread& host_self() {
+    static thread_local std::unique_ptr<KThread> host;
+    if (!host) host = std::make_unique<KThread>();
+    return *host;
+}
+
 // The calling guest thread, or a per-host-thread stand-in (tests and host threads that call kernel functions directly).
 KThread& self() {
     if (KThread* t = current_thread()) return *t;
-    static thread_local KThread host;
-    return host;
+    return host_self();
 }
 
 // Highest priority (lowest number) first, FIFO among equals: the order in which Horizon hands a mutex over or signals a key.

@@ -74,6 +74,7 @@ struct Pending {
     uint64_t cmd_min = 0, ctl_min = 0;
 };
 thread_local Pending t_pending;
+thread_local bool t_cmdmem_pending = false;
 // In the guest's command-memory callback: the flag lives in nxrt::host_callback_flags() so a guest exception that unwinds out of the
 // callback (a longjmp past CallbackScope) does not leave it set: catch_call.cpp restores it at the landing.
 bool in_callback() { return (nxrt::host_callback_flags() & nxrt::kHostCbCmdMem) != 0; }
@@ -101,8 +102,8 @@ void request(CommandBuffer* cb, int event, uint64_t min_size) {
     t_pending.cb = cb;
     if (event == kEventCommand) { if (!t_pending.cmd) t_pending.cmd_min = min_size; t_pending.cmd = true; }
     else { if (!t_pending.ctl) t_pending.ctl_min = min_size; t_pending.ctl = true; }
-    if (!abi::t_cmdmem_pending) abi::g_cmdmem_pending.fetch_add(1, std::memory_order_relaxed);
-    abi::t_cmdmem_pending = true;
+    if (!t_cmdmem_pending) abi::g_cmdmem_pending.fetch_add(1, std::memory_order_relaxed);
+    t_cmdmem_pending = true;
 }
 
 uint64_t control_end(const CommandBuffer* cb) { return cb->control_total > kCtlJumpReserve ? cb->control_total - kCtlJumpReserve : 0; }
@@ -303,8 +304,10 @@ void be::cmdmem_charge(CommandBuffer* cb, Op op, uint32_t blob_size) {
 }
 
 // Runs the callback this thread queued (from the thunk, after the NVN call, no lock held).
-void abi::cmdmem_run_pending(::Ctx* c) {
-    abi::t_cmdmem_pending = false;
+// Outlined so the 551 NVN thunks in nvn_abi.h only check global g_cmdmem_pending and emit zero TLSDESC stubs.
+[[gnu::noinline]] void abi::cmdmem_check_pending(::Ctx* c) {
+    if (!t_cmdmem_pending) return;
+    t_cmdmem_pending = false;
     abi::g_cmdmem_pending.fetch_sub(1, std::memory_order_relaxed);
     const Pending p = t_pending;
     t_pending = Pending{};

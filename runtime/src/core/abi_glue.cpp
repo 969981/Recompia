@@ -102,7 +102,7 @@ template <bool kOn = facts::kPhone>
 
 extern "C" {
 
-void call_indirect(Ctx* c, uint64_t addr) { nxrt::dispatch_call(c, addr); }
+NXRT_ABI_EXPORT void call_indirect(Ctx* c, uint64_t addr) { nxrt::dispatch_call(c, addr); }
 
 // The lifted code's per-import caches (Android: recomp/native/nx_native_call.h): what a stub may call directly, with the low 16 bits
 // of import_epoch it was read at in the top 16 bits: an import's leaf handler (strlen and friends), or the lifted function another
@@ -110,9 +110,9 @@ void call_indirect(Ctx* c, uint64_t addr) { nxrt::dispatch_call(c, addr); }
 // for it); 0 in the low 48 bits = anything else, such as an HLE thunk that is not a leaf (the call takes host_import). fn_register bumps import_epoch when it
 // replaces a function, so a stub never keeps a replaced one.
 // [diag] hle_census counts leaf calls in host_import, so with it on nothing is a leaf here.
-extern const uint32_t* const nx_import_epoch_word;   // a const object has internal linkage unless declared extern
-const uint32_t* const nx_import_epoch_word = reinterpret_cast<const uint32_t*>(&nxrt::import_epoch<true>());
-uint64_t nx_import_leaf(uint32_t import_id) {
+NXRT_ABI_EXPORT extern const uint32_t* const nx_import_epoch_word;   // a const object has internal linkage unless declared extern
+NXRT_ABI_EXPORT const uint32_t* const nx_import_epoch_word = reinterpret_cast<const uint32_t*>(&nxrt::import_epoch<true>());
+NXRT_ABI_EXPORT uint64_t nx_import_leaf(uint32_t import_id) {
     const uint32_t ep = nxrt::import_epoch<true>().load(std::memory_order_acquire);
     const uint64_t target = nxrt::import_resolve(import_id);
     nxrt::HleFn leaf = nullptr;
@@ -127,7 +127,7 @@ uint64_t nx_import_leaf(uint32_t import_id) {
 // A call to a symbol another module provides: the lifted PLT stub passes NX_IMPORT_ID(module index, symbol index) of its own
 // module. The registry (nxmodule.cpp) names the import and finds its target: a function another lifted module defines, else the HLE
 // handler or logging stub of that name.
-void host_import(Ctx* c, uint32_t import_id) {
+NXRT_ABI_EXPORT void host_import(Ctx* c, uint32_t import_id) {
     if constexpr (nxrt::facts::kPhone) return nxrt::host_import_phone(c, import_id);
     const uint64_t target = nxrt::import_resolve(import_id);
     if (!target) {
@@ -158,22 +158,24 @@ void host_import(Ctx* c, uint32_t import_id) {
     c->import_from = saved_from;
 }
 
-void guest_trap(const char* what, uint64_t addr) { nxrt::trap(what, addr); }
+NXRT_ABI_EXPORT void guest_trap(const char* what, uint64_t addr) { nxrt::trap(what, addr); }
 
-void guest_unimpl(uint64_t pc, uint32_t insn, const char* what) {
+NXRT_ABI_EXPORT void guest_unimpl(uint64_t pc, uint32_t insn, const char* what) {
     NXLOG_E("guest", "UNTRANSLATED INSTRUCTION at 0x%llx: %08x (%s)", static_cast<unsigned long long>(pc), insn, what);
     nxrt::log_flush();
     RaiseException(0xE0000002, EXCEPTION_NONCONTINUABLE, 0, nullptr);
     TerminateProcess(GetCurrentProcess(), 3);
 }
 
-void guest_svc(Ctx* c, uint32_t number) {
-    nxrt::t_guest_svc_ret = reinterpret_cast<uint64_t>(__builtin_return_address(0));   // the lifted caller, for reports (no c->fn)
+NXRT_ABI_EXPORT void guest_svc(Ctx* c, uint32_t number) {
+    // Store the host return address in the unused Ctx::fn slot instead of a thread_local: zero TLSDESC overhead on bionic and
+    // zero Ctx layout/ABI change (lifted code never touches c->fn; host stubs save/restore it around nested guest callbacks).
+    c->fn = reinterpret_cast<uint64_t>(__builtin_return_address(0));
     nxrt::svc_dispatch(c, number, 0);
 }
 
 // System registers the lifter does not model inline: the generic timer counters are real (the system tick, nxrt/clock.h), other reads give 0, writes are ignored; each register is reported once.
-uint64_t guest_mrs(Ctx* c, uint32_t sysreg) {
+NXRT_ABI_EXPORT uint64_t guest_mrs(Ctx* c, uint32_t sysreg) {
     switch (sysreg) {                       // the generic timer: the SDK reads CNTPCT_EL0 33 times (nn::os::GetSystemTick and friends)
         case 0xdf00: return nxrt::clock::tick_hz();                  // CNTFRQ_EL0: 19.2 MHz (Switch 1) or 31.25 MHz (Switch 2)
         case 0xdf01:                                                // CNTPCT_EL0
@@ -185,13 +187,13 @@ uint64_t guest_mrs(Ctx* c, uint32_t sysreg) {
     return 0;
 }
 
-void guest_msr(Ctx* c, uint32_t sysreg, uint64_t value) {
+NXRT_ABI_EXPORT void guest_msr(Ctx* c, uint32_t sysreg, uint64_t value) {
     std::lock_guard<std::mutex> lk(nxrt::g_sysreg_lock);
     if (nxrt::g_sysregs_seen.insert(sysreg | 0x10000u).second) NXLOG_W("guest", "MSR to system register 0x%04x = 0x%llx (not modelled): ignored (in f_%llx)", sysreg, static_cast<unsigned long long>(value), static_cast<unsigned long long>(nxrt::guest_function_of(reinterpret_cast<uint64_t>(__builtin_return_address(0)))));
 }
 
 // Called on every failed exclusive store; reports a loop that never succeeds.
-void stx_diag(Ctx* c, uint64_t a, uint64_t expected, uint64_t seen, uint64_t v, int bits) {
+NXRT_ABI_EXPORT void stx_diag(Ctx* c, uint64_t a, uint64_t expected, uint64_t seen, uint64_t v, int bits) {
     uint64_t n = ++c->ex_fail;
     if (n == 1000 || n == 100000)
         NXLOG_W("guest", "STXR failing %llu times in f_%llx: addr=%llx expected=%llx seen=%llx new=%llx (%s%d)", static_cast<unsigned long long>(n),
