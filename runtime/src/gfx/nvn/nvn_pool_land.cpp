@@ -287,7 +287,15 @@ void land_stop() {
         std::lock_guard<std::mutex> lk(g_th_mu);
         g_th_stop = false;            // a later back end (tests bring it up and down) starts its own
     }
-    drop_all_records();               // the device is idle and the pools go next
+    gfx::Buffer ring_buf;
+    {
+        std::lock_guard<std::mutex> landing(g_landing_mu);
+        drop_all_records();               // the device is idle and the pools go next
+        std::lock_guard<std::mutex> lk(g_land_mu);
+        ring_buf = g_ring.buf;
+        g_ring = Ring{};
+    }
+    if (ring_buf) device().destroy_buffer(ring_buf);
 }
 
 bool land_record(PoolGpu* pg, PoolChunk* c, uint64_t off, uint64_t size, uint64_t serial) {
@@ -421,44 +429,96 @@ uint64_t pcopy_land(uint64_t reached) {
 }
 
 // Phones, [nvn] pool_ring: at the end of the recording of submission `serial` (render thread, no pass open), the GPU copies each range the
-// submission recorded as written into the readback ring. Every write of the submission comes before the copies (one barrier), and the copies
-// before the host's reads (one barrier); the serial signals after both, so a landing that sees it finds the bytes in the ring.
+// submission recorded as written in an uncached shadow into the readback ring. Shadows already backed by HOST_CACHED | HOST_COHERENT memory
+// land directly at cached CPU speed and skip the ring, and the ring buffer is allocated lazily only when an uncached shadow actually needs
+// it. Every write of the submission comes before the copies (one barrier), and the copies before the host's reads (one barrier); when any
+// record lands straight from a shadow (cached, ring full, or ring off), one memory barrier makes the submission's shadow writes visible to
+// HOST_READ (at most one barrier per submission, none when there is no such record). The serial signals afterwards, so a landing that sees
+// it finds the bytes visible.
 void pcopy_ring_flush(VkCommandBuffer cb, uint64_t serial) {
-    if (!serial || !ring_wanted() || !ring_ready()) return;
+    if (!facts::kPhone || !serial) return;
+    const bool use_ring = ring_wanted();
     struct Copy { VkBuffer src; VkBufferCopy region; };
     std::vector<Copy> copies;
-    {
+    bool direct_shadow = false;
+    bool scanned = false;
+    // Defer the 32 MiB ring allocation until a submission actually has an uncached shadow write to copy; never call ring_ready() under g_land_mu.
+    if (use_ring && !g_ring.buf && !g_ring.tried) {
+        bool need_ring = false;
+        {
+            std::lock_guard<std::mutex> lk(g_land_mu);
+            for (const LandRec& r : g_land) {
+                if (r.serial != serial || r.ring_off != kNone || !r.chunk->shadow.buffer) continue;
+                if (r.chunk->shadow_cached) direct_shadow = true;
+                else { need_ring = true; break; }
+            }
+        }
+        if (need_ring) {
+            direct_shadow = false;
+            ring_ready();
+        } else {
+            scanned = true;
+        }
+    }
+    if (!scanned) {
+        const bool have_ring = use_ring && static_cast<bool>(g_ring.buf);
         std::lock_guard<std::mutex> lk(g_land_mu);
         for (LandRec& r : g_land) {
             if (r.serial != serial || r.ring_off != kNone || !r.chunk->shadow.buffer) continue;
+            if (!have_ring || r.chunk->shadow_cached) {
+                direct_shadow = true;
+                continue;
+            }
             const uint64_t n = (r.size + kRingAlign - 1) & ~(kRingAlign - 1);
-            if (n > g_ring.size) continue;
+            if (n > g_ring.size) {
+                direct_shadow = true;
+                continue;
+            }
             uint64_t at = g_ring.head;
             if (at % g_ring.size + n > g_ring.size) at += g_ring.size - at % g_ring.size;   // no copy wraps: start at the ring's beginning
-            if (at + n - g_ring.tail > g_ring.size) continue;                              // full: this one lands from the shadow
+            if (at + n - g_ring.tail > g_ring.size) {
+                direct_shadow = true;
+                continue;                              // full: this one lands from the shadow
+            }
             r.ring_off = at % g_ring.size;
             g_ring.head = at + n;
             r.ring_end = g_ring.head;
             copies.push_back({r.chunk->shadow.buffer, VkBufferCopy{r.pool_off - r.chunk->off, r.ring_off, r.size}});
         }
     }
-    if (copies.empty()) return;
+    if (copies.empty() && !direct_shadow) return;
     // Only what can write a shadow buffer is waited for: shader stores (any shader stage), copies / fills / query results (transfer) and
-    // transform feedback; the copies block nothing but later copies, and the host read waits for them alone. No graphics or compute work of
-    // a later submission waits on these barriers.
+    // transform feedback; the copies block nothing but later copies, and the host read waits for the copies (and any direct-shadow writes)
+    // alone. No graphics or compute work of a later submission waits on these barriers.
     const bool xfb = device().features().transform_feedback;
-    VkMemoryBarrier2 mb[2] = {{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2}, {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2}};
-    mb[0].srcStageMask = VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
-                         VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | (xfb ? VK_PIPELINE_STAGE_2_TRANSFORM_FEEDBACK_BIT_EXT : 0);
-    mb[0].srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT | (xfb ? VK_ACCESS_2_TRANSFORM_FEEDBACK_WRITE_BIT_EXT : 0);
-    mb[0].dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-    mb[0].dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;   // the copies read the shadows and write the ring (WAW with a copy before)
-    mb[1].srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-    mb[1].srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    mb[1].dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-    mb[1].dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    const VkPipelineStageFlags2 write_stages =
+        VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |
+        (xfb ? VK_PIPELINE_STAGE_2_TRANSFORM_FEEDBACK_BIT_EXT : 0);
+    const VkAccessFlags2 write_access =
+        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT |
+        (xfb ? VK_ACCESS_2_TRANSFORM_FEEDBACK_WRITE_BIT_EXT : 0);
     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = 1;
+    if (copies.empty()) {
+        VkMemoryBarrier2 mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        mb.srcStageMask = write_stages;
+        mb.srcAccessMask = write_access;
+        mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+        mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+        di.pMemoryBarriers = &mb;
+        vkCmdPipelineBarrier2(cb, &di);
+        return;
+    }
+    VkMemoryBarrier2 mb[2] = {{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2}, {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2}};
+    mb[0].srcStageMask = write_stages;
+    mb[0].srcAccessMask = write_access;
+    mb[0].dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    mb[0].dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;   // the copies read the shadows and write the ring (WAW with a copy before)
+    mb[1].srcStageMask = direct_shadow ? write_stages : VK_PIPELINE_STAGE_2_COPY_BIT;
+    mb[1].srcAccessMask = direct_shadow ? write_access : VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    mb[1].dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    mb[1].dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
     di.pMemoryBarriers = &mb[0];
     vkCmdPipelineBarrier2(cb, &di);
     for (const Copy& k : copies) vkCmdCopyBuffer(cb, k.src, g_ring.buf.buffer, 1, &k.region);

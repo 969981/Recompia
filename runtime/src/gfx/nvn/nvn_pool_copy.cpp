@@ -360,6 +360,8 @@ bool pcopy_alloc(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const ch
     c.mem = VK_NULL_HANDLE;
     c.view = nullptr;
     c.is_shadow = true;
+    constexpr VkMemoryPropertyFlags kCachedCoherent = VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    c.shadow_cached = (device().memory_flags(b) & kCachedCoherent) == kCachedCoherent;
     c.tried = true;
     c.failed = false;
     c.off = off;
