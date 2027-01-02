@@ -588,6 +588,7 @@ struct PoolChunk {
     // cov_*: chunk pages [cov_lo, cov_hi) were all copied in submission cov_serial (the touch's fast path). Render thread except land_refs.
     gfx::Buffer shadow;
     bool is_shadow = false;
+    bool shadow_cached = false;       // shadow memory is HOST_CACHED | HOST_COHERENT (landings read it directly; no landing ring copy needed)
     std::vector<uint64_t> page_copied;
     std::vector<uint32_t> page_gen;   // the write tracker's generation of page k when it was copied (nvn_pool_track.h); 0: copy at every use
     uint32_t land_refs = 0;
