@@ -297,10 +297,10 @@ bool texture_hash_virtual(const Texture& t, uint64_t& hash);
 // When the whole range of a sparse texture is one piece of one physical pool: a pointer to it (kept valid by `keep`), else null (use texture_gather_virtual).
 const uint8_t* texture_virtual_direct(const Texture& t, Ref<MemoryPool>& keep);
 // Background preparation (nvn_texprep.h): handles just bound in a command list recorded with texture pool tp; the textures behind them that the CPU wrote are
-// queued for preparation. tp must stay alive for the call (the list being recorded holds it).
-void textures_note_bound(TexturePool* tp, const uint64_t* handles, int count);
+// queued for preparation. tp must stay alive for the call (the list being recorded holds it). memo_epoch / memo_seen live on the recording CommandBuffer (under its lock).
+void textures_note_bound(TexturePool* tp, const uint64_t* handles, int count, uint64_t& memo_epoch, uint64_t (&memo_seen)[256]);
 // Bumped whenever a texture may have become a candidate for background preparation (a texture was initialized or registered in a pool, or the CPU wrote one).
-// textures_note_bound remembers, per thread, which handles it has looked at since the last bump: a command list binds thousands of handles per frame and
+// textures_note_bound remembers, per CommandBuffer, which handles it has looked at since the last bump: a command list binds thousands of handles per frame and
 // nearly all of them are textures that were looked at long ago.
 extern std::atomic<uint64_t> g_tex_scan_epoch;
 // Bumped whenever what a texture or sampler handle resolves to on the GPU may have changed: a texture or sampler registered in a pool, a

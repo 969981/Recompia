@@ -221,6 +221,8 @@ struct CommandBuffer : Obj {
     // header word ahead of each packet; a mode-2 buffer drops Barrier), not what they do, so the replay only keeps the value.
     int32_t recording_mode = 0;
     TexturePool* tpool = nullptr;     // the texture pool set in the list being recorded (the list holds it); background texture preparation resolves handles with it
+    uint64_t tex_scan_epoch = 0;      // textures_note_bound memo (protected by lock; avoids 2 KiB PT_TLS + TLSDESC per BindTextures)
+    uint64_t tex_scan_seen[256] = {};
     int64_t copy_row_stride = 0, copy_image_stride = 0;
     uint64_t callback = 0, callback_data = 0;       // guest function pointer and its data
     uint64_t guest = 0;                              // the guest NVNcommandBuffer (first argument of the callback)

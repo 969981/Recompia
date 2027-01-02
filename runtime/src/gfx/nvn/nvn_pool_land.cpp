@@ -57,7 +57,7 @@ std::mutex g_landing_mu;
 std::deque<LandRec> g_land;
 std::vector<LandRec> g_landing;                 // the batch a lander took out of g_land and is copying (under g_land_mu; one lander at a time)
 std::atomic<uint64_t> g_land_min{kNone};        // serial of g_land.front() (kNone: empty), the lock-free test of pcopy_land
-thread_local bool t_landing = false;            // a landing on this thread (a nested read_completed returns at once)
+std::atomic<std::thread::id> g_landing_tid{};   // thread holding g_landing_mu (same-thread re-entry returns at once without deadlocking)
 
 // the landing thread
 std::mutex g_th_mu;
@@ -356,12 +356,15 @@ bool pcopy_busy(const PoolChunk& c) {
 uint64_t pcopy_land_min() { return g_land_min.load(std::memory_order_acquire); }
 
 uint64_t pcopy_land(uint64_t reached) {
-    if (t_landing || g_land_min.load(std::memory_order_acquire) > reached) return reached;
-    t_landing = true;
+    if (g_land_min.load(std::memory_order_acquire) > reached) return reached;
+    const std::thread::id self = std::this_thread::get_id();
+    if (g_landing_tid.load(std::memory_order_relaxed) == self) return reached;
     const uint64_t t0 = ft::on() ? ft::now_ns() : 0;
     uint64_t bytes = 0, bad = 0;
     {
         std::lock_guard<std::mutex> landing(g_landing_mu);
+        g_landing_tid.store(self, std::memory_order_relaxed);
+        struct ClearTid { ~ClearTid() { g_landing_tid.store(std::thread::id{}, std::memory_order_relaxed); } } clear_tid;
         // The records leave the queue now, but g_land_min and land_refs stay as they were until the copy is done: a second caller that tests
         // g_land_min still waits on g_landing_mu, so no serial is published before its bytes landed, and pcopy_busy holds the chunks.
         // g_landing shows the batch to land_busy from the moment it leaves the queue until its bytes are in guest memory (#531).
@@ -408,7 +411,6 @@ uint64_t pcopy_land(uint64_t reached) {
             land_min_update();
         }
     }
-    t_landing = false;
     if (bad) pcopy::shared().unreadable.fetch_add(bad, std::memory_order_relaxed);
     if (bytes) {
         pcopy::shared().landed.fetch_add(bytes, std::memory_order_relaxed);

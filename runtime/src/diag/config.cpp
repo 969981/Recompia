@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -81,8 +82,12 @@ struct CacheEnt {
     const char* source = "default";
 };
 constexpr size_t kCacheSlots = 256;   // per thread; a thread asks for a few dozen keys at most (a collision only costs a lookup)
-thread_local CacheEnt t_cache[kCacheSlots];
-thread_local Found t_hit;             // the answer handed back by cache_find (valid until the thread's next lookup)
+// Heap-allocated lazily per thread (8 bytes in PT_TLS instead of ~28.7 KiB per thread for every thread in the process).
+struct ThreadConfigCache {
+    CacheEnt entries[kCacheSlots];
+    Found hit;   // the answer handed back by cache_find (valid until the thread's next lookup)
+};
+thread_local std::unique_ptr<ThreadConfigCache> t_cache;
 
 size_t cache_slot(const char* sp, const char* kp) {
     uint64_t h = reinterpret_cast<uintptr_t>(kp) * 0x9E3779B97F4A7C15ull ^ reinterpret_cast<uintptr_t>(sp) * 0xC2B2AE3D27D4EB4Full;
@@ -91,22 +96,25 @@ size_t cache_slot(const char* sp, const char* kp) {
 
 const Found* cache_find(const char* section, const char* key) {
     if (!g_cache_on.load(std::memory_order_relaxed)) return nullptr;
+    ThreadConfigCache* tc = t_cache.get();
+    if (!tc) return nullptr;
     const char* sp = section ? section : "";
     const char* kp = key ? key : "";
-    const CacheEnt& e = t_cache[cache_slot(sp, kp)];
+    const CacheEnt& e = tc->entries[cache_slot(sp, kp)];
     if (e.gen != g_gen.load(std::memory_order_acquire) || e.sp != sp || e.kp != kp || e.sec != sp || e.key != kp) return nullptr;
-    t_hit.found = e.found;
-    t_hit.value = e.value;
-    t_hit.source = e.source;
-    return &t_hit;
+    tc->hit.found = e.found;
+    tc->hit.value = e.value;
+    tc->hit.source = e.source;
+    return &tc->hit;
 }
 
 // gen = g_gen as read BEFORE the lookup: an ini change during the lookup then leaves the entry already stale.
 void cache_put(const char* section, const char* key, const Found& f, uint64_t gen) {
     if (!g_cache_on.load(std::memory_order_relaxed)) return;
+    if (!t_cache) t_cache = std::make_unique<ThreadConfigCache>();
     const char* sp = section ? section : "";
     const char* kp = key ? key : "";
-    CacheEnt& e = t_cache[cache_slot(sp, kp)];
+    CacheEnt& e = t_cache->entries[cache_slot(sp, kp)];
     e.sp = sp;
     e.kp = kp;
     e.sec = sp;

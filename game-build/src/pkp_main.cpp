@@ -331,8 +331,8 @@ int prepare_shaders_main(bool if_needed, int threads, const std::string& program
 }  // namespace
 
 #ifdef PKP_RT_DLL
-extern "C" const uint32_t pkp_rt_api = PKP_RT_API;     // exported by pkp_rt.def: the launcher reads it from the file (pkp_rt_api.h)
-extern "C" int pkp_rt_main(int argc, char** argv, const PkpRtModules* mods) {
+extern "C" NXRT_ABI_EXPORT const uint32_t pkp_rt_api = PKP_RT_API;     // exported by pkp_rt.def: the launcher reads it from the file (pkp_rt_api.h)
+extern "C" NXRT_ABI_EXPORT int pkp_rt_main(int argc, char** argv, const PkpRtModules* mods) {
     if (!mods || mods->size != sizeof(PkpRtModules) || mods->api != PKP_RT_API) {
         // size and api lead the struct in every API, so an older pkp.exe's number can still be read. Set up alone cannot always
         // help (the build tools may be as old as the exe), so the launcher's main page says what to do (launcher runtime_api.rs)

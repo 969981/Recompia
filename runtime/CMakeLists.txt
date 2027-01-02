@@ -124,6 +124,13 @@ else()
     # album.cpp (caps:su) stays: its PNG writer has an ImageIO branch on macOS and a zlib one (third_party/miniz) on Linux.
 endif()
 add_library(nxrt STATIC ${NXRT_SOURCES})
+# Helper for internal static libraries linked into libpkp_rt.so that do not link nxrt directly (excludes separate shared
+# libraries such as libSDL3.so and libadrenotools.so). Defined unconditionally before any caller so every platform works.
+function(nxrt_apply_android_opt target)
+    if(NXRT_ANDROID AND TARGET ${target})
+        target_compile_options(${target} PRIVATE ${NXRT_ANDROID_ARCH_FLAGS} ${NXRT_ANDROID_OPT_COMPILE_FLAGS})
+    endif()
+endfunction()
 target_include_directories(nxrt PUBLIC include)
 target_compile_definitions(nxrt PUBLIC NXRT_TESTTOOLS=$<BOOL:${NXRT_TESTTOOLS}>)
 target_compile_definitions(nxrt PUBLIC NXRT_TEST_SCRIPTS=$<BOOL:${NXRT_TEST_SCRIPTS}>)
@@ -164,9 +171,30 @@ if(NOT NXRT_WINDOWS)
         # library has it). Every target that compiles runtime code links nxrt, so it reaches all of them.
         target_compile_options(nxrt PUBLIC
             "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/src/os/compat/atomic_ref_compat.h>")
-        # ARMv8.2: the LSE atomics inline (no __aarch64_* helper call per atomic operation: the locks, counters and caches of the hot
-        # paths). The game library already needs it (pkp_build.py --target android-arm64), and every phone that runs the game has it.
-        target_compile_options(nxrt PUBLIC "-march=armv8.2-a")
+        # ARMv8.2-A + Cortex-A78 tuning: LSE atomics inline (no __aarch64_* helper call per atomic) and Cortex-A78 scheduling
+        # (Quest 3 is Cortex-A78C; never -mcpu=cortex-x3!).
+        set(NXRT_ANDROID_ARCH_FLAGS "-march=armv8.2-a" "-mtune=cortex-a78")
+        # Release/Android optimization flags for libpkp_rt.so / libpkp_rt201.so:
+        #   - ThinLTO across the runtime static libraries, bounded to 4 jobs so peak link RAM stays under 2 GiB
+        #   - Hidden visibility + no semantic interposition to eliminate intra-DSO PLT/GOT indirections (all 18 ABI symbols in
+        #     game-build/src/pkp_rt.exports carry explicit default visibility)
+        #   - Section GC + safe ICF
+        # Never -fomit-frame-pointer (prof-sampler stack unwinding) and never -ftls-model=initial-exec (bionic dlopen).
+        set(NXRT_ANDROID_OPT_COMPILE_FLAGS
+            "$<$<NOT:$<CONFIG:Debug>>:-flto=thin>"
+            "$<$<NOT:$<CONFIG:Debug>>:-fvisibility=hidden>"
+            "$<$<AND:$<NOT:$<CONFIG:Debug>>,$<COMPILE_LANGUAGE:CXX>>:-fvisibility-inlines-hidden>"
+            "$<$<NOT:$<CONFIG:Debug>>:-fno-semantic-interposition>"
+            "$<$<NOT:$<CONFIG:Debug>>:-ffunction-sections>"
+            "$<$<NOT:$<CONFIG:Debug>>:-fdata-sections>")
+        set(NXRT_ANDROID_OPT_LINK_FLAGS
+            "$<$<NOT:$<CONFIG:Debug>>:-flto=thin>"
+            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--lto-O3>"
+            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--thinlto-jobs=4>"
+            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--gc-sections>"
+            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--icf=safe>")
+        target_compile_options(nxrt PUBLIC ${NXRT_ANDROID_ARCH_FLAGS} ${NXRT_ANDROID_OPT_COMPILE_FLAGS})
+        target_link_options(nxrt PUBLIC ${NXRT_ANDROID_OPT_LINK_FLAGS})
     endif()
     # astc2bc7's interface header (tools/textures). The transcoder itself is an x86 ISPC build, so the POSIX build uses
     # src/os/os_posix_a2b.cpp: the same helpers, and an honest "unsupported" for the kernels Metal replaces (D4).
@@ -195,6 +223,7 @@ if(NOT NXRT_WINDOWS)
     add_library(nxrt_bc7enc STATIC third_party/bc7enc/bc7enc.c)
     target_include_directories(nxrt_bc7enc PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party/bc7enc")
     set_target_properties(nxrt_bc7enc PROPERTIES C_STANDARD 11)
+    nxrt_apply_android_opt(nxrt_bc7enc)
     target_link_libraries(nxrt PRIVATE nxrt_bc7enc)
     # ASTC decoding. Metal samples ASTC natively, so macOS never needs a decoder; Vulkan on Linux does (no desktop GPU exposes
     # ASTC), and the game's textures are ASTC. ARM astcenc (Apache-2.0, vendored for tools/textures) decompresses to RGBA8, which
@@ -220,6 +249,7 @@ if(NOT NXRT_WINDOWS)
             set(_astc_target "astcdec-sse4.1-static")
         endif()
         add_subdirectory("${NXRT_ASTCENC_DIR}" "${CMAKE_BINARY_DIR}/astcenc" EXCLUDE_FROM_ALL)
+        nxrt_apply_android_opt(${_astc_target})
         target_link_libraries(nxrt PRIVATE ${_astc_target})
         target_compile_definitions(nxrt PRIVATE NXRT_HAVE_ASTCENC=1)
     endif()
@@ -231,13 +261,16 @@ if(NXRT_WINDOWS)
     target_link_libraries(nxrt PUBLIC psapi)
 endif()
 add_subdirectory(third_party/pokopia-coop)   # [net] protocol = native: the parent project's Link Play (MIT, C11)
+nxrt_apply_android_opt(pokopia_coop)
 target_link_libraries(nxrt PRIVATE pokopia_coop)
 include(cmake/guest_segment.cmake)   # macOS: reserve the guest address space in the executable's Mach-O header
 add_subdirectory(third_party/miniz)   # zlib streams (MIT): the game save repair, games/pkp/core/pkp_save_uuid.cpp
+nxrt_apply_android_opt(nxrt_miniz)
 if(NXRT_LINUX)
     target_link_libraries(nxrt PRIVATE nxrt_miniz)   # album.cpp's PNG writer (services/album.cpp)
 endif()
 add_subdirectory(third_party/modtopia)   # the Modtopia mod loader core (MIT, C11): the mods host, src/mods/ (nxrt/mods.h)
+nxrt_apply_android_opt(nxrt_modtopia)
 target_link_libraries(nxrt PUBLIC nxrt_modtopia PRIVATE nxrt_modtopia_mappings)
 include(cmake/media_deps.cmake)   # libvpx for the Switch 2 video decoders (optional)
 

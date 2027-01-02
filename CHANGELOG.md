@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Android: the runtime is built with link-time optimization, for less CPU work per frame.
 - Wide screens above 1080p: dialogue text no longer blanks or garbles while a text box fades out (#1507).
 
 ## 0.28.12

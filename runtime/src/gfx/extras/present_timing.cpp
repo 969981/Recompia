@@ -64,7 +64,7 @@ std::atomic<bool> g_hud{false};                 // present_timing_want_hud: the 
 std::atomic<uint32_t> g_hud_p50_us{0}, g_hud_max_us{0};
 std::atomic<uint64_t> g_hud_at{0};              // when they were published (0: never)
 std::atomic<uint64_t> g_waits[3];               // game frames with 0, 1, 2+ boundary waits (cumulative, always counted)
-thread_local uint64_t t_render_frame = 0;
+uint64_t g_render_frame = 0;   // render thread only (present_timing_render_begin / render_frame / present_release)
 
 // the last frame known to be on the screen, for the hold
 std::mutex g_shown_mu;
@@ -397,14 +397,14 @@ void present_timing_input(uint64_t t_ns) {
 }
 
 void present_timing_render_begin(uint64_t frame) {
-    t_render_frame = frame;
+    g_render_frame = frame;
     if (Rec* r = rec(frame)) r->replay.store(FrameLimiter::now_ns(), std::memory_order_relaxed);
 }
 
-uint64_t present_timing_render_frame() { return t_render_frame; }
+uint64_t present_timing_render_frame() { return g_render_frame; }
 
 void present_timing_present_release(uint64_t t_ns) {
-    if (Rec* r = rec(t_render_frame)) r->release.store(t_ns, std::memory_order_relaxed);
+    if (Rec* r = rec(g_render_frame)) r->release.store(t_ns, std::memory_order_relaxed);
 }
 
 void present_timing_queue_present(uint64_t frame, uint64_t held_ns, uint64_t t0, uint64_t t1) {

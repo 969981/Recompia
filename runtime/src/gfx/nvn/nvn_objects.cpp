@@ -17,6 +17,8 @@
 
 namespace nxrt::nvn::be {
 
+namespace gpu { bool on_render_thread(); }
+
 void bind_guest(void* guest, Obj* obj) {
     GuestHeader* h = static_cast<GuestHeader*>(guest);
     Obj* old = (h->magic == kGuestMagic) ? h->host : nullptr;
@@ -44,10 +46,14 @@ std::map<uint64_t, MemoryPool*> g_pools;   // gpu_base -> pool
 std::atomic<uint64_t> g_pool_gen{1};
 
 // [nvn] pool_cache (default on): pool_lookup first checks the last two pools this thread found (a draw resolves 5-15 addresses, mostly
-// in one or two pools) and takes the shared lock and walks the map only on a miss. thread_local: the render thread, the game threads
-// and the texture preparation workers all look addresses up.
+// in one or two pools) and takes the shared lock and walks the map only on a miss. The render thread uses a plain static cache to avoid
+// TLSDESC calls on every bind/draw; game threads and texture prep workers use an out-of-line thread_local cache.
 struct PoolCacheEntry { uint64_t gen = 0, lo = 0, hi = 0; MemoryPool* pool = nullptr; };
-thread_local PoolCacheEntry t_pool_cache[2];
+PoolCacheEntry g_render_pool_cache[2];
+[[gnu::noinline]] PoolCacheEntry* other_thread_pool_cache() {
+    thread_local PoolCacheEntry t_pool_cache[2];
+    return t_pool_cache;
+}
 bool pool_cache_on() {
     static const bool on = [] {
         const bool v = nxrt::config_get_bool("nvn", "pool_cache", true);
@@ -152,13 +158,15 @@ PoolHit pool_lookup(uint64_t gpu_address) {
     // The generation is read before the cache and before the map: a change made after this load bumps it again, so an entry filled from a
     // map that already had the change is stored under the old generation and missed next time (never the reverse).
     const uint64_t gen = cache ? g_pool_gen.load(std::memory_order_acquire) : 0;
+    PoolCacheEntry* pc = nullptr;
     if (cache) {
+        pc = gpu::on_render_thread() ? g_render_pool_cache : other_thread_pool_cache();
         for (int i = 0; i < 2; ++i) {
-            const PoolCacheEntry& e = t_pool_cache[i];
+            const PoolCacheEntry& e = pc[i];
             if (e.gen == gen && gpu_address >= e.lo && gpu_address < e.hi) {
                 ft::split_count(ft::kCntPoolHit);
-                if (i) std::swap(t_pool_cache[0], t_pool_cache[1]);
-                return {t_pool_cache[0].pool, gpu_address - t_pool_cache[0].lo};
+                if (i) std::swap(pc[0], pc[1]);
+                return {pc[0].pool, gpu_address - pc[0].lo};
             }
         }
         ft::split_count(ft::kCntPoolMiss);
@@ -170,8 +178,8 @@ PoolHit pool_lookup(uint64_t gpu_address) {
     MemoryPool* p = it->second;
     if (gpu_address >= p->gpu_base + p->size) return {};
     if (cache) {
-        t_pool_cache[1] = t_pool_cache[0];
-        t_pool_cache[0] = {gen, p->gpu_base, p->gpu_base + p->size, p};
+        pc[1] = pc[0];
+        pc[0] = {gen, p->gpu_base, p->gpu_base + p->size, p};
     }
     return {p, gpu_address - p->gpu_base};
 }

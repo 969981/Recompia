@@ -48,3 +48,6 @@ target_include_directories(nxrt_ffx_sdk SYSTEM PRIVATE "${_ffx}/ffx-api/include"
 target_compile_options(nxrt_ffx_sdk PRIVATE -w "SHELL:-include ${_ffx}/linux/ffx_linux_compat.h" "SHELL:-include volk.h")
 target_compile_definitions(nxrt_ffx_sdk PRIVATE FFX_BACKEND_VK FFX_FSR3UPSCALER FFX_GCC "FFX_FSR3UPSCALER_CONTEXT_SIZE=(1024*256)")
 target_link_libraries(nxrt_ffx_sdk PRIVATE nxrt_volk)
+if(COMMAND nxrt_apply_android_opt)
+    nxrt_apply_android_opt(nxrt_ffx_sdk)
+endif()
